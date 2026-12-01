@@ -662,18 +662,20 @@ class NormalizacaoDeTreinoTest {
         }
 
         @Test
-        @DisplayName("telemetria: PRINCIPAL sem ritmo com soma > 10% do total mantido → WARN + contador motivo=principal-sem-ritmo")
+        @DisplayName("telemetria: TEMPO_RUN com PRINCIPAL sem ritmo e soma > 10% do total mantido → WARN + contador motivo=principal-sem-ritmo (CA3)")
         void telemetriaPrincipalSemRitmo() {
-            // sem ritmo em lugar nenhum: nem na PRINCIPAL nem no treino (o do treino viraria fallback)
-            var treino = continuo("6.0", "45:00", null,
+            // sem ritmo em lugar nenhum: nem na PRINCIPAL nem no treino (o do treino viraria fallback). Só TEMPO_RUN:
+            // os tipos leves derivam a PRINCIPAL pelo pace Z2 (fix-distancia-treino-soma-etapas)
+            var treino = tempoRun("6.0", "45:00",
                     etapa("AQUECIMENTO", 10, 0.0, null),
                     etapa("PRINCIPAL", 30, 5.5, null),
                     etapa("DESAQUECIMENTO", 5, 0.5, null));
 
-            normalizacao.normalizar(treino, ctxLeandro);
+            var resultado = normalizacao.normalizar(treino, ctxLeandro);
 
-            assertThat(contadorDivergencia("REGENERATIVO", "principal-sem-ritmo")).isEqualTo(1.0);
-            assertThat(contadorDivergencia("REGENERATIVO", "etapa-sintetizada")).isZero();
+            assertThat(resultado.distanciaKm()).isEqualTo(6.0);
+            assertThat(contadorDivergencia("TEMPO_RUN", "principal-sem-ritmo")).isEqualTo(1.0);
+            assertThat(contadorDivergencia("TEMPO_RUN", "etapa-sintetizada")).isZero();
         }
 
         @Test
@@ -682,13 +684,14 @@ class NormalizacaoDeTreinoTest {
             // total de 2 km menor que aquec + desaq sintetizados (1,67 + 0,83) e PRINCIPAL sem ritmo: sem pace
             // não há bloco único, a divergência fica. Com ritmo o caso vira bloco único
             // (fix-etapas-sintetizadas-encaixe-total) e não conta — sem pace com etapa sintetizada conta
-            // como etapa-sintetizada, não como principal-sem-ritmo (a ordem do teste em reconciliarContinuo)
-            var treino = continuo("2.0", "30:00", null, etapa("PRINCIPAL", 30, 2.0, null));
+            // como etapa-sintetizada, não como principal-sem-ritmo (a ordem do teste em reconciliarContinuo).
+            // TEMPO_RUN: nos tipos leves o pace Z2 de fallback faz o bloco único (fix-distancia-treino-soma-etapas)
+            var treino = tempoRun("2.0", "30:00", etapa("PRINCIPAL", 30, 2.0, null));
 
             normalizacao.normalizar(treino, ctx);
 
-            assertThat(contadorDivergencia("REGENERATIVO", "etapa-sintetizada")).isEqualTo(1.0);
-            assertThat(contadorDivergencia("REGENERATIVO", "principal-sem-ritmo")).isZero();
+            assertThat(contadorDivergencia("TEMPO_RUN", "etapa-sintetizada")).isEqualTo(1.0);
+            assertThat(contadorDivergencia("TEMPO_RUN", "principal-sem-ritmo")).isZero();
         }
 
         @Test
@@ -746,6 +749,11 @@ class NormalizacaoDeTreinoTest {
                                                EtapaTreinoLlmDto... etapas) {
             return new TreinoPlanejadoLlmDto("SEGUNDA", "REGENERATIVO", null, null, null, null, null,
                     duracaoMin, distanciaKm != null ? Double.valueOf(distanciaKm) : null, ritmoAlvo, List.of(etapas));
+        }
+
+        private TreinoPlanejadoLlmDto tempoRun(String distanciaKm, String duracaoMin, EtapaTreinoLlmDto... etapas) {
+            return new TreinoPlanejadoLlmDto("SEGUNDA", "TEMPO_RUN", null, null, null, null, null,
+                    duracaoMin, Double.valueOf(distanciaKm), null, List.of(etapas));
         }
     }
 
@@ -877,9 +885,10 @@ class NormalizacaoDeTreinoTest {
         }
 
         @Test
-        @DisplayName("CA6: sem ritmoAlvo não há desempate → soma das etapas (regra vigente)")
+        @DisplayName("CA6: TEMPO_RUN sem ritmoAlvo não há desempate → soma das etapas (regra vigente)")
         void semRitmoAlvoMantemRegraAtual() {
-            var treino = continuo("REGENERATIVO", "45:00", 7.0, null,
+            // TEMPO_RUN: nos tipos leves o pace Z2 de fallback encaixa a PRINCIPAL (fix-distancia-treino-soma-etapas)
+            var treino = continuo("TEMPO_RUN", "45:00", 7.0, null,
                     etapaMin("PRINCIPAL", 10), etapaMin("DESAQUECIMENTO", 5));
 
             var resultado = normalizacao.normalizar(treino, ctx);
@@ -1125,6 +1134,100 @@ class NormalizacaoDeTreinoTest {
     private static TreinoPlanejadoLlmDto intervalado(double distanciaKm, EtapaTreinoLlmDto... etapas) {
         return new TreinoPlanejadoLlmDto("TERCA", "INTERVALADO", "150-160 bpm", 60, 8.0, 6, "VO2max",
                 "50:00", distanciaKm, "5:00-5:15/km", List.of(etapas));
+    }
+
+    @Nested
+    @DisplayName("teto de pace (fix-pace-teto-invariante)")
+    class TetoDePace {
+
+        private static final BigDecimal TETO = new BigDecimal("4.9");   // 4:54/km
+        private static final BigDecimal PISO = new BigDecimal("6.25");  // 6:15/km
+
+        private TreinoPlanejadoLlmDto continuo(String tipo, String ritmoCabecalho, String ritmoPrincipal) {
+            return new TreinoPlanejadoLlmDto("QUARTA", tipo, null, 50, 0.7, 5, "Contínuo", "55:00", 8.0, ritmoCabecalho,
+                    List.of(new EtapaTreinoLlmDto(1, "AQUECIMENTO", "Aquecimento", 10, 0.0, null, 1, null),
+                            new EtapaTreinoLlmDto(2, "PRINCIPAL", "Bloco", 40, 8.0, null, 1, ritmoPrincipal),
+                            new EtapaTreinoLlmDto(3, "DESAQUECIMENTO", "Desaquecimento", 5, 0.0, null, 1, null)));
+        }
+
+        /** Atleta sem limiar nem zonas manuais: zonasPace null, como em produção. */
+        private ContextoNormalizacao semZonas() {
+            Atleta atleta = Atleta.builder().id(UUID.randomUUID()).nivelExperiencia(NivelExperiencia.INTERMEDIARIO).build();
+            return new ContextoNormalizacao(atleta, atleta.getId(), null,
+                    Map.of(br.com.menthoros.backend.enums.TipoTreino.CONTINUO, TETO, br.com.menthoros.backend.enums.TipoTreino.FACIL, TETO),
+                    Map.of(br.com.menthoros.backend.enums.TipoTreino.CONTINUO, PISO));
+        }
+
+        private static String principal(TreinoPlanejadoLlmDto t) {
+            return t.etapas().stream().filter(e -> "PRINCIPAL".equals(e.tipoEtapa())).findFirst().orElseThrow().ritmoAlvo();
+        }
+
+        @Test
+        @DisplayName("CA2: sem zonas de pace, a PRINCIPAL mais rápida que o teto vai para o teto com a mesma amplitude")
+        void semZonasPrincipalNoTeto() {
+            var saida = normalizacao.normalizar(continuo("CONTINUO", "5:00-5:20/km", "4:20-4:40/km"), semZonas());
+
+            assertThat(principal(saida)).isEqualTo("4:54-5:14/km");
+        }
+
+        @ParameterizedTest(name = "tipo \"{0}\"")
+        @ValueSource(strings = {"facil", " FACIL "})
+        @DisplayName("CA12: tipo do treino em minúscula ou com espaço ainda recebe o teto no cabeçalho")
+        void tipoNaoCanonico(String tipo) {
+            var saida = normalizacao.normalizar(continuo(tipo, "4:20-4:40/km", "5:00-5:20/km"), semZonas());
+
+            assertThat(saida.ritmoAlvo()).isEqualTo("4:54-5:14/km");
+        }
+
+        @Test
+        @DisplayName("CA10: ritmo único mais lento que o teto fica intacto no cabeçalho — o piso não o puxa")
+        void unicoLentoIntacto() {
+            var saida = normalizacao.normalizar(continuo("CONTINUO", "8:00/km", "5:00-5:20/km"), semZonas());
+
+            assertThat(saida.ritmoAlvo()).isEqualTo("8:00/km");
+        }
+
+        @Test
+        @DisplayName("CA6: ritmo único mais rápido que o teto na PRINCIPAL vira o teto")
+        void unicoRapidoNoTeto() {
+            var saida = normalizacao.normalizar(continuo("CONTINUO", "5:00-5:20/km", "4:00/km"), semZonas());
+
+            assertThat(principal(saida)).isEqualTo("4:54/km");
+        }
+
+        @Test
+        @DisplayName("CA7: ritmo único implausível no cabeçalho é descartado")
+        void unicoImplausivel() {
+            var saida = normalizacao.normalizar(continuo("CONTINUO", "2:00/km", "5:00-5:20/km"), semZonas());
+
+            assertThat(saida.ritmoAlvo()).isNull();
+        }
+
+        @Test
+        @DisplayName("aquecimento em faixa leniente não fica mais rápido que a PRINCIPAL lenta (proteção da etapa leve)")
+        void aquecimentoLenienteNaoAcelera() {
+            Atleta atleta = Atleta.builder().id(UUID.randomUUID()).nivelExperiencia(NivelExperiencia.INTERMEDIARIO)
+                    .paceLimiar(BigDecimal.valueOf(5.0)).build();
+            var comZonas = new ContextoNormalizacao(atleta, atleta.getId(), null,
+                    Map.of(br.com.menthoros.backend.enums.TipoTreino.CONTINUO, TETO), Map.of(),
+                    ContextoNormalizacao.zonasPaceComDado(atleta, new ZonaTreinoService()));
+            var entrada = new TreinoPlanejadoLlmDto("QUARTA", "CONTINUO", null, 50, 0.7, 5, "Contínuo", "70:00", 8.0, null,
+                    List.of(new EtapaTreinoLlmDto(1, "AQUECIMENTO", "Aquecimento", 10, 0.0, null, 1, "9:00 - 9:30/km"),
+                            new EtapaTreinoLlmDto(2, "PRINCIPAL", "Bloco", 55, 6.5, null, 1, "8:00-8:30/km"),
+                            new EtapaTreinoLlmDto(3, "DESAQUECIMENTO", "Desaquecimento", 5, 0.0, null, 1, null)));
+
+            var saida = normalizacao.normalizar(entrada, comZonas);
+
+            assertThat(saida.etapas().get(0).ritmoAlvo()).isEqualTo("9:00 - 9:30/km");
+        }
+
+        @Test
+        @DisplayName("CA8: texto livre com m:ss mais rápido que o teto não é reescrito")
+        void textoLivreIntacto() {
+            var saida = normalizacao.normalizar(continuo("CONTINUO", "5:00-5:20/km", "forte perto de 4:00"), semZonas());
+
+            assertThat(principal(saida)).isEqualTo("forte perto de 4:00");
+        }
     }
 
     // mínimo pra família TRES_ETAPAS: só o tipo das etapas importa ao reparo e ao gate

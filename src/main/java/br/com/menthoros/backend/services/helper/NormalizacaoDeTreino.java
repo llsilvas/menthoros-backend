@@ -6,6 +6,7 @@ import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.enums.TipoTreino;
 import br.com.menthoros.backend.exception.LLMException;
 import br.com.menthoros.backend.services.helper.ZonaTreinoService.ZonaFC;
+import org.jspecify.annotations.Nullable;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
@@ -216,7 +217,7 @@ public class NormalizacaoDeTreino {
                 // treino na PRINCIPAL e deixa aquec/desaq com 0 — o total fica certo, as etapas não
                 corrigirTemporais,
                 new Passo("distancia-principal-por-pace",
-                        (t, c) -> treinoNormalizador.distanciaPrincipalPorPace(t)),
+                        (t, c) -> treinoNormalizador.distanciaPrincipalPorPace(t, c.atleta().getPaceLimiar())),
                 new Passo("reconciliar-distancia", this::reconciliarContinuo)
         ), caudaComum));
 
@@ -328,12 +329,12 @@ public class NormalizacaoDeTreino {
     private TreinoPlanejadoLlmDto reconciliarContinuo(TreinoPlanejadoLlmDto treino, ContextoNormalizacao ctx) {
         if (treino.distanciaKm() == null || treino.distanciaKm() <= 0) return treino;
         if (treino.etapas().stream().anyMatch(PlanoEstruturaReparador::foiSintetizada)) {
-            var encaixado = treinoNormalizador.encaixarPrincipalNoTotal(treino);
+            var encaixado = treinoNormalizador.encaixarPrincipalNoTotal(treino, ctx.atleta().getPaceLimiar());
             if (encaixado.isPresent()) return encaixado.get();
             registrarDivergenciaMantida(treino, "etapa-sintetizada", ctx);
             return treino;
         }
-        if (!treinoNormalizador.principaisComDistanciaPorPace(treino)) {
+        if (!treinoNormalizador.principaisComDistanciaPorPace(treino, ctx.atleta().getPaceLimiar())) {
             registrarDivergenciaMantida(treino, "principal-sem-ritmo", ctx);
             return treino;
         }
@@ -662,14 +663,14 @@ public class NormalizacaoDeTreino {
                 .collect(Collectors.toList()));
     }
 
-    /** Ritmo de cada etapa contra a zona de pace esperada; teto do histórico do tipo do treino vence a zona. */
+    /**
+     * Ritmo de cada etapa contra a zona de pace esperada; teto do histórico do tipo do treino vence a zona. Sem
+     * zonas de pace a etapa ainda recebe o teto (fix-pace-teto-invariante).
+     */
     private TreinoPlanejadoLlmDto corrigirPaceZona(TreinoPlanejadoLlmDto treino, ContextoNormalizacao ctx) {
-        if (ctx.zonasPace() == null || treino.etapas() == null || treino.etapas().isEmpty()) return treino;
-        BigDecimal teto = null;
-        try {
-            teto = ctx.tetoPorTipo().get(TipoTreino.valueOf(treino.tipoTreino()));
-        } catch (IllegalArgumentException | NullPointerException ignored) {}
-        final BigDecimal tetoTipo = teto;
+        if (treino.etapas() == null || treino.etapas().isEmpty()) return treino;
+        TipoTreino tipo = tipoDoTeto(treino.tipoTreino());
+        final BigDecimal tetoTipo = tipo == null ? null : ctx.tetoPorTipo().get(tipo);
         List<EtapaTreinoLlmDto> validadas = treino.etapas().stream()
                 .map(e -> paceValidator.validarZonaEtapa(e, treino.tipoTreino(), ctx.zonasPace(), tetoTipo))
                 .toList();
@@ -677,7 +678,7 @@ public class NormalizacaoDeTreino {
         // fix-etapas-sintetizadas-sessao-curta): quando a principal ficou lenta por cautela, a etapa leve fica como veio.
         PaceValidator.PaceRange principal = validadas.stream()
                 .filter(e -> "PRINCIPAL".equalsIgnoreCase(e.tipoEtapa()) && e.ritmoAlvo() != null)
-                .map(e -> paceValidator.parsear(e.ritmoAlvo()))
+                .map(e -> paceValidator.lerFaixa(e.ritmoAlvo()))
                 .filter(Objects::nonNull)
                 .findFirst().orElse(null);
         List<EtapaTreinoLlmDto> etapas = new ArrayList<>(validadas);
@@ -686,8 +687,9 @@ public class NormalizacaoDeTreino {
             EtapaTreinoLlmDto original = treino.etapas().get(i);
             boolean leve = "AQUECIMENTO".equalsIgnoreCase(nova.tipoEtapa()) || "DESAQUECIMENTO".equalsIgnoreCase(nova.tipoEtapa());
             if (!leve || principal == null || nova == original || nova.ritmoAlvo() == null) continue;
-            PaceValidator.PaceRange r = paceValidator.parsear(nova.ritmoAlvo());
-            PaceValidator.PaceRange antes = original.ritmoAlvo() == null ? null : paceValidator.parsear(original.ritmoAlvo());
+            // mesma leitura da correção por zona: faixa leniente corrigida também é protegida
+            PaceValidator.PaceRange r = paceValidator.lerFaixa(nova.ritmoAlvo());
+            PaceValidator.PaceRange antes = original.ritmoAlvo() == null ? null : paceValidator.lerFaixa(original.ritmoAlvo());
             // Só desfaz correção que ACELEROU a etapa; desacelerar (teto do histórico, zona) é sempre seguro.
             boolean acelerou = antes != null && r != null && r.paceMin().compareTo(antes.paceMin()) < 0;
             if (acelerou && r.paceMin().compareTo(principal.paceMax()) < 0) {
@@ -699,15 +701,21 @@ public class NormalizacaoDeTreino {
 
     /** ritmoAlvo contra teto e piso de pace do histórico; só reconstrói se mudou. */
     private TreinoPlanejadoLlmDto corrigirPaceTetoPiso(TreinoPlanejadoLlmDto treino, ContextoNormalizacao ctx) {
-        BigDecimal teto = null;
-        BigDecimal piso = null;
-        try {
-            TipoTreino tipoEnum = TipoTreino.valueOf(treino.tipoTreino());
-            teto = ctx.tetoPorTipo().get(tipoEnum);
-            piso = ctx.pisoPorTipo().get(tipoEnum);
-        } catch (IllegalArgumentException ignored) {}
+        TipoTreino tipo = tipoDoTeto(treino.tipoTreino());
+        BigDecimal teto = tipo == null ? null : ctx.tetoPorTipo().get(tipo);
+        BigDecimal piso = tipo == null ? null : ctx.pisoPorTipo().get(tipo);
         String ritmoValidado = paceValidator.validar(treino.ritmoAlvo(), teto, piso);
         return Objects.equals(ritmoValidado, treino.ritmoAlvo()) ? treino : treino.comRitmo(ritmoValidado);
+    }
+
+    /** Mesma leitura do PlanQualityChecker: "facil" ou " FACIL " não escapam do teto que o checker cobra (D6). */
+    private static @Nullable TipoTreino tipoDoTeto(@Nullable String tipoTreino) {
+        if (tipoTreino == null) return null;
+        try {
+            return TipoTreino.valueOf(tipoTreino.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /**
