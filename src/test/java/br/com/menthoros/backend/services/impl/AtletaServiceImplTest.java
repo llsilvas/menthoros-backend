@@ -10,6 +10,8 @@ import br.com.menthoros.backend.enums.NivelExperiencia;
 import br.com.menthoros.backend.enums.Sexo;
 import br.com.menthoros.backend.exception.ResourceNotFoundException;
 import br.com.menthoros.backend.mapper.AtletaMapper;
+import br.com.menthoros.backend.mapper.AtletaMapperImpl;
+import br.com.menthoros.backend.mapper.ProvaMapper;
 import br.com.menthoros.backend.multitenancy.TenantContext;
 import br.com.menthoros.backend.repository.AssessoriaRepository;
 import br.com.menthoros.backend.repository.AtletaRepository;
@@ -21,6 +23,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -28,7 +31,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -207,6 +212,145 @@ class AtletaServiceImplTest {
                 .hasMessageContaining("Atleta não encontrado");
 
         verify(atletaRepository, never()).save(any());
+    }
+
+    /**
+     * Usa o MapStruct real: a regressão que a regra evita vem do {@code updateEntity} copiar
+     * {@code descricaoLesao} do payload. Com o mapper mockado, os testes passariam sem a regra.
+     */
+    @Nested
+    @DisplayName("updateAtleta — liberação da lesão")
+    class UpdateAtletaLiberacaoLesao {
+
+        private static final LocalDate HOJE = LocalDate.of(2026, 11, 28);
+
+        private AtletaServiceImpl service;
+
+        @BeforeEach
+        void setUpService() {
+            // o updateEntity real faz clear() nas coleções; a fixture usa List.of
+            atletaEntity.setDiasDisponiveis(new java.util.ArrayList<>(atletaEntity.getDiasDisponiveis()));
+            AtletaMapper mapperReal = spy(new AtletaMapperImpl(mock(ProvaMapper.class)));
+            doReturn(atletaOutputDto).when(mapperReal).toOutputDto(any());
+            Clock fixo = Clock.fixed(HOJE.atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC);
+            service = new AtletaServiceImpl(atletaRepository, assessoriaRepository, mapperReal,
+                    planoMetadadosRepository, tsbService, null, llmCallLedger, athleteContractService, fixo);
+            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
+            when(atletaRepository.save(atletaEntity)).thenReturn(atletaEntity);
+        }
+
+        @Test
+        @DisplayName("CA1: true → false grava a data de hoje, arquiva a descrição e a limpa")
+        void liberaLesao() {
+            comLesao(true, "lombalgia", null, null);
+
+            service.updateAtleta(atletaId, payload(false, null));
+
+            assertThat(atletaEntity.getDataUltimaLesao()).isEqualTo(HOJE);
+            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — lombalgia");
+            assertThat(atletaEntity.getDescricaoLesao()).isNull();
+            assertThat(atletaEntity.getTemLesao()).isFalse();
+        }
+
+        @Test
+        @DisplayName("CA2: acrescenta a linha nova sem mexer no histórico anterior")
+        void preservaHistorico() {
+            comLesao(true, "canelite", null, "2025-03-01 — fascite");
+
+            service.updateAtleta(atletaId, payload(false, null));
+
+            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2025-03-01 — fascite\n2026-11-28 — canelite");
+        }
+
+        @Test
+        @DisplayName("CA3: sem descrição, a linha é 'lesão encerrada'")
+        void liberaSemDescricao() {
+            comLesao(true, "  ", null, null);
+
+            service.updateAtleta(atletaId, payload(false, null));
+
+            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — lesão encerrada");
+            assertThat(atletaEntity.getDataUltimaLesao()).isEqualTo(HOJE);
+        }
+
+        @Test
+        @DisplayName("CA4: false → false ignora a descrição do payload")
+        void semLesaoIgnoraDescricaoDoPayload() {
+            comLesao(false, null, null, null);
+
+            service.updateAtleta(atletaId, payload(false, "joelho"));
+
+            assertThat(atletaEntity.getDescricaoLesao()).isNull();
+            assertThat(atletaEntity.getDataUltimaLesao()).isNull();
+            assertThat(atletaEntity.getHistoricoLesoes()).isNull();
+        }
+
+        @Test
+        @DisplayName("CA4b: descrição legada sem lesão vai ao histórico, sem tocar na data")
+        void descricaoLegadaVaiAoHistorico() {
+            LocalDate antiga = LocalDate.of(2026, 1, 10);
+            comLesao(false, "dor antiga", antiga, null);
+
+            service.updateAtleta(atletaId, payload(false, "dor antiga"));
+
+            assertThat(atletaEntity.getHistoricoLesoes())
+                    .isEqualTo("2026-11-28 — dor antiga (descrição sem lesão ativa)");
+            assertThat(atletaEntity.getDescricaoLesao()).isNull();
+            assertThat(atletaEntity.getDataUltimaLesao()).isEqualTo(antiga);
+        }
+
+        @Test
+        @DisplayName("CA8: temLesao anterior null conta como false — sem liberação")
+        void temLesaoNullNaoLibera() {
+            comLesao(null, null, null, null);
+
+            service.updateAtleta(atletaId, payload(false, null));
+
+            assertThat(atletaEntity.getDataUltimaLesao()).isNull();
+            assertThat(atletaEntity.getHistoricoLesoes()).isNull();
+            assertThat(atletaEntity.getDescricaoLesao()).isNull();
+        }
+
+        @Test
+        @DisplayName("CA5: false → true não grava data nem histórico")
+        void marcarLesaoNaoMexeNoHistorico() {
+            comLesao(false, null, null, null);
+
+            service.updateAtleta(atletaId, payload(true, "tendinite"));
+
+            assertThat(atletaEntity.getTemLesao()).isTrue();
+            assertThat(atletaEntity.getDescricaoLesao()).isEqualTo("tendinite");
+            assertThat(atletaEntity.getDataUltimaLesao()).isNull();
+            assertThat(atletaEntity.getHistoricoLesoes()).isNull();
+        }
+
+        @Test
+        @DisplayName("CA7: repetir o PUT da liberação não muda nada")
+        void repetirPutEhIdempotente() {
+            comLesao(true, "lombalgia", null, null);
+            AtletaInputDto mesmoPayload = payload(false, "lombalgia");
+
+            service.updateAtleta(atletaId, mesmoPayload);
+            service.updateAtleta(atletaId, mesmoPayload);
+
+            assertThat(atletaEntity.getDescricaoLesao()).isNull();
+            assertThat(atletaEntity.getDataUltimaLesao()).isEqualTo(HOJE);
+            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — lombalgia");
+        }
+
+        private void comLesao(Boolean temLesao, String descricao, LocalDate data, String historico) {
+            atletaEntity.setTemLesao(temLesao);
+            atletaEntity.setDescricaoLesao(descricao);
+            atletaEntity.setDataUltimaLesao(data);
+            atletaEntity.setHistoricoLesoes(historico);
+        }
+
+        private AtletaInputDto payload(Boolean temLesao, String descricao) {
+            return new AtletaInputDto("João Silva", "1993-05-15", BigDecimal.valueOf(75.0),
+                    BigDecimal.valueOf(180.0), "Completar maratona em menos de 4 horas",
+                    NivelExperiencia.INTERMEDIARIO, Set.of(DiaSemana.SEGUNDA, DiaSemana.QUARTA, DiaSemana.SEXTA),
+                    DiaSemana.SABADO, temLesao, descricao, "teste@teste.com", Sexo.MASCULINO);
+        }
     }
 
     @Test

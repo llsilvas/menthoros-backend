@@ -4,6 +4,8 @@ import br.com.menthoros.backend.enums.NivelExperiencia;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -65,6 +67,29 @@ class InjuryPolicyResolverTest {
             InjuryPolicyResult resultado = resolver.resolve(atleta, referencia, 60);
 
             assertThat(resultado.phaseOverride()).contains(TrainingPhase.RETURN_TO_TRAINING);
+        }
+
+        /** add-injury-clearance-coach CA6: o planner passa o início da semana gerada como referência. */
+        @ParameterizedTest(name = "liberação 28/11, semana de {0} -> RETURN_TO_TRAINING")
+        @ValueSource(strings = {"2026-11-23", "2026-11-30", "2026-12-28"})
+        void liberacaoAbreRetornoAteDMais30(String inicioSemana) {
+            AthleteSnapshot atleta = atleta(false, null, LocalDate.of(2026, 11, 28));
+
+            InjuryPolicyResult resultado = resolver.resolve(atleta, LocalDate.parse(inicioSemana), JANELA_PADRAO_DIAS);
+
+            assertThat(resultado.phaseOverride()).contains(TrainingPhase.RETURN_TO_TRAINING);
+            assertThat(resultado.reason()).isEqualTo("INJURY_RECENT");
+        }
+
+        @Test
+        @DisplayName("liberação 28/11, semana de 04/01/2027 -> fluxo normal")
+        void liberacaoForaDaJanelaVoltaAoFluxoNormal() {
+            AthleteSnapshot atleta = atleta(false, null, LocalDate.of(2026, 11, 28));
+
+            InjuryPolicyResult resultado = resolver.resolve(atleta, LocalDate.of(2027, 1, 4), JANELA_PADRAO_DIAS);
+
+            assertThat(resultado.phaseOverride()).isEmpty();
+            assertThat(resultado.requiresCoachReview()).isFalse();
         }
     }
 
