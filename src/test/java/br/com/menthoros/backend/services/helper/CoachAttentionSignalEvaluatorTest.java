@@ -443,10 +443,30 @@ class CoachAttentionSignalEvaluatorTest {
         }
 
         @Test
+        @DisplayName("comentário longo com emoji no corte não parte o par substituto")
+        void comentarioComEmojiNoCorte() {
+            String comentario = "a".repeat(139) + "\uD83D\uDE23" + "b".repeat(10);
+
+            var sinal = avaliar(dor(9, 4, comentario), dor(10, 6, null)).orElseThrow();
+
+            assertThat(sinal.evidencias().get(1).value())
+                    .isEqualTo("Contínuo · RPE 4 — \"" + "a".repeat(139) + "\uD83D\uDE23…\"");
+        }
+
+        @Test
+        @DisplayName("sem dor recorrente, a prova-alvo não é consultada")
+        void provaNaoConsultadaSemSinal() {
+            var sinal = evaluator.evaluateRecurringPain(List.of(dor(10, 5, null)), HOJE,
+                    () -> { throw new AssertionError("prova-alvo consultada sem sinal"); });
+
+            assertThat(sinal).isEmpty();
+        }
+
+        @Test
         @DisplayName("prova-alvo em até 14 dias vira evidência sem mudar a severidade")
         void provaProxima() {
             var sinal = evaluator.evaluateRecurringPain(
-                    List.of(dor(6, 5, null), semDor(8, 4), dor(10, 6, null)), HOJE, Optional.of(11)).orElseThrow();
+                    List.of(dor(6, 5, null), semDor(8, 4), dor(10, 6, null)), HOJE, () -> Optional.of(11)).orElseThrow();
 
             assertThat(sinal.severidade()).isEqualTo(Severidade.ALTA);
             assertThat(sinal.evidencias()).contains(new Evidencia("Prova-alvo", "em 11 dias"));
@@ -456,13 +476,13 @@ class CoachAttentionSignalEvaluatorTest {
         @DisplayName("prova-alvo a 15 dias ou mais não vira evidência")
         void provaDistante() {
             var sinal = evaluator.evaluateRecurringPain(
-                    List.of(dor(9, 5, null), dor(10, 6, null)), HOJE, Optional.of(15)).orElseThrow();
+                    List.of(dor(9, 5, null), dor(10, 6, null)), HOJE, () -> Optional.of(15)).orElseThrow();
 
             assertThat(sinal.evidencias()).extracting(Evidencia::label).doesNotContain("Prova-alvo");
         }
 
         private Optional<SinalAtencao> avaliar(RecentWorkout... workouts) {
-            return evaluator.evaluateRecurringPain(List.of(workouts), HOJE, Optional.empty());
+            return evaluator.evaluateRecurringPain(List.of(workouts), HOJE, Optional::empty);
         }
 
         private RecentWorkout dor(int dia, Integer rpe, String comentario) {

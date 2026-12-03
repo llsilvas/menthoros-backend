@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -215,10 +216,11 @@ public class CoachAttentionSignalEvaluator {
      *
      * @param workouts         realizados com sensações informadas (o serviço descarta os sem sensações)
      * @param today            último dia da janela
-     * @param daysToTargetRace dias até a próxima prova-alvo, quando houver
+     * @param daysToTargetRace dias até a próxima prova-alvo, quando houver — só consultado quando há
+     *                         sinal, para não custar uma query por atleta sem dor
      */
     public Optional<SinalAtencao> evaluateRecurringPain(List<RecentWorkout> workouts, LocalDate today,
-                                                        Optional<Integer> daysToTargetRace) {
+                                                        Supplier<Optional<Integer>> daysToTargetRace) {
         LocalDate inicio = today.minusDays(JANELA_DIAS_DOR - 1L);
         TreeMap<LocalDate, List<RecentWorkout>> porDia = workouts.stream()
                 .filter(w -> !w.date().isBefore(inicio) && !w.date().isAfter(today))
@@ -246,7 +248,7 @@ public class CoachAttentionSignalEvaluator {
         if (rpeAntigo != null && rpeRecente != null && rpeRecente > rpeAntigo) {
             evidencias.add(new Evidencia("RPE", rpeAntigo + " → " + rpeRecente));
         }
-        daysToTargetRace.filter(dias -> dias >= 0 && dias <= PROVA_PROXIMA_DIAS)
+        daysToTargetRace.get().filter(dias -> dias >= 0 && dias <= PROVA_PROXIMA_DIAS)
                 .ifPresent(dias -> evidencias.add(new Evidencia("Prova-alvo", "em " + dias + " dias")));
 
         String rationale = "Dor relatada em " + diasComDor.size() + " dias distintos nos últimos "
@@ -262,8 +264,9 @@ public class CoachAttentionSignalEvaluator {
         }
         if (w.comment() != null && !w.comment().isBlank()) {
             String comentario = w.comment().strip();
-            if (comentario.length() > MAXIMO_COMENTARIO) {
-                comentario = comentario.substring(0, MAXIMO_COMENTARIO) + "…";
+            // por code point: cortar por char partiria um emoji (par substituto) ao meio
+            if (comentario.codePointCount(0, comentario.length()) > MAXIMO_COMENTARIO) {
+                comentario = comentario.substring(0, comentario.offsetByCodePoints(0, MAXIMO_COMENTARIO)) + "…";
             }
             sb.append(" — \"").append(comentario).append('"');
         }

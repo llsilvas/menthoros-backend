@@ -170,7 +170,7 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
         evaluator.avaliarProvaPendente(provasPendentes.stream().map(p -> paraSinal(p, hoje)).toList())
                 .ifPresent(sinais::add);
         if (painSignalEnabled) {
-            evaluator.evaluateRecurringPain(realizadosComSensacoes(atletaId, hoje), hoje, diasAteProvaAlvo(atletaId, hoje))
+            evaluator.evaluateRecurringPain(realizadosComSensacoes(atletaId, hoje), hoje, () -> diasAteProvaAlvo(atletaId, hoje))
                     .ifPresent(sinais::add);
         }
 
@@ -215,7 +215,7 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
      * "sem dor" — contar como dia sem dor rebaixaria um {@code CRITICA} sem base.
      */
     private List<RecentWorkout> realizadosComSensacoes(UUID atletaId, LocalDate hoje) {
-        // shortcut: 2 queries por atleta a cada abertura da fila; buscar em lote por tenant se passar de ~100 atletas
+        // shortcut: 1 query por atleta a cada abertura da fila (+1 da prova-alvo quando há dor); buscar em lote por tenant se passar de ~100 atletas
         return treinoRealizadoRepository.findWithSensacoesForPainWindow(TenantContext.getRequiredTenantId(), atletaId,
                         hoje.minusDays(CoachAttentionSignalEvaluator.JANELA_DIAS_DOR - 1L), hoje).stream()
                 .filter(tr -> tr.getSensacoes() != null && !tr.getSensacoes().isEmpty())
@@ -228,7 +228,7 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
         return provaRepository.findUpcomingByAtletaIdAndTenantId(atletaId, TenantContext.getRequiredTenantId(), hoje).stream()
                 .filter(Prova::isProvaAlvo)
                 .findFirst()
-                .map(p -> (int) ChronoUnit.DAYS.between(hoje, p.getDataProva()));
+                .map(p -> Math.toIntExact(ChronoUnit.DAYS.between(hoje, p.getDataProva())));
     }
 
     private long contarNaoCumpridos(UUID atletaId, LocalDate inicio, LocalDate fim) {
