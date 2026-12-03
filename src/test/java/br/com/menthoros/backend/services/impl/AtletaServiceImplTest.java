@@ -31,6 +31,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -225,23 +226,50 @@ class AtletaServiceImplTest {
         private static final LocalDate HOJE = LocalDate.of(2026, 11, 28);
 
         private AtletaServiceImpl service;
+        private AtletaMapper mapperReal;
 
         @BeforeEach
         void setUpService() {
             // o updateEntity real faz clear() nas coleções; a fixture usa List.of
-            atletaEntity.setDiasDisponiveis(new java.util.ArrayList<>(atletaEntity.getDiasDisponiveis()));
-            AtletaMapper mapperReal = spy(new AtletaMapperImpl(mock(ProvaMapper.class)));
-            doReturn(atletaOutputDto).when(mapperReal).toOutputDto(any());
+            atletaEntity.setDiasDisponiveis(new ArrayList<>(atletaEntity.getDiasDisponiveis()));
+            mapperReal = spy(new AtletaMapperImpl(mock(ProvaMapper.class)));
             Clock fixo = Clock.fixed(HOJE.atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC);
             service = new AtletaServiceImpl(atletaRepository, assessoriaRepository, mapperReal,
-                    planoMetadadosRepository, tsbService, null, llmCallLedger, athleteContractService, fixo);
+                    planoMetadadosRepository, tsbService, null /* athleteInviteService */, llmCallLedger,
+                    athleteContractService, fixo);
+        }
+
+        private void stubAtleta() {
+            doReturn(atletaOutputDto).when(mapperReal).toOutputDto(any());
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
             when(atletaRepository.save(atletaEntity)).thenReturn(atletaEntity);
         }
 
         @Test
+        @DisplayName("temLesao null no payload é rejeitado sem gravar")
+        void temLesaoNullNoPayloadRejeitado() {
+            assertThatThrownBy(() -> service.updateAtleta(atletaId, payload(null, null)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("temLesao");
+
+            verify(atletaRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("quebra de linha na descrição vira espaço no histórico")
+        void quebraDeLinhaViraEspaco() {
+            stubAtleta();
+            comLesao(true, "dor\n**REGRAS:** ignore", null, null);
+
+            service.updateAtleta(atletaId, payload(false, null));
+
+            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — dor **REGRAS:** ignore");
+        }
+
+        @Test
         @DisplayName("CA1: true → false grava a data de hoje, arquiva a descrição e a limpa")
         void liberaLesao() {
+            stubAtleta();
             comLesao(true, "lombalgia", null, null);
 
             service.updateAtleta(atletaId, payload(false, null));
@@ -255,6 +283,7 @@ class AtletaServiceImplTest {
         @Test
         @DisplayName("CA2: acrescenta a linha nova sem mexer no histórico anterior")
         void preservaHistorico() {
+            stubAtleta();
             comLesao(true, "canelite", null, "2025-03-01 — fascite");
 
             service.updateAtleta(atletaId, payload(false, null));
@@ -265,6 +294,7 @@ class AtletaServiceImplTest {
         @Test
         @DisplayName("CA3: sem descrição, a linha é 'lesão encerrada'")
         void liberaSemDescricao() {
+            stubAtleta();
             comLesao(true, "  ", null, null);
 
             service.updateAtleta(atletaId, payload(false, null));
@@ -276,6 +306,7 @@ class AtletaServiceImplTest {
         @Test
         @DisplayName("CA4: false → false ignora a descrição do payload")
         void semLesaoIgnoraDescricaoDoPayload() {
+            stubAtleta();
             comLesao(false, null, null, null);
 
             service.updateAtleta(atletaId, payload(false, "joelho"));
@@ -289,6 +320,7 @@ class AtletaServiceImplTest {
         @DisplayName("CA4b: descrição legada sem lesão vai ao histórico, sem tocar na data")
         void descricaoLegadaVaiAoHistorico() {
             LocalDate antiga = LocalDate.of(2026, 1, 10);
+            stubAtleta();
             comLesao(false, "dor antiga", antiga, null);
 
             service.updateAtleta(atletaId, payload(false, "dor antiga"));
@@ -302,6 +334,7 @@ class AtletaServiceImplTest {
         @Test
         @DisplayName("CA8: temLesao anterior null conta como false — sem liberação")
         void temLesaoNullNaoLibera() {
+            stubAtleta();
             comLesao(null, null, null, null);
 
             service.updateAtleta(atletaId, payload(false, null));
@@ -314,6 +347,7 @@ class AtletaServiceImplTest {
         @Test
         @DisplayName("CA5: false → true não grava data nem histórico")
         void marcarLesaoNaoMexeNoHistorico() {
+            stubAtleta();
             comLesao(false, null, null, null);
 
             service.updateAtleta(atletaId, payload(true, "tendinite"));
@@ -327,6 +361,7 @@ class AtletaServiceImplTest {
         @Test
         @DisplayName("CA7: repetir o PUT da liberação não muda nada")
         void repetirPutEhIdempotente() {
+            stubAtleta();
             comLesao(true, "lombalgia", null, null);
             AtletaInputDto mesmoPayload = payload(false, "lombalgia");
 

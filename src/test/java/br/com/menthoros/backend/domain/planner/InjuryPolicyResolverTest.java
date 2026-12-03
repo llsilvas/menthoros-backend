@@ -69,7 +69,10 @@ class InjuryPolicyResolverTest {
             assertThat(resultado.phaseOverride()).contains(TrainingPhase.RETURN_TO_TRAINING);
         }
 
-        /** add-injury-clearance-coach CA6: o planner passa o início da semana gerada como referência. */
+        /**
+         * add-injury-clearance-coach CA6: o planner passa o início da semana gerada como referência.
+         * 23/11 é anterior à liberação; 28/12 é D+30 exato (limite inclusivo).
+         */
         @ParameterizedTest(name = "liberação 28/11, semana de {0} -> RETURN_TO_TRAINING")
         @ValueSource(strings = {"2026-11-23", "2026-11-30", "2026-12-28"})
         void liberacaoAbreRetornoAteDMais30(String inicioSemana) {

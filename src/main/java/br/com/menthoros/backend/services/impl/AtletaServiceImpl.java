@@ -130,6 +130,10 @@ public class AtletaServiceImpl implements AtletaService {
             @CacheEvict(value = "metadados-atleta", key = "#id + '_' + " + TENANT_KEY, condition = HAS_TENANT)
     })
     public AtletaOutputDto updateAtleta(UUID id, AtletaInputDto atletaInputDto) {
+        // null contaria como "sem lesão" e liberaria a lesão ativa sem ninguém pedir
+        if (atletaInputDto.temLesao() == null) {
+            throw new IllegalArgumentException("temLesao é obrigatório");
+        }
         UUID tenantId = TenantContext.getRequiredTenantId();
 
         Atleta atleta = atletaRepository.findByIdAndTenantId(id, tenantId)
@@ -167,8 +171,10 @@ public class AtletaServiceImpl implements AtletaService {
     }
 
     private static void acrescentarAoHistorico(Atleta atleta, String linha) {
+        // uma linha por evento: quebra de linha no texto livre forjaria linhas no histórico e no prompt
+        String linhaUnica = linha.replaceAll("[\\r\\n]+", " ");
         String historico = atleta.getHistoricoLesoes();
-        atleta.setHistoricoLesoes(historico == null || historico.isBlank() ? linha : historico + "\n" + linha);
+        atleta.setHistoricoLesoes(historico == null || historico.isBlank() ? linhaUnica : historico + "\n" + linhaUnica);
     }
 
     /**
