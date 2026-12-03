@@ -51,9 +51,12 @@ public class SugestaoCoachGeneratorJob {
 
     /**
      * Motivos que pedem ciência do coach, não sugestão automática — o atleta já sinalizou a
-     * mudança e a ação é dele revisar. Checados antes do lookup, sem log.
+     * mudança e a ação é dele revisar. Checados antes do lookup, sem log. Com dor, a ação é conversar
+     * antes de mexer na carga — por isso o atleta com dor principal fica sem a sugestão de
+     * fadiga/sobrecarga do dia (add-pain-attention-signal, D4).
      */
-    private static final Set<MotivoAtencao> MOTIVOS_IGNORADOS = Set.of(MotivoAtencao.PROVA_ATLETA);
+    private static final Set<MotivoAtencao> MOTIVOS_IGNORADOS =
+            Set.of(MotivoAtencao.PROVA_ATLETA, MotivoAtencao.DOR_RECORRENTE);
 
     private static final Map<MotivoAtencao, TipoSugestao> MOTIVO_TIPO = Map.of(
             MotivoAtencao.FADIGA,        TipoSugestao.RECOVERY,
