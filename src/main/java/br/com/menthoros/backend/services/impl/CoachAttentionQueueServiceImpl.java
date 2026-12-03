@@ -24,9 +24,12 @@ import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
 import br.com.menthoros.backend.services.CoachAttentionQueueService;
 import br.com.menthoros.backend.services.helper.CoachAttentionSignalEvaluator;
 import br.com.menthoros.backend.services.helper.ProvaPendenteSinal;
+import br.com.menthoros.backend.services.helper.RecentWorkout;
 import br.com.menthoros.backend.services.helper.SinalAtencao;
+import br.com.menthoros.backend.enums.Sensacao;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -75,6 +78,14 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
     private final ProvaRepository provaRepository;
     private final CoachAttentionSignalEvaluator evaluator;
     private final Clock clock;
+
+    /**
+     * Sinal de dor recorrente (add-pain-attention-signal). Nasce desligado: o front publicado antes
+     * deste motivo escreveria "undefined" no rascunho ao atleta. Lido no startup — desligar exige
+     * reiniciar o serviço.
+     */
+    @Value("${app.coach.atencao.dor.enabled:false}")
+    private boolean painSignalEnabled;
 
     /**
      * Idempotent: YES — leitura pura, sem mutação de estado.
@@ -158,6 +169,10 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
         evaluator.avaliarZonasVencidas(atleta.precisaAtualizarTestes()).ifPresent(sinais::add);
         evaluator.avaliarProvaPendente(provasPendentes.stream().map(p -> paraSinal(p, hoje)).toList())
                 .ifPresent(sinais::add);
+        if (painSignalEnabled) {
+            evaluator.evaluateRecurringPain(realizadosComSensacoes(atletaId, hoje), hoje, diasAteProvaAlvo(atletaId, hoje))
+                    .ifPresent(sinais::add);
+        }
 
         if (sinais.isEmpty()) {
             return Optional.empty();
@@ -193,6 +208,27 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
                 .filter(s -> s != principal)
                 .forEach(s -> evidencias.addAll(s.evidencias()));
         return List.copyOf(evidencias);
+    }
+
+    /**
+     * Só os realizados com sensações informadas: vazio quer dizer que o atleta não disse nada, não
+     * "sem dor" — contar como dia sem dor rebaixaria um {@code CRITICA} sem base.
+     */
+    private List<RecentWorkout> realizadosComSensacoes(UUID atletaId, LocalDate hoje) {
+        // shortcut: 2 queries por atleta a cada abertura da fila; buscar em lote por tenant se passar de ~100 atletas
+        return treinoRealizadoRepository.findWithSensacoesForPainWindow(TenantContext.getRequiredTenantId(), atletaId,
+                        hoje.minusDays(CoachAttentionSignalEvaluator.JANELA_DIAS_DOR - 1L), hoje).stream()
+                .filter(tr -> tr.getSensacoes() != null && !tr.getSensacoes().isEmpty())
+                .map(tr -> new RecentWorkout(tr.getDataTreino(), tr.getTipoTreino(), tr.getPercepcaoEsforco(),
+                        tr.getSensacoes().contains(Sensacao.DOR), tr.getFeedbackAtleta()))
+                .toList();
+    }
+
+    private Optional<Integer> diasAteProvaAlvo(UUID atletaId, LocalDate hoje) {
+        return provaRepository.findUpcomingByAtletaIdAndTenantId(atletaId, TenantContext.getRequiredTenantId(), hoje).stream()
+                .filter(Prova::isProvaAlvo)
+                .findFirst()
+                .map(p -> (int) ChronoUnit.DAYS.between(hoje, p.getDataProva()));
     }
 
     private long contarNaoCumpridos(UUID atletaId, LocalDate inicio, LocalDate fim) {

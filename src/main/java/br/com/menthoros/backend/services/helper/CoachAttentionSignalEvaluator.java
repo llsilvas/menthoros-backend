@@ -45,7 +45,7 @@ public class CoachAttentionSignalEvaluator {
     private static final DateTimeFormatter FORMATO_DIA_MES = DateTimeFormatter.ofPattern("dd/MM");
 
     // shortcut: limiares globais, mover para config quando o piloto pedir ajuste por assessoria
-    static final int JANELA_DIAS_DOR = 7;
+    public static final int JANELA_DIAS_DOR = 7;
     static final int MINIMO_DIAS_COM_DOR = 2;
     private static final int MAXIMO_DIAS_EVIDENCIA = 3;
     private static final int PROVA_PROXIMA_DIAS = 14;
