@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -33,6 +34,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -103,6 +105,21 @@ class AtletaPorIdContratoTest {
         mockMvc.perform(get("/api/v1/atletas/{id}", atletaId).with(tecnicoJwt()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.dataNascimento").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("PUT sem temLesao responde 400 e não chega ao service")
+    void putSemTemLesaoResponde400() throws Exception {
+        String semTemLesao = """
+                {"nome":"Ana Silva","pesoKg":60.0,"alturaCm":165.0,"objetivo":"Correr 10km",
+                 "nivelExperiencia":"INTERMEDIARIO","diasDisponiveis":["SEGUNDA"]}
+                """;
+
+        mockMvc.perform(put("/api/v1/atletas/{id}", atletaId).with(tecnicoJwt())
+                        .contentType(MediaType.APPLICATION_JSON).content(semTemLesao))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(atletaService);
     }
 
     private AtletaOutputDto atleta(LocalDate dataNascimento) {
