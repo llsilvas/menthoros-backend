@@ -229,9 +229,10 @@ class SugestaoCoachGeneratorJobTest {
     @DisplayName("motivos ignorados")
     class MotivosIgnorados {
 
-        @Test
-        @DisplayName("PROVA_ATLETA não vira sugestão e não gera aviso no log")
-        void ignoraProvaAtletaSemWarn() {
+        /** DOR_RECORRENTE: com dor, conversa antes de carga — a sugestão com edição é a fatia 2. */
+        @org.junit.jupiter.params.ParameterizedTest(name = "{0} não vira sugestão e não gera aviso no log")
+        @org.junit.jupiter.params.provider.EnumSource(value = MotivoAtencao.class, names = {"PROVA_ATLETA", "DOR_RECORRENTE"})
+        void ignoraMotivoSemWarn(MotivoAtencao motivo) {
             ch.qos.logback.classic.Logger logger =
                     (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(SugestaoCoachGeneratorJob.class);
             ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
@@ -239,7 +240,7 @@ class SugestaoCoachGeneratorJobTest {
             appender.start();
             logger.addAppender(appender);
             try {
-                CoachAttentionItemOutputDto item = itemDto(Severidade.CRITICA, MotivoAtencao.PROVA_ATLETA, null);
+                CoachAttentionItemOutputDto item = itemDto(Severidade.CRITICA, motivo, null);
                 when(assessoriaRepository.findByAtivoTrue()).thenReturn(List.of(assessoria));
                 when(coachAttentionQueueService.getAttentionQueue()).thenReturn(List.of(item));
 

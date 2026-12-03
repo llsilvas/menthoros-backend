@@ -7,11 +7,16 @@ import br.com.menthoros.backend.enums.MotivoRevisaoProva;
 import br.com.menthoros.backend.enums.Severidade;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.TreeMap;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * Deriva, por fonte, um {@link SinalAtencao} a partir de valores já carregados pelo serviço.
@@ -35,8 +40,17 @@ public class CoachAttentionSignalEvaluator {
     private static final String SOURCE_ZONAS_VENCIDAS = "CoachAttentionSignalEvaluator.avaliarZonasVencidas";
     private static final String SOURCE_SEM_PLANO = "CoachAttentionSignalEvaluator.avaliarSemPlano";
     private static final String SOURCE_PROVA_ATLETA = "CoachAttentionSignalEvaluator.avaliarProvaPendente";
+    private static final String SOURCE_DOR_RECORRENTE = "CoachAttentionSignalEvaluator.evaluateRecurringPain";
     private static final DateTimeFormatter FORMATO_DATA_CURTA =
             DateTimeFormatter.ofPattern("dd MMM", Locale.forLanguageTag("pt-BR"));
+    private static final DateTimeFormatter FORMATO_DIA_MES = DateTimeFormatter.ofPattern("dd/MM");
+
+    // shortcut: limiares globais, mover para config quando o piloto pedir ajuste por assessoria
+    public static final int JANELA_DIAS_DOR = 7;
+    static final int MINIMO_DIAS_COM_DOR = 2;
+    private static final int MAXIMO_DIAS_EVIDENCIA = 3;
+    private static final int PROVA_PROXIMA_DIAS = 14;
+    private static final int MAXIMO_COMENTARIO = 140;
 
     /** Fadiga/forma via classificação de TSB ({@link FaixaTsb}); INFO ou TSB nulo → sem sinal. */
     public Optional<SinalAtencao> avaliarFadiga(Double tsb) {
@@ -192,6 +206,71 @@ public class CoachAttentionSignalEvaluator {
             return label + ": antes " + p.alvoAnteriorNome();
         }
         return label;
+    }
+
+    /**
+     * Dor relatada ({@code Sensacao.DOR}) em pelo menos {@value #MINIMO_DIAS_COM_DOR} dias distintos
+     * da janela de {@value #JANELA_DIAS_DOR} dias (hoje incluído). Um dia tem dor quando qualquer sessão
+     * dele tem dor. {@code CRITICA} quando os dois últimos dias com sensações informadas têm dor;
+     * {@code ALTA} nos demais casos. RPE e prova-alvo só entram como evidência.
+     *
+     * @param workouts         realizados com sensações informadas (o serviço descarta os sem sensações)
+     * @param today            último dia da janela
+     * @param daysToTargetRace dias até a próxima prova-alvo, quando houver — só consultado quando há
+     *                         sinal, para não custar uma query por atleta sem dor
+     */
+    public Optional<SinalAtencao> evaluateRecurringPain(List<RecentWorkout> workouts, LocalDate today,
+                                                        Supplier<Optional<Integer>> daysToTargetRace) {
+        LocalDate inicio = today.minusDays(JANELA_DIAS_DOR - 1L);
+        TreeMap<LocalDate, List<RecentWorkout>> porDia = workouts.stream()
+                .filter(w -> !w.date().isBefore(inicio) && !w.date().isAfter(today))
+                .collect(Collectors.groupingBy(RecentWorkout::date, TreeMap::new, Collectors.toList()));
+
+        // mais recente primeiro; por dia, a sessão com dor de maior RPE
+        List<RecentWorkout> diasComDor = porDia.descendingMap().values().stream()
+                .map(sessoes -> sessoes.stream().filter(RecentWorkout::pain)
+                        .max(Comparator.comparing(RecentWorkout::rpe, Comparator.nullsFirst(Comparator.naturalOrder()))))
+                .flatMap(Optional::stream)
+                .toList();
+        if (diasComDor.size() < MINIMO_DIAS_COM_DOR) {
+            return Optional.empty();
+        }
+
+        List<LocalDate> ultimosDois = porDia.descendingKeySet().stream().limit(2).toList();
+        boolean critica = ultimosDois.stream().allMatch(d -> porDia.get(d).stream().anyMatch(RecentWorkout::pain));
+        Severidade severidade = critica ? Severidade.CRITICA : Severidade.ALTA;
+
+        List<Evidencia> evidencias = new ArrayList<>();
+        diasComDor.stream().limit(MAXIMO_DIAS_EVIDENCIA)
+                .forEach(w -> evidencias.add(new Evidencia("Dor " + w.date().format(FORMATO_DIA_MES), descreverSessao(w))));
+        Integer rpeAntigo = diasComDor.get(diasComDor.size() - 1).rpe();
+        Integer rpeRecente = diasComDor.get(0).rpe();
+        if (rpeAntigo != null && rpeRecente != null && rpeRecente > rpeAntigo) {
+            evidencias.add(new Evidencia("RPE", rpeAntigo + " → " + rpeRecente));
+        }
+        daysToTargetRace.get().filter(dias -> dias >= 0 && dias <= PROVA_PROXIMA_DIAS)
+                .ifPresent(dias -> evidencias.add(new Evidencia("Prova-alvo", "em " + dias + " dias")));
+
+        String rationale = "Dor relatada em " + diasComDor.size() + " dias distintos nos últimos "
+                + JANELA_DIAS_DOR + " dias" + (critica ? ", incluindo os dois últimos treinos com sensações informadas." : ".");
+        return Optional.of(new SinalAtencao(MotivoAtencao.DOR_RECORRENTE, severidade,
+                List.copyOf(evidencias), rationale, List.of(SOURCE_DOR_RECORRENTE, "Sensacao.DOR")));
+    }
+
+    private static String descreverSessao(RecentWorkout w) {
+        StringBuilder sb = new StringBuilder(w.type() != null ? w.type().getLabel() : "Treino");
+        if (w.rpe() != null) {
+            sb.append(" · RPE ").append(w.rpe());
+        }
+        if (w.comment() != null && !w.comment().isBlank()) {
+            String comentario = w.comment().strip();
+            // por code point: cortar por char partiria um emoji (par substituto) ao meio
+            if (comentario.codePointCount(0, comentario.length()) > MAXIMO_COMENTARIO) {
+                comentario = comentario.substring(0, comentario.offsetByCodePoints(0, MAXIMO_COMENTARIO)) + "…";
+            }
+            sb.append(" — \"").append(comentario).append('"');
+        }
+        return sb.toString();
     }
 
     /** Atleta sem plano ativo → SEM_PLANO (ALTA), para não desaparecer da fila. */
