@@ -108,8 +108,12 @@ public class AtletaServiceImpl implements AtletaService {
     /**
      * Atualiza um atleta existente do tenant da requisição atual.
      *
-     * Idempotent: YES — Atualizar com os mesmos dados produz o mesmo resultado.
-     * Side Effects: Database update (Atleta atualizado)
+     * Idempotent: YES — Atualizar com os mesmos dados produz o mesmo resultado (com
+     *   {@code temLesao = false} a descrição do payload é ignorada, então repetir a liberação não
+     *   acrescenta linha nova).
+     * Side Effects: Database update (Atleta atualizado). Na transição {@code temLesao true → false}
+     *   grava {@code dataUltimaLesao = hoje} e acrescenta a descrição a {@code historicoLesoes};
+     *   sem lesão, a descrição gravada vai ao histórico e é limpa.
      * Tenant-aware: YES — usa TenantContext.getRequiredTenantId()
      *
      * @param id UUID do atleta a ser atualizado
@@ -126,14 +130,51 @@ public class AtletaServiceImpl implements AtletaService {
             @CacheEvict(value = "metadados-atleta", key = "#id + '_' + " + TENANT_KEY, condition = HAS_TENANT)
     })
     public AtletaOutputDto updateAtleta(UUID id, AtletaInputDto atletaInputDto) {
+        // null contaria como "sem lesão" e liberaria a lesão ativa sem ninguém pedir
+        if (atletaInputDto.temLesao() == null) {
+            throw new IllegalArgumentException("temLesao é obrigatório");
+        }
         UUID tenantId = TenantContext.getRequiredTenantId();
 
         Atleta atleta = atletaRepository.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Atleta não encontrado: " + id));
 
+        boolean tinhaLesao = Boolean.TRUE.equals(atleta.getTemLesao());
+        String descricaoAnterior = atleta.getDescricaoLesao();
+
         atletaMapper.updateEntity(atletaInputDto, atleta);
+        aplicarRegraDaLesao(atleta, tinhaLesao, descricaoAnterior);
         Atleta saved = atletaRepository.save(atleta);
         return comCobranca(atletaMapper.toOutputDto(saved));
+    }
+
+    /**
+     * Atleta sem lesão nunca guarda descrição: a gravada vai para o histórico. Na liberação
+     * ({@code true → false}) a data de hoje vira {@code dataUltimaLesao}, o que abre a janela de
+     * {@code RETURN_TO_TRAINING} no {@code InjuryPolicyResolver}. Ignorar a descrição do payload é
+     * o que mantém o PUT idempotente (o front manda a descrição com o checkbox desmarcado).
+     */
+    private void aplicarRegraDaLesao(Atleta atleta, boolean tinhaLesao, String descricaoAnterior) {
+        if (Boolean.TRUE.equals(atleta.getTemLesao())) {
+            return;
+        }
+        LocalDate hoje = LocalDate.now(clock);
+        boolean temDescricao = descricaoAnterior != null && !descricaoAnterior.isBlank();
+        if (tinhaLesao) {
+            atleta.setDataUltimaLesao(hoje);
+            acrescentarAoHistorico(atleta, hoje + " — " + (temDescricao ? descricaoAnterior.strip() : "lesão encerrada"));
+            log.info("Lesão liberada: atletaId={}, data={}", atleta.getId(), hoje);
+        } else if (temDescricao) {
+            acrescentarAoHistorico(atleta, hoje + " — " + descricaoAnterior.strip() + " (descrição sem lesão ativa)");
+        }
+        atleta.setDescricaoLesao(null);
+    }
+
+    private static void acrescentarAoHistorico(Atleta atleta, String linha) {
+        // uma linha por evento: quebra de linha no texto livre forjaria linhas no histórico e no prompt
+        String linhaUnica = linha.replaceAll("[\\r\\n]+", " ");
+        String historico = atleta.getHistoricoLesoes();
+        atleta.setHistoricoLesoes(historico == null || historico.isBlank() ? linhaUnica : historico + "\n" + linhaUnica);
     }
 
     /**

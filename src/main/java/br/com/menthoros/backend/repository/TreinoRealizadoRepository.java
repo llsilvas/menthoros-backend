@@ -147,6 +147,22 @@ public interface TreinoRealizadoRepository extends PagingAndSortingRepository<Tr
     boolean existsQueContamEntre(
             @Param("atletaId") UUID atletaId, @Param("de") LocalDate de, @Param("ate") LocalDate ate);
 
+    /**
+     * Realizados da janela do sinal de dor (add-pain-attention-signal, D2), com {@code sensacoes} em
+     * fetch join: sem ele, a coleção {@code EAGER} vira um select por treino a cada abertura da fila.
+     * Mesmo predicado "treino que conta" de {@link #findQueContamByAtletaIdAndDataTreino}:
+     * {@code CANCELADO} fora, {@code NULL} dentro.
+     */
+    @Query("SELECT DISTINCT tr FROM TreinoRealizado tr LEFT JOIN FETCH tr.sensacoes "
+            + "WHERE tr.tenantId = :tenantId AND tr.atleta.id = :atletaId "
+            + "AND tr.dataTreino BETWEEN :inicio AND :fim "
+            + "AND (tr.statusSincronizacao IS NULL OR tr.statusSincronizacao <> br.com.menthoros.backend.enums.StatusSincronizacao.CANCELADO)")
+    List<TreinoRealizado> findWithSensacoesForPainWindow(
+            @Param("tenantId") UUID tenantId,
+            @Param("atletaId") UUID atletaId,
+            @Param("inicio") LocalDate inicio,
+            @Param("fim") LocalDate fim);
+
     @Query("SELECT MIN(t.dataTreino) FROM TreinoRealizado t WHERE t.atleta.id = :atletaId")
     LocalDate findDataPrimeiroTreino(@Param("atletaId") UUID atletaId);
 

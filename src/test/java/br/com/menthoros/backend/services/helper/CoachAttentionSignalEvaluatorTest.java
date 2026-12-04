@@ -1,13 +1,17 @@
 package br.com.menthoros.backend.services.helper;
 
+import br.com.menthoros.backend.dto.output.CoachAttentionItemOutputDto.Evidencia;
 import br.com.menthoros.backend.enums.MotivoAtencao;
 import br.com.menthoros.backend.enums.MotivoRevisaoProva;
 import br.com.menthoros.backend.enums.Severidade;
+import br.com.menthoros.backend.enums.TipoTreino;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -297,6 +301,196 @@ class CoachAttentionSignalEvaluatorTest {
                                             MotivoRevisaoProva motivo, String alvoAnterior) {
             return new ProvaPendenteSinal(nome, java.time.LocalDate.of(2026, 12, 6), "42 KM",
                     faltando, minimo, curta, motivo, alvoAnterior);
+        }
+    }
+
+    @Nested
+    @DisplayName("evaluateRecurringPain")
+    class EvaluateRecurringPain {
+
+        private static final LocalDate HOJE = LocalDate.of(2026, 11, 11);
+
+        @Test
+        @DisplayName("um único dia com dor → sem sinal")
+        void umDia() {
+            assertThat(avaliar(dor(10, 5, null))).isEmpty();
+        }
+
+        @Test
+        @DisplayName("duas sessões com dor no mesmo dia → sem sinal")
+        void mesmoDia() {
+            assertThat(avaliar(dor(10, 5, null), dor(10, 6, null))).isEmpty();
+        }
+
+        @Test
+        @DisplayName("dias com dor fora da janela de 7 dias → sem sinal")
+        void foraDaJanela() {
+            assertThat(avaliar(dor(3, 5, null), dor(2, 6, null))).isEmpty();
+        }
+
+        @Test
+        @DisplayName("sexto dia anterior ainda está na janela")
+        void bordaDaJanela() {
+            assertThat(avaliar(dor(5, 5, null), dor(10, 6, null))).isPresent();
+        }
+
+        @Test
+        @DisplayName("dia sem dor entre os dias com dor → ALTA")
+        void diaSemDorNoMeio() {
+            var sinal = avaliar(dor(6, 5, null), semDor(8, 4), dor(10, 6, null)).orElseThrow();
+
+            assertThat(sinal.motivo()).isEqualTo(MotivoAtencao.DOR_RECORRENTE);
+            assertThat(sinal.severidade()).isEqualTo(Severidade.ALTA);
+        }
+
+        @Test
+        @DisplayName("dia sem dor depois do último dia com dor → ALTA")
+        void diaSemDorDepois() {
+            var sinal = avaliar(dor(9, 4, null), dor(10, 6, null), semDor(11, 3)).orElseThrow();
+
+            assertThat(sinal.severidade()).isEqualTo(Severidade.ALTA);
+        }
+
+        @Test
+        @DisplayName("dois últimos dias com dor → CRITICA, com evidências do mais recente para o mais antigo")
+        void doisUltimosDias() {
+            var sinal = avaliar(dor(9, 4, "Senti um pouco a lombar"), dor(10, 6, "Dores na lombar")).orElseThrow();
+
+            assertThat(sinal.severidade()).isEqualTo(Severidade.CRITICA);
+            assertThat(sinal.evidencias()).containsExactly(
+                    new Evidencia("Dor 10/11", "Contínuo · RPE 6 — \"Dores na lombar\""),
+                    new Evidencia("Dor 09/11", "Contínuo · RPE 4 — \"Senti um pouco a lombar\""),
+                    new Evidencia("RPE", "4 → 6"));
+            assertThat(sinal.rationale()).contains("2 dias");
+        }
+
+        @Test
+        @DisplayName("sessões com e sem dor no mesmo dia → dia com dor, evidência com o RPE da sessão com dor")
+        void sessoesMistasNoMesmoDia() {
+            var sinal = avaliar(dor(9, 4, null), dor(10, 5, null), semDor(10, 7)).orElseThrow();
+
+            assertThat(sinal.severidade()).isEqualTo(Severidade.CRITICA);
+            assertThat(sinal.evidencias().get(0)).isEqualTo(new Evidencia("Dor 10/11", "Contínuo · RPE 5"));
+        }
+
+        @Test
+        @DisplayName("no mesmo dia, a evidência usa a sessão com dor de maior RPE")
+        void maiorRpeDoDia() {
+            var sinal = avaliar(dor(9, 4, null), dor(10, 5, "leve"), dor(10, 8, "forte")).orElseThrow();
+
+            assertThat(sinal.evidencias().get(0).value()).isEqualTo("Contínuo · RPE 8 — \"forte\"");
+        }
+
+        @Test
+        @DisplayName("no máximo 3 dias com dor nas evidências")
+        void maximoTresDias() {
+            var sinal = avaliar(dor(6, 3, null), dor(7, 3, null), dor(8, 3, null), dor(9, 3, null)).orElseThrow();
+
+            assertThat(sinal.evidencias()).extracting(Evidencia::label)
+                    .containsExactly("Dor 09/11", "Dor 08/11", "Dor 07/11");
+        }
+
+        @Test
+        @DisplayName("RPE igual ou menor → sem a evidência de subida")
+        void rpeNaoSubiu() {
+            var sinal = avaliar(dor(9, 6, null), dor(10, 6, null)).orElseThrow();
+
+            assertThat(sinal.evidencias()).extracting(Evidencia::label).doesNotContain("RPE");
+        }
+
+        @Test
+        @DisplayName("rpe nulo → evidência sem RPE e sem a evidência de subida")
+        void rpeNulo() {
+            var sinal = avaliar(dor(9, null, null), dor(10, 6, null)).orElseThrow();
+
+            assertThat(sinal.evidencias()).containsExactly(
+                    new Evidencia("Dor 10/11", "Contínuo · RPE 6"),
+                    new Evidencia("Dor 09/11", "Contínuo"));
+        }
+
+        @Test
+        @DisplayName("tipo nulo → 'Treino'")
+        void tipoNulo() {
+            var sinal = avaliar(
+                    new RecentWorkout(HOJE.withDayOfMonth(9), null, 4, true, null), dor(10, 6, null)).orElseThrow();
+
+            assertThat(sinal.evidencias().get(1).value()).isEqualTo("Treino · RPE 4");
+        }
+
+        @Test
+        @DisplayName("comentário em branco é tratado como ausente")
+        void comentarioEmBranco() {
+            var sinal = avaliar(dor(9, 4, "   "), dor(10, 6, null)).orElseThrow();
+
+            assertThat(sinal.evidencias().get(1).value()).isEqualTo("Contínuo · RPE 4");
+        }
+
+        @Test
+        @DisplayName("comentário de 1000 caracteres → 140 caracteres e '…'")
+        void comentarioLongo() {
+            var sinal = avaliar(dor(9, 4, "a".repeat(1000)), dor(10, 6, null)).orElseThrow();
+
+            assertThat(sinal.evidencias().get(1).value())
+                    .isEqualTo("Contínuo · RPE 4 — \"" + "a".repeat(140) + "…\"");
+        }
+
+        @Test
+        @DisplayName("comentário de exatamente 140 caracteres não é truncado")
+        void comentarioNoLimite() {
+            var sinal = avaliar(dor(9, 4, "b".repeat(140)), dor(10, 6, null)).orElseThrow();
+
+            assertThat(sinal.evidencias().get(1).value()).isEqualTo("Contínuo · RPE 4 — \"" + "b".repeat(140) + "\"");
+        }
+
+        @Test
+        @DisplayName("comentário longo com emoji no corte não parte o par substituto")
+        void comentarioComEmojiNoCorte() {
+            String comentario = "a".repeat(139) + "\uD83D\uDE23" + "b".repeat(10);
+
+            var sinal = avaliar(dor(9, 4, comentario), dor(10, 6, null)).orElseThrow();
+
+            assertThat(sinal.evidencias().get(1).value())
+                    .isEqualTo("Contínuo · RPE 4 — \"" + "a".repeat(139) + "\uD83D\uDE23…\"");
+        }
+
+        @Test
+        @DisplayName("sem dor recorrente, a prova-alvo não é consultada")
+        void provaNaoConsultadaSemSinal() {
+            var sinal = evaluator.evaluateRecurringPain(List.of(dor(10, 5, null)), HOJE,
+                    () -> { throw new AssertionError("prova-alvo consultada sem sinal"); });
+
+            assertThat(sinal).isEmpty();
+        }
+
+        @Test
+        @DisplayName("prova-alvo em até 14 dias vira evidência sem mudar a severidade")
+        void provaProxima() {
+            var sinal = evaluator.evaluateRecurringPain(
+                    List.of(dor(6, 5, null), semDor(8, 4), dor(10, 6, null)), HOJE, () -> Optional.of(11)).orElseThrow();
+
+            assertThat(sinal.severidade()).isEqualTo(Severidade.ALTA);
+            assertThat(sinal.evidencias()).contains(new Evidencia("Prova-alvo", "em 11 dias"));
+        }
+
+        @Test
+        @DisplayName("prova-alvo a 15 dias ou mais não vira evidência")
+        void provaDistante() {
+            var sinal = evaluator.evaluateRecurringPain(
+                    List.of(dor(9, 5, null), dor(10, 6, null)), HOJE, () -> Optional.of(15)).orElseThrow();
+
+            assertThat(sinal.evidencias()).extracting(Evidencia::label).doesNotContain("Prova-alvo");
+        }
+
+        private Optional<SinalAtencao> avaliar(RecentWorkout... workouts) {
+            return evaluator.evaluateRecurringPain(List.of(workouts), HOJE, Optional::empty);
+        }
+
+        private RecentWorkout dor(int dia, Integer rpe, String comentario) {
+            return new RecentWorkout(HOJE.withDayOfMonth(dia), TipoTreino.CONTINUO, rpe, true, comentario);
+        }
+
+        private RecentWorkout semDor(int dia, Integer rpe) {
+            return new RecentWorkout(HOJE.withDayOfMonth(dia), TipoTreino.CONTINUO, rpe, false, null);
         }
     }
 }

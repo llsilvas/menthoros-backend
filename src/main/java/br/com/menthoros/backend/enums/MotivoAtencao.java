@@ -13,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public enum MotivoAtencao {
 
+    DOR_RECORRENTE(55, "Dor relatada em 2 ou mais dias da última semana: conversar com o atleta antes de ajustar a carga."),
     FADIGA(50, "Revisar carga: reduzir volume/intensidade ou inserir recuperação até o TSB normalizar."),
     PROVA_ATLETA(45, "Revise a prova e o plano das próximas semanas."),
     SOBRECARGA(40, "Reduzir a progressão da semana ou inserir recuperação ativa; evitar novo aumento de carga."),

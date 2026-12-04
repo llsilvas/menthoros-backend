@@ -13,7 +13,9 @@ import br.com.menthoros.backend.entity.PlanoMetaDados;
 import br.com.menthoros.backend.entity.TreinoRealizado;
 import br.com.menthoros.backend.enums.AtletaStatus;
 import br.com.menthoros.backend.enums.MotivoAtencao;
+import br.com.menthoros.backend.enums.Sensacao;
 import br.com.menthoros.backend.enums.Severidade;
+import br.com.menthoros.backend.enums.TipoTreino;
 import br.com.menthoros.backend.multitenancy.TenantContext;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.MetricasDiariasRepository;
@@ -29,11 +31,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -41,6 +45,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -289,6 +294,127 @@ class CoachAttentionQueueServiceImplTest {
                     .atleta(atleta)
                     .build();
             when(provaRepository.findPendentesRevisaoByAssessoria(eq(tenantId), any())).thenReturn(List.of(prova));
+        }
+    }
+
+    @Nested
+    @DisplayName("getAttentionQueue — dor recorrente")
+    class DorRecorrente {
+
+        private final LocalDate hoje = LocalDate.now(CLOCK);
+
+        @Test
+        @DisplayName("dor CRITICA e fadiga CRITICA → DOR_RECORRENTE principal e fadiga nas evidências")
+        void dorVenceFadigaNaMesmaSeveridade() {
+            ligarSinalDeDor();
+            Atleta atleta = atletaPadrao();
+            comTsb(atleta, -40.0);
+            comRealizados(atleta, realizado(2, 4, Sensacao.DOR), realizado(1, 6, Sensacao.DOR));
+            semProva(atleta);
+
+            assertThat(service.getAttentionQueue()).singleElement().satisfies(item -> {
+                assertThat(item.primaryReason()).isEqualTo(MotivoAtencao.DOR_RECORRENTE);
+                assertThat(item.severity()).isEqualTo(Severidade.CRITICA);
+                assertThat(item.evidence()).extracting(Evidencia::label).contains("TSB", "RPE");
+            });
+        }
+
+        @Test
+        @DisplayName("dor ALTA e fadiga CRITICA → FADIGA principal e a dor nas evidências")
+        void fadigaCriticaVenceDorAlta() {
+            ligarSinalDeDor();
+            Atleta atleta = atletaPadrao();
+            comTsb(atleta, -40.0);
+            comRealizados(atleta, realizado(3, 4, Sensacao.DOR), realizado(2, 6, Sensacao.DOR),
+                    realizado(1, 3, Sensacao.CALOR));
+            semProva(atleta);
+
+            assertThat(service.getAttentionQueue()).singleElement().satisfies(item -> {
+                assertThat(item.primaryReason()).isEqualTo(MotivoAtencao.FADIGA);
+                assertThat(item.evidence()).extracting(Evidencia::label).contains("Dor 16/06", "Dor 15/06");
+            });
+        }
+
+        @Test
+        @DisplayName("realizado sem sensações (sem feedback ou só RPE) não rebaixa para ALTA")
+        void semSensacoesNaoRebaixa() {
+            ligarSinalDeDor();
+            Atleta atleta = atletaPadrao();
+            semTsb(atleta);
+            comRealizados(atleta, realizado(3, 4, Sensacao.DOR), realizado(2, 6, Sensacao.DOR),
+                    realizado(1, 5), realizadoSemSensacoes(0));
+            semProva(atleta);
+
+            assertThat(service.getAttentionQueue()).singleElement().satisfies(item -> {
+                assertThat(item.primaryReason()).isEqualTo(MotivoAtencao.DOR_RECORRENTE);
+                assertThat(item.severity()).isEqualTo(Severidade.CRITICA);
+            });
+        }
+
+        @Test
+        @DisplayName("consulta com o tenant do contexto e a janela de 7 dias; prova-alvo próxima vira evidência")
+        void consultaPorTenantEComProva() {
+            ligarSinalDeDor();
+            Atleta atleta = atletaPadrao();
+            semTsb(atleta);
+            comRealizados(atleta, realizado(2, 4, Sensacao.DOR), realizado(1, 6, Sensacao.DOR));
+            Prova treino = Prova.builder().dataProva(hoje.plusDays(5)).provaAlvo(false).build();
+            Prova alvo = Prova.builder().dataProva(hoje.plusDays(11)).provaAlvo(true).build();
+            when(provaRepository.findUpcomingByAtletaIdAndTenantId(atleta.getId(), tenantId, hoje))
+                    .thenReturn(List.of(treino, alvo));
+
+            assertThat(service.getAttentionQueue()).singleElement().satisfies(item ->
+                    assertThat(item.evidence()).contains(new Evidencia("Prova-alvo", "em 11 dias")));
+            verify(treinoRealizadoRepository).findWithSensacoesForPainWindow(tenantId, atleta.getId(), hoje.minusDays(6), hoje);
+        }
+
+        @Test
+        @DisplayName("flag desligado → não consulta realizados nem provas para a dor")
+        void flagDesligado() {
+            Atleta atleta = atletaPadrao();
+            semTsb(atleta);
+
+            assertThat(service.getAttentionQueue()).isEmpty();
+            verify(treinoRealizadoRepository, never()).findWithSensacoesForPainWindow(any(), any(), any(), any());
+            verify(provaRepository, never()).findUpcomingByAtletaIdAndTenantId(any(), any(), any());
+        }
+
+        private void ligarSinalDeDor() {
+            ReflectionTestUtils.setField(service, "painSignalEnabled", true);
+        }
+
+        private Atleta atletaPadrao() {
+            Atleta atleta = atletaAtivo("Ana", true);
+            roster(atleta);
+            comPlanoSemAlertas(atleta);
+            semPerdidos(atleta);
+            semAtividade(atleta);
+            return atleta;
+        }
+
+        private void comRealizados(Atleta atleta, TreinoRealizado... realizados) {
+            when(treinoRealizadoRepository.findWithSensacoesForPainWindow(eq(tenantId), eq(atleta.getId()), any(), any()))
+                    .thenReturn(List.of(realizados));
+        }
+
+        private void semProva(Atleta atleta) {
+            when(provaRepository.findUpcomingByAtletaIdAndTenantId(eq(atleta.getId()), eq(tenantId), any()))
+                    .thenReturn(List.of());
+        }
+
+        private TreinoRealizado realizado(int diasAtras, Integer rpe, Sensacao... sensacoes) {
+            TreinoRealizado tr = realizadoSemSensacoes(diasAtras);
+            tr.setPercepcaoEsforco(rpe);
+            tr.setSensacoes(new HashSet<>(List.of(sensacoes)));
+            return tr;
+        }
+
+        private TreinoRealizado realizadoSemSensacoes(int diasAtras) {
+            TreinoRealizado tr = new TreinoRealizado();
+            tr.setDataTreino(hoje.minusDays(diasAtras));
+            tr.setTipoTreino(TipoTreino.CONTINUO);
+            tr.setSensacoes(new HashSet<>());
+            return tr;
         }
     }
 

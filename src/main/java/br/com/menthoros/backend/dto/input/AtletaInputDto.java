@@ -47,7 +47,9 @@ public record AtletaInputDto(
         DiaSemana diaPreferidoLongo,
 
         @Schema(description = "Indica se o atleta possui alguma lesão", example = "false", requiredMode = Schema.RequiredMode.REQUIRED)
-        boolean temLesao,
+        // Boolean + @NotNull: com o primitivo, payload sem o campo virava false e liberava a lesão
+        @NotNull(message = "temLesao é obrigatório")
+        Boolean temLesao,
 
         @Schema(description = "Descrição detalhada da lesão, caso exista", example = "Tendinite no joelho direito")
         @Size(max = 1000, message = "Descrição da lesão deve ter no máximo 1000 caracteres")
