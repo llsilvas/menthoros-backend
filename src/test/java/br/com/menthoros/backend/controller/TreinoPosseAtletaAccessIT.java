@@ -337,8 +337,8 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
             long antes = contarRealizadosDoAtleta();
 
             String bodyDoOutro = """
-                    {"atletaId":"%s","dataTreino":"%s","tipoTreino":"CONTINUO","fonteDados":"MANUAL","duracaoMin":"35","distanciaKm":6.0}
-                    """.formatted(atletaDonoId, novo.getDataTreino());
+                    {"atletaId":"%s","dataTreino":"%s","diaSemana":"%s","tipoTreino":"CONTINUO","fonteDados":"MANUAL","duracaoMin":"35","distanciaKm":6.0}
+                    """.formatted(atletaDonoId, novo.getDataTreino(), novo.getDiaSemana().name());
 
             mockMvc.perform(post("/api/v1/treinos/{id}/marcar-realizado", novo.getId())
                             .with(jwtDe(subOutro, "ATLETA"))
@@ -348,8 +348,8 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
             assertThat(contarRealizadosDoAtleta()).isEqualTo(antes);
 
             String bodyDoDono = """
-                    {"atletaId":"%s","dataTreino":"%s","tipoTreino":"CONTINUO","fonteDados":"MANUAL","duracaoMin":"35","distanciaKm":6.0}
-                    """.formatted(atletaDonoId, novo.getDataTreino());
+                    {"atletaId":"%s","dataTreino":"%s","diaSemana":"%s","tipoTreino":"CONTINUO","fonteDados":"MANUAL","duracaoMin":"35","distanciaKm":6.0}
+                    """.formatted(atletaDonoId, novo.getDataTreino(), novo.getDiaSemana().name());
 
             mockMvc.perform(post("/api/v1/treinos/{id}/marcar-realizado", novo.getId())
                             .with(jwtDe(subDono, "ATLETA"))
