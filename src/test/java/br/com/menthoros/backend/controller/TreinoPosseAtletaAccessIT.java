@@ -39,6 +39,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
@@ -353,7 +354,8 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
 
     /** Contagem de treinos realizados. O repository expõe PagingAndSortingRepository, sem count(). */
     private long contarRealizados() {
-        return StreamSupport.stream(treinoRealizadoRepository.findAll().spliterator(), false).count();
+        return StreamSupport.stream(
+                treinoRealizadoRepository.findAll(Sort.unsorted()).spliterator(), false).count();
     }
 
     /**
