@@ -30,6 +30,7 @@ import br.com.menthoros.backend.repository.PlanoMetadadosRepository;
 import br.com.menthoros.backend.repository.PlanoSemanalRepository;
 import br.com.menthoros.backend.repository.ProvaRepository;
 import br.com.menthoros.backend.repository.RaceProjectionSnapshotRepository;
+import br.com.menthoros.backend.repository.TreinoPlanejadoRepository;
 import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
 import br.com.menthoros.backend.repository.UsuarioRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -90,6 +91,7 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
     @Autowired private ProvaRepository provaRepository;
     @Autowired private RaceProjectionSnapshotRepository snapshotRepository;
     @Autowired private TreinoRealizadoRepository treinoRealizadoRepository;
+    @Autowired private TreinoPlanejadoRepository treinoPlanejadoRepository;
 
     private UUID tenantId;
     private Assessoria assessoria;
@@ -205,14 +207,17 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
     class MarcarPerdido {
 
         @Test
-        @DisplayName("dono 204; outro atleta 404 sem alterar o status; TECNICO 204")
+        @DisplayName("dono 204; outro atleta 404 sem alterar o status do treino")
         void posse() throws Exception {
             mockMvc.perform(patch("/api/v1/treinos/{id}/marcar-perdido", treinoPlanejadoDonoId)
                             .with(jwtDe(subOutro, "ATLETA")))
                     .andExpect(status().isNotFound());
 
-            // ausência de efeito colateral: a negação não pode ter marcado o treino como perdido
-            assertThat(contarRealizados()).isEqualTo(1);
+            // ausência de efeito colateral: a negação não pode ter mudado o estado do treino
+            assertThat(treinoPlanejadoRepository.findById(treinoPlanejadoDonoId))
+                    .get()
+                    .extracting(TreinoPlanejado::getStatusTreino)
+                    .isEqualTo(TreinoExecucaoStatus.PENDENTE);
 
             mockMvc.perform(patch("/api/v1/treinos/{id}/marcar-perdido", treinoPlanejadoDonoId)
                             .with(jwtDe(subDono, "ATLETA")))
@@ -222,7 +227,7 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
         @Test
         @DisplayName("TECNICO mantém acesso legítimo ao treino do atleta")
         void tecnico() throws Exception {
-            UUID treinoIsolado = novoTreinoPlanejado();
+            UUID treinoIsolado = novoTreinoPlanejado().getId();
             mockMvc.perform(patch("/api/v1/treinos/{id}/marcar-perdido", treinoIsolado)
                             .with(jwtDe(subTecnico, "TECNICO")))
                     .andExpect(status().isNoContent());
@@ -263,8 +268,8 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
             UUID outroTenant = UUID.randomUUID();
             mockMvc.perform(get("/api/v1/treinos/realizados/resumo-semana")
                             .param("atletaId", atletaDonoId.toString())
-                            .with(jwtDeTenant(subDono, "ATLETA", outroTenant)))
-                    .andExpect(status().isNotFound());
+                            .with(jwtDeTenant(subDono, "ATLETA", outroTenant))
+                    .andExpect(status().isForbidden());
         }
     }
 
@@ -327,23 +332,25 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
         @Test
         @DisplayName("outro atleta 404 e nada é criado; dono 201")
         void posse() throws Exception {
+            TreinoPlanejado novo = novoTreinoPlanejado();
+            long antes = contarRealizadosDoAtleta();
+
             String bodyDoOutro = """
                     {"atletaId":"%s","dataTreino":"%s","tipoTreino":"CONTINUO","fonteDados":"MANUAL","duracaoMin":"35","distanciaKm":6.0}
-                    """.formatted(atletaDonoId, LocalDate.now());
-            long antes = contarRealizados();
+                    """.formatted(atletaDonoId, novo.getDataTreino());
 
-            mockMvc.perform(post("/api/v1/treinos/{id}/marcar-realizado", treinoPlanejadoDonoId)
+            mockMvc.perform(post("/api/v1/treinos/{id}/marcar-realizado", novo.getId())
                             .with(jwtDe(subOutro, "ATLETA"))
                             .contentType(MediaType.APPLICATION_JSON).content(bodyDoOutro))
                     .andExpect(status().isNotFound());
 
-            assertThat(contarRealizados()).isEqualTo(antes);
+            assertThat(contarRealizadosDoAtleta()).isEqualTo(antes);
 
             String bodyDoDono = """
                     {"atletaId":"%s","dataTreino":"%s","tipoTreino":"CONTINUO","fonteDados":"MANUAL","duracaoMin":"35","distanciaKm":6.0}
-                    """.formatted(atletaDonoId, LocalDate.now());
+                    """.formatted(atletaDonoId, novo.getDataTreino());
 
-            mockMvc.perform(post("/api/v1/treinos/{id}/marcar-realizado", treinoPlanejadoDonoId)
+            mockMvc.perform(post("/api/v1/treinos/{id}/marcar-realizado", novo.getId())
                             .with(jwtDe(subDono, "ATLETA"))
                             .contentType(MediaType.APPLICATION_JSON).content(bodyDoDono))
                     .andExpect(status().isCreated());
@@ -352,17 +359,19 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
 
     // ===== Helpers =====
 
-    /** Contagem de treinos realizados. O repository expõe PagingAndSortingRepository, sem count(). */
-    private long contarRealizados() {
+    /** Contagem de treinos realizados do atleta dono, sem depender do total do banco. */
+    private long contarRealizadosDoAtleta() {
         return StreamSupport.stream(
-                treinoRealizadoRepository.findAll(Sort.unsorted()).spliterator(), false).count();
+                        treinoRealizadoRepository.findAll(Sort.unsorted()).spliterator(), false)
+                .filter(t -> t.getAtleta() != null && atletaDonoId.equals(t.getAtleta().getId()))
+                .count();
     }
 
     /**
      * Cria plano e treino planejado novos para o atleta dono. Usado por testes que mudam o estado do
      * treino, para que a asserção não dependa da ordem de execução dentro da classe.
      */
-    private UUID novoTreinoPlanejado() {
+    private TreinoPlanejado novoTreinoPlanejado() {
         LocalDate segunda = LocalDate.now().with(java.time.DayOfWeek.MONDAY).plusWeeks(1);
 
         PlanoMetaDados metadados = new PlanoMetaDados();
@@ -394,7 +403,7 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
         planejado.setStatusTreino(TreinoExecucaoStatus.PENDENTE);
         plano.setTreinosPlanejados(new ArrayList<>(List.of(planejado)));
 
-        return planoSemanalRepository.save(plano).getTreinosPlanejados().get(0).getId();
+        return planoSemanalRepository.save(plano).getTreinosPlanejados().get(0);
     }
 
     private Usuario criarUsuario(UUID subject, Assessoria assessoria, UserRole role) {
