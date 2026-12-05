@@ -373,7 +373,12 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
      * treino, para que a asserção não dependa da ordem de execução dentro da classe.
      */
     private TreinoPlanejado novoTreinoPlanejado() {
-        LocalDate segunda = LocalDate.now().with(java.time.DayOfWeek.MONDAY).plusWeeks(1);
+        // Domingo da semana anterior: fica no passado, dentro da janela de 7 dias aceita pelo
+        // registro de treino e em uma semana diferente da criada no setUp, para não duplicar
+        // plano da mesma semana do mesmo atleta.
+        LocalDate data = LocalDate.now().with(java.time.DayOfWeek.MONDAY).minusDays(1);
+        DiaSemana dia = DiaSemana.valueOf(data.getDayOfWeek().name());
+        LocalDate semanaInicio = data.with(java.time.DayOfWeek.MONDAY);
 
         PlanoMetaDados metadados = metadadosDono;
 
@@ -381,8 +386,8 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
         plano.setAtleta(atletaDono);
         plano.setAssessoria(assessoria);
         plano.setPlanoMetaDados(metadados);
-        plano.setSemanaInicio(segunda);
-        plano.setSemanaFim(segunda.plusDays(6));
+        plano.setSemanaInicio(semanaInicio);
+        plano.setSemanaFim(semanaInicio.plusDays(6));
         plano.setVolumePlanejadoKm(new BigDecimal("10.000"));
         plano.setVolumeAlvoKm(new BigDecimal("10.000"));
         plano.setStatus(PlanoStatus.PLANEJADO);
@@ -392,8 +397,8 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
         planejado.setPlanoSemanal(plano);
         planejado.setAtleta(atletaDono);
         planejado.setTenantId(tenantId);
-        planejado.setDiaSemana(DiaSemana.QUARTA);
-        planejado.setDataTreino(segunda.plusDays(2));
+        planejado.setDiaSemana(dia);
+        planejado.setDataTreino(data);
         planejado.setTipoTreino(TipoTreino.CONTINUO);
         planejado.setDuracaoMin(Duration.ofMinutes(30));
         planejado.setDistanciaKm(new BigDecimal("5.000"));
