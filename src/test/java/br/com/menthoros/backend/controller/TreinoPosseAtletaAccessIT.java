@@ -268,7 +268,7 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
             UUID outroTenant = UUID.randomUUID();
             mockMvc.perform(get("/api/v1/treinos/realizados/resumo-semana")
                             .param("atletaId", atletaDonoId.toString())
-                            .with(jwtDeTenant(subDono, "ATLETA", outroTenant))
+                            .with(jwtDeTenant(subDono, "ATLETA", outroTenant)))
                     .andExpect(status().isForbidden());
         }
     }
