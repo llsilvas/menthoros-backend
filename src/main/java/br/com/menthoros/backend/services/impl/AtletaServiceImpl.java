@@ -294,13 +294,26 @@ public class AtletaServiceImpl implements AtletaService {
      * Dispara o recálculo completo do histórico de métricas TSB do atleta.
      *
      * Idempotent: NO — Atualiza métricas a cada chamada; dados mudam com o tempo.
-     * Side Effects: Database update (múltiplos registros de TSB atualizados)
-     * Tenant-aware: NO — operação interna acionada via ID; tenant já validado no momento da criação do atleta.
+     * Side Effects: Database delete + insert/update (métricas diárias e PlanoMetaDados)
+     * Tenant-aware: YES — SEC-01: resolve o atleta com findByIdAndTenantId antes de delegar.
+     *
+     * <p><b>Por que a validação fica aqui e não só no {@code @RequireTenant} do controller:</b>
+     * {@code TsbServiceImpl.recalcularHistoricoCompleto} resolve o atleta por {@code findById}
+     * global e apaga/reconstrói o histórico — é "Tenant-aware: NO" por contrato e não deve ser
+     * alterado para uso interno. Manter a barreira no serviço garante que a operação continue
+     * isolada para qualquer chamador (outro controller, job, chamada interna futura) e não apenas
+     * para o caminho HTTP que hoje passa pelo aspecto.
      *
      * @param id UUID do atleta cujas métricas serão recalculadas
+     * @throws IllegalStateException se não houver tenant no contexto da requisição
+     * @throws ResourceNotFoundException se o atleta não pertencer ao tenant atual
      */
     @Override
     public void recalcularMetricasAtleta(UUID id) {
+        UUID tenantId = TenantContext.getRequiredTenantId();
+        // 404 e não 403: não confirma a existência do recurso em outro tenant.
+        atletaRepository.findByIdAndTenantId(id, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Atleta não encontrado: " + id));
         tsbService.recalcularHistoricoCompleto(id);
     }
 
