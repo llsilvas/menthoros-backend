@@ -137,6 +137,11 @@ public class AtletaController {
     
     @PostMapping("/{id}/recalcular-metricas")
     @PreAuthorize("hasAnyRole('TECNICO', 'ADMIN')")
+    // SEC-01 / GAP-026: sem @RequireTenant este endpoint aceitava o UUID de atleta de OUTRO tenant
+    // (o serviço delegado resolve o atleta por findById global e apaga/reconstrói as métricas).
+    // O @PreAuthorize sozinho não isola tenant: ele decide papel, não propriedade do recurso.
+    // Mesmo padrão do /convite logo abaixo.
+    @RequireTenant(resourceParamIndex = 0)
     @Operation(summary = "Recalcular métricas do atleta", description = "Recalcula as métricas de um atleta específico")
     @ApiResponses(value = {
         @ApiResponse(responseCode = "204", description = "Métricas recalculadas com sucesso"),
