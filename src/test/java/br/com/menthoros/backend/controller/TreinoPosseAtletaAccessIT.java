@@ -93,6 +93,7 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
     @Autowired private TreinoRealizadoRepository treinoRealizadoRepository;
     @Autowired private TreinoPlanejadoRepository treinoPlanejadoRepository;
 
+    private PlanoMetaDados metadadosDono;
     private UUID tenantId;
     private Assessoria assessoria;
     private Atleta atletaDono;
@@ -132,12 +133,12 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
         metadados.setAtleta(dono);
         metadados.setAssessoria(assessoria);
         metadados.setDiaPreferidoLongo(DiaSemana.QUARTA);
-        metadados = planoMetadadosRepository.save(metadados);
+        metadadosDono = planoMetadadosRepository.save(metadados);
 
         PlanoSemanal plano = new PlanoSemanal();
         plano.setAtleta(dono);
         plano.setAssessoria(assessoria);
-        plano.setPlanoMetaDados(metadados);
+        plano.setPlanoMetaDados(metadadosDono);
         plano.setSemanaInicio(segunda);
         plano.setSemanaFim(segunda.plusDays(6));
         plano.setVolumePlanejadoKm(new BigDecimal("10.000"));
@@ -374,11 +375,7 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
     private TreinoPlanejado novoTreinoPlanejado() {
         LocalDate segunda = LocalDate.now().with(java.time.DayOfWeek.MONDAY).plusWeeks(1);
 
-        PlanoMetaDados metadados = new PlanoMetaDados();
-        metadados.setAtleta(atletaDono);
-        metadados.setAssessoria(assessoria);
-        metadados.setDiaPreferidoLongo(DiaSemana.QUARTA);
-        metadados = planoMetadadosRepository.save(metadados);
+        PlanoMetaDados metadados = metadadosDono;
 
         PlanoSemanal plano = new PlanoSemanal();
         plano.setAtleta(atletaDono);
