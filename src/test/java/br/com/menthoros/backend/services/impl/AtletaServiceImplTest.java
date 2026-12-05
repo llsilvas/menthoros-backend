@@ -477,11 +477,42 @@ class AtletaServiceImplTest {
     }
 
     @Test
-    @DisplayName("recalcularMetricasAtleta deve delegar para TsbService")
+    @DisplayName("recalcularMetricasAtleta deve delegar para TsbService quando o atleta é do tenant")
     void testRecalcularMetricasAtleta() {
+        // SEC-01: o serviço passou a resolver o atleta com escopo de tenant antes de delegar.
+        when(atletaRepository.findByIdAndTenantId(atletaId, tenantId))
+                .thenReturn(Optional.of(atletaEntity));
+
         atletaService.recalcularMetricasAtleta(atletaId);
 
+        verify(atletaRepository).findByIdAndTenantId(atletaId, tenantId);
         verify(tsbService).recalcularHistoricoCompleto(atletaId);
+    }
+
+    @Test
+    @DisplayName("SEC-01: recalcularMetricasAtleta NÃO delega quando o atleta é de outro tenant")
+    void testRecalcularMetricasAtletaCrossTenantNaoDelega() {
+        // findByIdAndTenantId vazio é exatamente o que o repositório devolve para atleta de outro
+        // tenant (ver RepositoryTenantIsolationTest) — não há caminho de leitura global aqui.
+        when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> atletaService.recalcularMetricasAtleta(atletaId))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        // O efeito colateral é o que a SEC-01 corrige: nada de apagar/reconstruir métrica alheia.
+        verify(tsbService, never()).recalcularHistoricoCompleto(any());
+    }
+
+    @Test
+    @DisplayName("SEC-01: recalcularMetricasAtleta exige tenant no contexto")
+    void testRecalcularMetricasAtletaSemTenantNaoDelega() {
+        TenantContext.clear();
+
+        assertThatThrownBy(() -> atletaService.recalcularMetricasAtleta(atletaId))
+                .isInstanceOf(IllegalStateException.class);
+
+        verify(atletaRepository, never()).findByIdAndTenantId(any(), any());
+        verify(tsbService, never()).recalcularHistoricoCompleto(any());
     }
 
     @Test
