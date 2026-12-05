@@ -13,6 +13,7 @@ import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.ProvaRepository;
 import br.com.menthoros.backend.repository.RaceProjectionSnapshotRepository;
 import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
+import br.com.menthoros.backend.security.AuthenticatedAtletaResolver;
 import br.com.menthoros.backend.services.RaceProjectionService;
 import br.com.menthoros.backend.skills.race.CoachGoalOverride;
 import br.com.menthoros.backend.skills.race.CTLForecast;
@@ -60,6 +61,7 @@ public class RaceProjectionServiceImpl implements RaceProjectionService {
     private final RaceProjectionSkill raceProjectionSkill;
     private final AthleteProfileMapper athleteProfileMapper;
     private final ObjectMapper objectMapper;
+    private final AuthenticatedAtletaResolver atletaResolver;
 
     @Override
     @Transactional
@@ -147,12 +149,28 @@ public class RaceProjectionServiceImpl implements RaceProjectionService {
     @Transactional(readOnly = true)
     public Optional<AthleteProjectionViewDto> getAthleteView(UUID atletaId, UUID provaId, UUID tenantId) {
         validateAtleta(atletaId, tenantId);
+        exigirPosseDoAtleta(atletaId);
         return snapshotRepository.findOfficialByAthleteIdAndRaceId(atletaId, provaId)
                 .filter(s -> s.getCoachReviewedAt() != null)
                 .map(this::toAthleteViewDto);
     }
 
     // --- helpers ---
+
+    /**
+     * Posse (SEC-06b): {@code @RequireTenant} responde "pertence ao tenant?", não "é o meu atleta?".
+     * Um principal que atua só como ATLETA lê exclusivamente a própria projeção. Violação responde
+     * 404, indistinguível de recurso inexistente, mesmo padrão de {@code ProvaServiceImpl}.
+     */
+    private void exigirPosseDoAtleta(UUID atletaId) {
+        if (atletaId == null) {
+            return;
+        }
+        if (atletaResolver.atuaComoAtleta() && !atletaId.equals(atletaResolver.resolverAtletaIdAtual())) {
+            log.warn("Atleta tentou ler projeção de outro atleta: atletaId={}", atletaId);
+            throw new ResourceNotFoundException("Atleta não encontrado: " + atletaId);
+        }
+    }
 
     private void validateAtleta(UUID atletaId, UUID tenantId) {
         if (!atletaRepository.findByIdAndTenantId(atletaId, tenantId).isPresent()) {
