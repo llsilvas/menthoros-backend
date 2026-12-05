@@ -14,6 +14,7 @@ import br.com.menthoros.backend.services.IngestaoTreinoRealizadoService;
 import br.com.menthoros.backend.services.helper.SugestaoReclassificacao;
 import br.com.menthoros.backend.services.helper.TreinoDedupHelper;
 import br.com.menthoros.backend.services.helper.TipoTreinoConsistenciaValidator;
+import br.com.menthoros.backend.security.AuthenticatedAtletaResolver;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -57,6 +58,9 @@ class TreinoServiceConsistenciaValidatorTest {
     @Mock private PlanoMetadadosRepository planoMetaDadosRepository;
     @Mock private ApplicationEventPublisher eventPublisher;
     @Mock private TipoTreinoConsistenciaValidator consistenciaValidator;
+
+    @Mock
+    private AuthenticatedAtletaResolver atletaResolver;
 
     @InjectMocks
     private TreinoServiceImpl treinoService;

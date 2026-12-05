@@ -12,6 +12,7 @@ import br.com.menthoros.backend.enums.DistanciaProva;
 import br.com.menthoros.backend.enums.NivelExperiencia;
 import br.com.menthoros.backend.enums.TipoTreino;
 import br.com.menthoros.backend.exception.ResourceNotFoundException;
+import br.com.menthoros.backend.security.AuthenticatedAtletaResolver;
 import br.com.menthoros.backend.mapper.AthleteProfileMapper;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.ProvaRepository;
@@ -76,6 +77,8 @@ class RaceProjectionServiceImplTest {
     private RaceProjectionSkill raceProjectionSkill;
     @Mock
     private AthleteProfileMapper athleteProfileMapper;
+    @Mock
+    private AuthenticatedAtletaResolver atletaResolver;
 
     @Captor
     private ArgumentCaptor<RaceProjectionInput> inputCaptor;
@@ -94,7 +97,8 @@ class RaceProjectionServiceImplTest {
     void setUp() {
         service = new RaceProjectionServiceImpl(
                 atletaRepository, treinoRealizadoRepository, provaRepository,
-                snapshotRepository, raceProjectionSkill, athleteProfileMapper, objectMapper);
+                snapshotRepository, raceProjectionSkill, athleteProfileMapper, objectMapper,
+                atletaResolver);
 
         tenantId = UUID.randomUUID();
         atletaId = UUID.randomUUID();

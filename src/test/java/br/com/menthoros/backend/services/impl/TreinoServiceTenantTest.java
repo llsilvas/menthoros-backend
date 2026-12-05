@@ -13,6 +13,7 @@ import br.com.menthoros.backend.multitenancy.TenantContext;
 import br.com.menthoros.backend.repository.*;
 import br.com.menthoros.backend.services.IngestaoTreinoRealizadoService;
 import br.com.menthoros.backend.services.helper.TreinoDedupHelper;
+import br.com.menthoros.backend.security.AuthenticatedAtletaResolver;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -51,6 +52,9 @@ class TreinoServiceTenantTest {
     @Mock private PlanoMetadadosRepository planoMetaDadosRepository;
     @Mock private ApplicationEventPublisher eventPublisher;
     @Mock private br.com.menthoros.backend.services.plano.ProvaResultadoSyncer provaResultadoSyncer;
+
+    @Mock
+    private AuthenticatedAtletaResolver atletaResolver;
 
     @InjectMocks
     private TreinoServiceImpl treinoService;

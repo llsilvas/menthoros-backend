@@ -19,6 +19,7 @@ import br.com.menthoros.backend.repository.*;
 import br.com.menthoros.backend.events.TreinoRegistradoEvent;
 import br.com.menthoros.backend.multitenancy.TenantContext;
 import org.springframework.security.access.AccessDeniedException;
+import br.com.menthoros.backend.security.AuthenticatedAtletaResolver;
 import br.com.menthoros.backend.services.IngestaoTreinoRealizadoService;
 import br.com.menthoros.backend.services.TreinoService;
 import br.com.menthoros.backend.services.helper.AtletaHojeResolver;
@@ -62,6 +63,27 @@ public class TreinoServiceImpl implements TreinoService {
     private final Clock clock;
     private final ProvaResultadoSyncer provaResultadoSyncer;
     private final AtletaHojeResolver hojeResolver;
+    private final AuthenticatedAtletaResolver atletaResolver;
+
+    /**
+     * Posse do recurso: um principal que atua só como ATLETA opera exclusivamente no próprio
+     * {@code atletaId}. Violação responde 404, indistinguível de recurso inexistente — mesmo padrão
+     * de {@code ProvaServiceImpl#resolveAtletaComPosse} e do isolamento de tenant.
+     *
+     * <p>Idempotent: YES · Side Effects: NONE (leitura) · Tenant-aware: YES.
+     *
+     * <p>Corrige SEC-06a: as rotas de escrita de treino validavam que o atleta pertencia ao tenant,
+     * mas nunca que o principal era o dono daquele atleta.
+     */
+    private void exigirPosseDoAtleta(UUID atletaId) {
+        if (atletaId == null) {
+            return;
+        }
+        if (atletaResolver.atuaComoAtleta() && !atletaId.equals(atletaResolver.resolverAtletaIdAtual())) {
+            log.warn("Atleta tentou operar sobre treino de outro atleta: atletaId={}", atletaId);
+            throw new DomainNotFoundException("Atleta não encontrado");
+        }
+    }
 
     /**
      * Registra um treino realizado vinculado (opcionalmente) a um treino planejado.
@@ -88,6 +110,9 @@ public class TreinoServiceImpl implements TreinoService {
         UUID tenantId = TenantContext.getRequiredTenantId();
         Atleta atleta = atletaRepository.findByIdAndTenantId(treinoRealizado.atletaId(), tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Atleta não encontrado"));
+
+        // 2b) Posse (SEC-06a): atleta só registra treino para si; treinador/admin seguem livres.
+        exigirPosseDoAtleta(atleta.getId());
 
         // 3) Resolve planejado (id explícito OU conciliação automática)
         TreinoPlanejado planejado = resolveTreinoPlanejado(treinoPlanejadoId, treinoRealizado).orElse(null);
@@ -264,6 +289,9 @@ public class TreinoServiceImpl implements TreinoService {
         TreinoRealizado treino = treinoRealizadoRepository
                 .findByIdAndTenantId(id, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Treino não encontrado: " + id));
+
+        // Posse (SEC-06a): atleta só atualiza o próprio treino; treinador/admin seguem livres.
+        exigirPosseDoAtleta(treino.getAtleta() != null ? treino.getAtleta().getId() : null);
         // Capturada ANTES de mutar/salvar (CA6): se a data mudar, o dia antigo precisa ser
         // recalculado também — reprocessar recebe null quando não mudou (contrato do seam).
         // Hoje este branch nunca dispara: applyMutableFields não atribui dataTreino (imutável via
@@ -405,6 +433,9 @@ public class TreinoServiceImpl implements TreinoService {
         TreinoPlanejado planejado = treinoPlanejadoRepository.findByIdAndTenantId(treinoPlanejadoId, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Treino planejado não encontrado"));
 
+        // Posse (SEC-06a): atleta só marca o próprio treino como perdido.
+        exigirPosseDoAtleta(planejado.getAtleta() != null ? planejado.getAtleta().getId() : null);
+
         if (planejado.getStatusTreino() == TreinoExecucaoStatus.REALIZADO) {
             throw new DomainRuleViolationException("Treino já realizado não pode ser marcado como perdido");
         }
@@ -464,6 +495,9 @@ public class TreinoServiceImpl implements TreinoService {
         UUID tenantId = TenantContext.getRequiredTenantId();
         Atleta atleta = atletaRepository.findByIdAndTenantId(atletaId, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Atleta não encontrado"));
+
+        // Posse (SEC-06c): atleta só lê o próprio resumo semanal; treinador/admin seguem livres.
+        exigirPosseDoAtleta(atleta.getId());
 
         if (targetDate == null) {
             targetDate = LocalDate.now();

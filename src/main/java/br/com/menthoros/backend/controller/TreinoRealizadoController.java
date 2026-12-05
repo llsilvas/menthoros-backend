@@ -186,6 +186,10 @@ public class TreinoRealizadoController {
                     content = @Content(mediaType = "application/json"))
     })
     @GetMapping("/realizados/resumo-semana")
+    @PreAuthorize("isAuthenticated()")
+    // @RequireTenant valida atletaId (índice 0): o atleta precisa pertencer ao tenant do token.
+    // A posse (atleta só lê o próprio resumo) é verificada no service — SEC-06c.
+    @RequireTenant(resourceParamIndex = 0)
     public ResponseEntity<ResumoSemanalTreinoDto> getResumoSemanal(
             @Parameter(description = "ID do atleta", required = true)
             @RequestParam UUID atletaId,

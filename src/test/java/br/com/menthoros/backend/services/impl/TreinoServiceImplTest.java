@@ -24,6 +24,7 @@ import br.com.menthoros.backend.repository.TreinoPlanejadoRepository;
 import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
 import br.com.menthoros.backend.services.helper.AtletaHojeResolver;
 import br.com.menthoros.backend.services.helper.TipoTreinoConsistenciaValidator;
+import br.com.menthoros.backend.security.AuthenticatedAtletaResolver;
 import org.hibernate.Hibernate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -87,6 +88,9 @@ class TreinoServiceImplTest {
     private br.com.menthoros.backend.services.plano.ProvaResultadoSyncer provaResultadoSyncer;
     @Mock
     private AtletaHojeResolver hojeResolver;
+
+    @Mock
+    private AuthenticatedAtletaResolver atletaResolver;
 
     @InjectMocks
     private TreinoServiceImpl treinoService;
