@@ -51,6 +51,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.StreamSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -210,7 +211,7 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
                     .andExpect(status().isNotFound());
 
             // ausência de efeito colateral: a negação não pode ter marcado o treino como perdido
-            assertThat(treinoRealizadoRepository.count()).isEqualTo(1);
+            assertThat(contarRealizados()).isEqualTo(1);
 
             mockMvc.perform(patch("/api/v1/treinos/{id}/marcar-perdido", treinoPlanejadoDonoId)
                             .with(jwtDe(subDono, "ATLETA")))
@@ -328,14 +329,14 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
             String bodyDoOutro = """
                     {"atletaId":"%s","dataTreino":"%s","tipoTreino":"CONTINUO","fonteDados":"MANUAL","duracaoMin":"35","distanciaKm":6.0}
                     """.formatted(atletaDonoId, LocalDate.now());
-            long antes = treinoRealizadoRepository.count();
+            long antes = contarRealizados();
 
             mockMvc.perform(post("/api/v1/treinos/{id}/marcar-realizado", treinoPlanejadoDonoId)
                             .with(jwtDe(subOutro, "ATLETA"))
                             .contentType(MediaType.APPLICATION_JSON).content(bodyDoOutro))
                     .andExpect(status().isNotFound());
 
-            assertThat(treinoRealizadoRepository.count()).isEqualTo(antes);
+            assertThat(contarRealizados()).isEqualTo(antes);
 
             String bodyDoDono = """
                     {"atletaId":"%s","dataTreino":"%s","tipoTreino":"CONTINUO","fonteDados":"MANUAL","duracaoMin":"35","distanciaKm":6.0}
@@ -349,6 +350,11 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
     }
 
     // ===== Helpers =====
+
+    /** Contagem de treinos realizados. O repository expõe PagingAndSortingRepository, sem count(). */
+    private long contarRealizados() {
+        return StreamSupport.stream(treinoRealizadoRepository.findAll().spliterator(), false).count();
+    }
 
     /**
      * Cria plano e treino planejado novos para o atleta dono. Usado por testes que mudam o estado do
