@@ -377,7 +377,15 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
         // registro de treino e em uma semana diferente da criada no setUp, para não duplicar
         // plano da mesma semana do mesmo atleta.
         LocalDate data = LocalDate.now().with(java.time.DayOfWeek.MONDAY).minusDays(1);
-        DiaSemana dia = DiaSemana.valueOf(data.getDayOfWeek().name());
+        DiaSemana dia = switch (data.getDayOfWeek()) {
+            case MONDAY -> DiaSemana.SEGUNDA;
+            case TUESDAY -> DiaSemana.TERCA;
+            case WEDNESDAY -> DiaSemana.QUARTA;
+            case THURSDAY -> DiaSemana.QUINTA;
+            case FRIDAY -> DiaSemana.SEXTA;
+            case SATURDAY -> DiaSemana.SABADO;
+            case SUNDAY -> DiaSemana.DOMINGO;
+        };
         LocalDate semanaInicio = data.with(java.time.DayOfWeek.MONDAY);
 
         PlanoMetaDados metadados = metadadosDono;
