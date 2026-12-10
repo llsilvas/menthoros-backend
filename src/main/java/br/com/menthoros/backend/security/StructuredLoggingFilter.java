@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -49,7 +50,14 @@ public class StructuredLoggingFilter extends OncePerRequestFilter {
     private static final String MDC_METHOD = "request_method";
     private static final String MDC_URI = "request_uri";
     private static final String MDC_DURATION = "duration_ms";
-    private static final String PREFIXO_WEBHOOK_GARMIN = "/api/v1/garmin/webhook/";
+    /** Rotas em que tudo depois do prefixo é segredo (segredo de webhook, token de convite). */
+    private static final List<String> PREFIXOS_COM_SEGREDO = List.of(
+            "/api/v1/garmin/webhook/",
+            "/api/public/founding-invites/",
+            "/api/public/athlete-invites/");
+    /** Sub-rota literal sob um prefixo sensível: não é token, e mascará-la esconderia a rota. */
+    private static final String ACEITE_CONVITE_ATLETA = "/api/public/athlete-invites/aceitar";
+    static final String URI_NAO_CANONICA = "[uri-nao-canonica]";
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
@@ -103,11 +111,32 @@ public class StructuredLoggingFilter extends OncePerRequestFilter {
     }
 
     /**
-     * O segredo do webhook do Garmin viaja no último segmento do caminho (D6): sem mascarar, ele
-     * iria para o MDC e para o log a cada ping.
+     * Único caminho por onde uma URI de requisição chega a um log. O segredo do webhook do Garmin e
+     * o token dos convites viajam no caminho: sem mascarar, iriam para o MDC e para o log a cada
+     * requisição. O prefixo fica, para a rota continuar diagnosticável.
+     *
+     * <p>URI não canônica vira um marcador fixo, sem decodificar: o casamento por prefixo não
+     * enxerga {@code founding%2Dinvites}, e a requisição chega ao controller mesmo assim.</p>
      */
-    static String uriParaLog(String uri) {
-        return uri != null && uri.startsWith(PREFIXO_WEBHOOK_GARMIN) ? PREFIXO_WEBHOOK_GARMIN + "***" : uri;
+    public static String uriParaLog(String uri) {
+        if (uri == null) {
+            return null;
+        }
+        // shortcut: rota legítima com '%' no caminho perde a URI no log; normalizar se isso aparecer.
+        if (uri.contains("%") || uri.contains("..") || uri.contains(";") || uri.contains("\\") || uri.contains("//")) {
+            return URI_NAO_CANONICA;
+        }
+        // NoResourceFoundException.getResourcePath() vem sem a barra inicial.
+        String caminho = uri.startsWith("/") ? uri : "/" + uri;
+        if (ACEITE_CONVITE_ATLETA.equals(caminho)) {
+            return uri;
+        }
+        for (String prefixo : PREFIXOS_COM_SEGREDO) {
+            if (caminho.startsWith(prefixo)) {
+                return prefixo + "***";
+            }
+        }
+        return uri;
     }
 
     /**
