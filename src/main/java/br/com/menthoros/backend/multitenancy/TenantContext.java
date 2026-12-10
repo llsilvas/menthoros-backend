@@ -1,5 +1,6 @@
 package br.com.menthoros.backend.multitenancy;
 
+import br.com.menthoros.backend.exception.TenantContextMissingException;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.UUID;
@@ -38,12 +39,12 @@ public class TenantContext {
     /**
      * Retorna o tenant_id da thread atual ou lança exceção se não configurado
      * @return UUID do tenant
-     * @throws IllegalStateException se tenant não estiver configurado
+     * @throws TenantContextMissingException (uma {@link IllegalStateException}) se tenant não estiver configurado
      */
     public static UUID getRequiredTenantId() {
         UUID tenantId = CURRENT_TENANT.get();
         if(tenantId == null) {
-            throw new IllegalStateException("Tenant não configurado para a requisição atual");
+            throw new TenantContextMissingException("Tenant não configurado para a requisição atual");
         }
         return tenantId;
     }
