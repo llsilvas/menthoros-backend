@@ -88,6 +88,9 @@ spring:
 logging:
   level:
     root: debug
+    # O DispatcherServlet e os resolvedores do Spring MVC logam caminho e query string em DEBUG, por
+    # um caminho que a máscara de URI da aplicação não alcança (fix-log-secret-exposure, D03).
+    "[org.springframework.web]": info
     "[org.hibernate.SQL]": off
     "[org.hibernate.type.descriptor.sql.BasicBinder]": off
     "[org.hibernate.orm.jdbc.bind]": off
