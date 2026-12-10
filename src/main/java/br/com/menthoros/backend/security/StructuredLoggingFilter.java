@@ -50,7 +50,10 @@ public class StructuredLoggingFilter extends OncePerRequestFilter {
     private static final String MDC_METHOD = "request_method";
     private static final String MDC_URI = "request_uri";
     private static final String MDC_DURATION = "duration_ms";
-    /** Rotas em que tudo depois do prefixo é segredo (segredo de webhook, token de convite). */
+    /**
+     * Rotas em que tudo depois do prefixo é segredo (segredo de webhook, token de convite). Lista
+     * fechada: rota nova com segredo no caminho precisa entrar aqui, ou nasce sem máscara.
+     */
     private static final List<String> PREFIXOS_COM_SEGREDO = List.of(
             "/api/v1/garmin/webhook/",
             "/api/public/founding-invites/",
@@ -111,7 +114,8 @@ public class StructuredLoggingFilter extends OncePerRequestFilter {
     }
 
     /**
-     * Único caminho por onde uma URI de requisição chega a um log. O segredo do webhook do Garmin e
+     * Por onde o código da aplicação passa toda URI de requisição antes de logá-la (o framework
+     * loga por conta própria — ver {@code application-dev.yml}). O segredo do webhook do Garmin e
      * o token dos convites viajam no caminho: sem mascarar, iriam para o MDC e para o log a cada
      * requisição. O prefixo fica, para a rota continuar diagnosticável.
      *
