@@ -94,6 +94,7 @@ class LogSecretHygieneServerIT extends AbstractIntegrationTest {
         // Lê o arquivo, e não uma cópia do valor: é a linha de application-dev.yml que está sob teste.
         assertThat(dev.getProperty("root")).isEqualToIgnoringCase("debug");
         assertThat(dev.getProperty("org.springframework.web")).isEqualToIgnoringCase("info");
+        assertThat(dev.getProperty("org.apache.catalina")).isEqualToIgnoringCase("info");
         dev.forEach((logger, nivel) -> definirNivel(logger.toString(), Level.toLevel(nivel.toString())));
         // Bloco <springProfile name="dev"> do logback-spring.xml.
         definirNivel("br.com.menthoros.backend.security", Level.DEBUG);
@@ -105,6 +106,7 @@ class LogSecretHygieneServerIT extends AbstractIntegrationTest {
         chama("GET", "/api/public/founding-invites/" + token + "?k=" + valorDeQuery);
         chama("GET", "/api/v1/strava/callback?code=" + valorDeQuery + "&state=x");
         chama("POST", "/api/v1/garmin/webhook/" + token);
+        chama("GET", "/api/public/athlete-invites/" + token + "/extra");
 
         assertThat(logs.eventos()).anyMatch(e -> e.getLevel() == Level.DEBUG);
         assertThat(logs.linhas()).noneMatch(l -> l.contains(token) || l.contains(valorDeQuery));
