@@ -23,6 +23,8 @@ import br.com.menthoros.backend.exception.SignupRateLimitException;
 import br.com.menthoros.backend.exception.LLMException;
 import br.com.menthoros.backend.exception.ResourceNotFoundException;
 import br.com.menthoros.backend.exception.StravaRateLimitException;
+import br.com.menthoros.backend.exception.TenantContextMissingException;
+import br.com.menthoros.backend.security.StructuredLoggingFilter;
 import jakarta.persistence.OptimisticLockException;
 import jakarta.validation.ConstraintViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -339,8 +341,8 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Handler para IllegalStateException gerada por TenantContext.getRequiredTenantId()
-     * quando o tenant não está configurado na thread (ausência de JWT válido).
+     * Handler para a ausência de tenant na thread ({@code TenantContext.getRequiredTenantId()} sem
+     * JWT válido).
      *
      * Mapeamento: 403 Forbidden
      * Por quê 403 e não 401?
@@ -351,9 +353,21 @@ public class GlobalExceptionHandler {
      * SEGURANÇA: A mensagem de resposta é genérica e não expõe detalhes internos
      * (como "Tenant não configurado para a requisição atual").
      */
+    @ExceptionHandler(TenantContextMissingException.class)
+    public ResponseEntity<Map<String, String>> handleTenantContextMissing(TenantContextMissingException ex) {
+        log.warn("SECURITY: Contexto de tenant ausente ou inválido: {}", ex.getMessage());
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(Map.of("error", "Acesso não autorizado: contexto de tenant ausente"));
+    }
+
+    /**
+     * Demais {@link IllegalStateException}: não são falha de tenant, e o log não pode dizer que
+     * são — o rótulo de segurança mandava o diagnóstico para multi-tenancy. Status e corpo seguem
+     * os de sempre; mudá-los é contrato de API e fica fora de fix-log-secret-exposure.
+     */
     @ExceptionHandler(IllegalStateException.class)
     public ResponseEntity<Map<String, String>> handleIllegalState(IllegalStateException ex) {
-        log.warn("SECURITY: Contexto de tenant ausente ou inválido: {}", ex.getMessage());
+        log.warn("Estado inválido não mapeado ({}): {}", ex.getClass().getSimpleName(), ex.getMessage());
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
                 .body(Map.of("error", "Acesso não autorizado: contexto de tenant ausente"));
     }
@@ -371,7 +385,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<Map<String, Object>> handleNoResourceFound(NoResourceFoundException ex) {
-        log.warn("Recurso não encontrado: {}", ex.getResourcePath());
+        log.warn("Recurso não encontrado: {}", StructuredLoggingFilter.uriParaLog(ex.getResourcePath()));
         Map<String, Object> body = Map.of(
                 "status", 404,
                 "error", "Not Found",
