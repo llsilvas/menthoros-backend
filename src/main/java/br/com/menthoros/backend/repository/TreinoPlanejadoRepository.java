@@ -42,6 +42,10 @@ public interface TreinoPlanejadoRepository extends BaseRepository<TreinoPlanejad
                                                           @Param("data") LocalDate data,
                                                           @Param("tipoTreino") TipoTreino tipoTreino);
 
+    /**
+     * Sem predicado de aprovação do plano — não usar em superfície do atleta (use
+     * {@link #findVisiveisParaAtletaNoPeriodo}). Serve ao treinador e aos processos do sistema.
+     */
     @Query("""
        select tp from TreinoPlanejado tp
        where tp.atleta.id = :atletaId
@@ -51,6 +55,29 @@ public interface TreinoPlanejadoRepository extends BaseRepository<TreinoPlanejad
     List<TreinoPlanejado> findByAtletaIdAndDataBetween(@Param("atletaId") UUID atletaId,
                                                         @Param("dataInicio") LocalDate dataInicio,
                                                         @Param("dataFim") LocalDate dataFim);
+
+    /**
+     * Treinos do atleta no período cujo plano é visível a ele
+     * ({@link PlanoSemanalRepository#VISIVEL_AO_ATLETA}). Mesma ordenação de
+     * {@link #findByAtletaIdAndDataBetween}, para não mudar qual treino é "o primeiro".
+     *
+     * Idempotent: YES — leitura pura.
+     * Side Effects: NONE
+     * Tenant-aware: YES — filtra por assessoria do plano explicitamente
+     */
+    @Query("""
+       select tp from TreinoPlanejado tp
+       join tp.planoSemanal ps
+       where tp.atleta.id = :atletaId
+         and ps.assessoria.id = :tenantId
+         and tp.dataTreino between :dataInicio and :dataFim
+         and """ + PlanoSemanalRepository.VISIVEL_AO_ATLETA + """
+       order by tp.dataTreino ASC, tp.criadoEm ASC, tp.id ASC
+       """)
+    List<TreinoPlanejado> findVisiveisParaAtletaNoPeriodo(@Param("atletaId") UUID atletaId,
+                                                          @Param("tenantId") UUID tenantId,
+                                                          @Param("dataInicio") LocalDate dataInicio,
+                                                          @Param("dataFim") LocalDate dataFim);
 
     /** Treinos planejados de todos os atletas de um tenant num intervalo (calendário do coach). */
     @Query("""

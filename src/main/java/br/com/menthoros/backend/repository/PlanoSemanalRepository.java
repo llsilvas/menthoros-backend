@@ -17,6 +17,18 @@ import java.util.UUID;
 
 @Repository
 public interface PlanoSemanalRepository extends JpaRepository<PlanoSemanal, UUID> {
+
+    /**
+     * Único ponto da regra "plano visível ao atleta": {@code APROVADO}, ou {@code AGUARDANDO_REVISAO}
+     * reaberto (decisão P-01 mora aqui). Alias obrigatório: {@code ps}. Toda consulta de superfície do
+     * atleta concatena esta constante; não reimplementar a regra em memória.
+     */
+    String VISIVEL_AO_ATLETA = """
+            (ps.reviewStatus = br.com.menthoros.backend.enums.PlanoReviewStatus.APROVADO
+             OR (ps.reviewStatus = br.com.menthoros.backend.enums.PlanoReviewStatus.AGUARDANDO_REVISAO
+                 AND ps.motivoReabertura IS NOT NULL))
+            """;
+
     Optional<PlanoSemanal> findPlanoSemanalByAtletaIdAndTreinosPlanejadosDataTreino(UUID id, LocalDate localDate);
 
     @Query("""
@@ -197,9 +209,7 @@ public interface PlanoSemanalRepository extends JpaRepository<PlanoSemanal, UUID
             SELECT ps FROM PlanoSemanal ps
             WHERE ps.atleta.id = :atletaId
               AND ps.assessoria.id = :tenantId
-              AND (ps.reviewStatus = br.com.menthoros.backend.enums.PlanoReviewStatus.APROVADO
-                   OR (ps.reviewStatus = br.com.menthoros.backend.enums.PlanoReviewStatus.AGUARDANDO_REVISAO
-                       AND ps.motivoReabertura IS NOT NULL))
+              AND """ + VISIVEL_AO_ATLETA + """
             ORDER BY ps.semanaInicio DESC
             """)
     List<PlanoSemanal> findVisiveisParaAtletaOrderBySemanaInicioDesc(
