@@ -198,8 +198,9 @@ public interface PlanoSemanalRepository extends JpaRepository<PlanoSemanal, UUID
     /**
      * Busca o plano mais recente visível ao atleta: `APROVADO`, ou `AGUARDANDO_REVISAO` reaberto
      * por uma prova (prova-no-plano-semanal, D4 — o atleta continua vendo a versão vigente com
-     * o treino PROVA em vez de cair na semana anterior). Um plano nunca aprovado continua
-     * invisível ao atleta.
+     * o treino PROVA em vez de cair na semana anterior). A regra mora em {@link #VISIVEL_AO_ATLETA}:
+     * um plano nunca aprovado fica invisível ao atleta nas consultas que usam essa constante — não é
+     * uma garantia de toda leitura de plano ou treino.
      *
      * Idempotent: YES — leitura pura.
      * Side Effects: NONE
