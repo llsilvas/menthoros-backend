@@ -152,6 +152,59 @@ class TreinoPlanejadoVisibilidadeAtletaTest extends AbstractIntegrationTest {
         }
     }
 
+    @Nested
+    @DisplayName("findFirstForManualMatch")
+    class ManualMatch {
+
+        private static final List<TreinoExecucaoStatus> ELEGIVEIS =
+                List.of(TreinoExecucaoStatus.PENDENTE, TreinoExecucaoStatus.PERDIDO);
+
+        @Test
+        @DisplayName("A3c: planejado de plano não visível não é candidato ao vínculo")
+        void naoVisivelNaoCasa() {
+            Atleta atleta = seedAtleta();
+            LocalDate hoje = LocalDate.now();
+            PlanoSemanal plano = salvarPlano(atleta, PlanoReviewStatus.AGUARDANDO_REVISAO, hoje, null);
+            salvarTreino(plano, hoje, LocalDateTime.now());
+            flushClear();
+
+            assertThat(manualMatch(atleta, hoje)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("A3c: planejado de plano visível continua casando")
+        void visivelCasa() {
+            Atleta atleta = seedAtleta();
+            LocalDate hoje = LocalDate.now();
+            PlanoSemanal plano = salvarPlano(atleta, PlanoReviewStatus.APROVADO, hoje, null);
+            TreinoPlanejado treino = salvarTreino(plano, hoje, LocalDateTime.now());
+            flushClear();
+
+            assertThat(manualMatch(atleta, hoje)).get().extracting(TreinoPlanejado::getId)
+                    .isEqualTo(treino.getId());
+        }
+
+        @Test
+        @DisplayName("A3c: com os dois no mesmo dia, vence o visível mesmo sendo o mais novo")
+        void visivelVenceNaoVisivelMaisAntigo() {
+            Atleta atleta = seedAtleta();
+            LocalDate hoje = LocalDate.now();
+            PlanoSemanal oculto = salvarPlano(atleta, PlanoReviewStatus.AGUARDANDO_REVISAO, hoje, null);
+            salvarTreino(oculto, hoje, LocalDateTime.now().minusDays(3));
+            PlanoSemanal aprovado = salvarPlano(atleta, PlanoReviewStatus.APROVADO, hoje.plusDays(1), null);
+            TreinoPlanejado visivel = salvarTreino(aprovado, hoje, LocalDateTime.now());
+            flushClear();
+
+            assertThat(manualMatch(atleta, hoje)).get().extracting(TreinoPlanejado::getId)
+                    .isEqualTo(visivel.getId());
+        }
+
+        private java.util.Optional<TreinoPlanejado> manualMatch(Atleta atleta, LocalDate data) {
+            return treinoPlanejadoRepository.findFirstForManualMatch(
+                    atleta.getId(), atleta.getAssessoria().getId(), data, TipoTreino.CONTINUO, ELEGIVEIS);
+        }
+    }
+
     // ---- helpers (espelha PlanoSemanalVisibilidadeAtletaTest) ----
 
     private List<TreinoPlanejado> buscar(Atleta atleta, LocalDate inicio, LocalDate fim) {

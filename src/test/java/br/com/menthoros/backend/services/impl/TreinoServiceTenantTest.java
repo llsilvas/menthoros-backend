@@ -28,6 +28,7 @@ import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -173,6 +174,7 @@ class TreinoServiceTenantTest {
                 .thenReturn(Optional.of(atleta));
         when(treinoPlanejadoRepository.findByIdAndTenantId(treinoPlanejadoId, tenantA))
                 .thenReturn(Optional.of(planejado));
+        when(atletaResolver.atuaComoTreinador()).thenReturn(true);
         when(planoSemanalRepository.findPlanoSemanalByAtletaIdAndTreinosPlanejadosDataTreino(any(), any()))
                 .thenReturn(Optional.empty());
         when(treinoMapper.toEntity(any(TreinoRealizadoInputDto.class)))
@@ -197,14 +199,13 @@ class TreinoServiceTenantTest {
     @Test
     @DisplayName("4.3: addTreino — busca de duplicidade usa externalId + atletaId para isolamento por tenant")
     void addTreino_buscaDuplicidade_usaAtletaIdParaIsolamento() {
-        // ARRANGE — duplicado NÃO encontrado (tenant isolado corretamente)
+        // ARRANGE — atleta do tenant; duplicado encontrado pelo par externalId + atletaId
+        TreinoRealizado existente = buildTreinoRealizado(atleta);
+        when(atletaRepository.findByIdAndTenantId(atletaId, tenantA))
+                .thenReturn(Optional.of(atleta));
         when(treinoRealizadoRepository.findByExternalIdAndAtletaId(
                 eq("ext-123"), eq(atletaId)))
-                .thenReturn(Optional.empty());
-
-        // Não chamamos o método antigo sem isolamento
-        when(atletaRepository.findByIdAndTenantId(atletaId, tenantA))
-                .thenReturn(Optional.empty()); // vai falhar depois — queremos apenas testar a deduplicação
+                .thenReturn(Optional.of(existente));
 
         // atletaId, planoSemanalId, treinoPlanejadoId, dataTreino, diaSemana, tipoTreino,
         // descricao, zonaAlvo, duracaoMin, distanciaKm, ritmoAlvo, ritmoMedio,
@@ -220,15 +221,31 @@ class TreinoServiceTenantTest {
                 null, null, null, null,
                 FonteDados.STRAVA, null, "ext-123", null);
 
-        // ACT — esperamos DomainNotFoundException (atleta não encontrado pelo tenant A)
-        // mas o ponto importante é que o método de deduplicação usou atletaId
-        assertThrows(DomainNotFoundException.class,
-                () -> treinoService.addTreino(null, dto));
+        // ACT
+        TreinoRealizado resultado = treinoService.addTreino(null, dto);
 
         // ASSERT — verifica que a busca de duplicidade usa atletaId (tenant-aware via atleta)
+        assertSame(existente, resultado);
         verify(treinoRealizadoRepository).findByExternalIdAndAtletaId("ext-123", atletaId);
         // Verifica que NÃO usa o método antigo findByFonteDadosAndExternalId (sem isolamento)
         verify(treinoRealizadoRepository, never()).findByFonteDadosAndExternalId(any(), any());
+    }
+
+    @Test
+    @DisplayName("4.3: addTreino — atleta fora do tenant falha antes de consultar a duplicidade")
+    void addTreino_atletaForaDoTenant_naoConsultaDuplicidade() {
+        when(atletaRepository.findByIdAndTenantId(atletaId, tenantA)).thenReturn(Optional.empty());
+        TreinoRealizadoInputDto dto = new TreinoRealizadoInputDto(
+                atletaId, null, null, LocalDate.now(), null, TipoTreino.FACIL,
+                null, null, null, null, null, null,
+                null, null, null,
+                null, null, null, null, null,
+                null, null, null, null,
+                FonteDados.STRAVA, null, "ext-123", null);
+
+        assertThrows(DomainNotFoundException.class, () -> treinoService.addTreino(null, dto));
+
+        verify(treinoRealizadoRepository, never()).findByExternalIdAndAtletaId(any(), any());
     }
 
     // =========================================================================

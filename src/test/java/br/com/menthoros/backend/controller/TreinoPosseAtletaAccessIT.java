@@ -144,7 +144,7 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
         plano.setVolumePlanejadoKm(new BigDecimal("10.000"));
         plano.setVolumeAlvoKm(new BigDecimal("10.000"));
         plano.setStatus(PlanoStatus.PLANEJADO);
-        plano.setReviewStatus(PlanoReviewStatus.AGUARDANDO_REVISAO);
+        plano.setReviewStatus(PlanoReviewStatus.APROVADO);
 
         TreinoPlanejado planejado = new TreinoPlanejado();
         planejado.setPlanoSemanal(plano);
@@ -399,7 +399,7 @@ class TreinoPosseAtletaAccessIT extends AbstractIntegrationTest {
         plano.setVolumePlanejadoKm(new BigDecimal("10.000"));
         plano.setVolumeAlvoKm(new BigDecimal("10.000"));
         plano.setStatus(PlanoStatus.PLANEJADO);
-        plano.setReviewStatus(PlanoReviewStatus.AGUARDANDO_REVISAO);
+        plano.setReviewStatus(PlanoReviewStatus.APROVADO);
 
         TreinoPlanejado planejado = new TreinoPlanejado();
         planejado.setPlanoSemanal(plano);

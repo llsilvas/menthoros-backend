@@ -198,6 +198,25 @@ class TreinoServiceImplTest {
         }
 
         @Test
+        @DisplayName("quem não é treinador recebe 404 de ID inexistente em treino de plano não visível, antes da posse e do status")
+        void naoTreinadorTreinoNaoVisivel() {
+            UUID treinoPlanejadoId = UUID.randomUUID();
+            TreinoPlanejado planejado = new TreinoPlanejado();
+            planejado.setId(treinoPlanejadoId);
+            planejado.setStatusTreino(TreinoExecucaoStatus.REALIZADO);
+
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoPlanejadoId, tenantId))
+                    .thenReturn(Optional.of(planejado));
+            when(atletaResolver.atuaComoTreinador()).thenReturn(false);
+            when(treinoPlanejadoRepository.existsVisivelParaAtleta(treinoPlanejadoId, tenantId)).thenReturn(false);
+
+            DomainNotFoundException ex = assertThrows(DomainNotFoundException.class, () -> treinoService.marcarTreinoPerdido(treinoPlanejadoId));
+            assertEquals("Treino planejado não encontrado", ex.getMessage());
+            verify(atletaResolver, never()).atuaComoAtleta();
+            verify(treinoPlanejadoRepository, never()).save(any());
+        }
+
+        @Test
         @DisplayName("rejeita treino já REALIZADO")
         void rejeitaRealizado() {
             UUID treinoPlanejadoId = UUID.randomUUID();
@@ -207,6 +226,7 @@ class TreinoServiceImplTest {
 
             when(treinoPlanejadoRepository.findByIdAndTenantId(treinoPlanejadoId, tenantId))
                     .thenReturn(Optional.of(planejado));
+            when(atletaResolver.atuaComoTreinador()).thenReturn(true);
 
             assertThrows(DomainRuleViolationException.class,
                     () -> treinoService.marcarTreinoPerdido(treinoPlanejadoId));
@@ -224,6 +244,7 @@ class TreinoServiceImplTest {
 
             when(treinoPlanejadoRepository.findByIdAndTenantId(treinoPlanejadoId, tenantId))
                     .thenReturn(Optional.of(planejado));
+            when(atletaResolver.atuaComoTreinador()).thenReturn(true);
 
             treinoService.marcarTreinoPerdido(treinoPlanejadoId);
 
@@ -242,6 +263,7 @@ class TreinoServiceImplTest {
 
             when(treinoPlanejadoRepository.findByIdAndTenantId(treinoPlanejadoId, tenantId))
                     .thenReturn(Optional.of(planejado));
+            when(atletaResolver.atuaComoTreinador()).thenReturn(true);
 
             treinoService.marcarTreinoPerdido(treinoPlanejadoId);
 
@@ -267,6 +289,7 @@ class TreinoServiceImplTest {
 
             when(treinoPlanejadoRepository.findByIdAndTenantId(treinoPlanejadoId, tenantId))
                     .thenReturn(Optional.of(planejado));
+            when(atletaResolver.atuaComoTreinador()).thenReturn(true);
 
             try (MockedStatic<Hibernate> hibernate = mockStatic(Hibernate.class)) {
                 hibernate.when(() -> Hibernate.initialize(any())).thenAnswer(inv -> null);
@@ -467,14 +490,70 @@ class TreinoServiceImplTest {
             TreinoRealizado existente = new TreinoRealizado();
             existente.setId(UUID.randomUUID());
 
+            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId))
+                    .thenReturn(Optional.of(criarAtleta(atletaId)));
             when(treinoRealizadoRepository.findByExternalIdAndAtletaId(externalId, atletaId))
                     .thenReturn(Optional.of(existente));
 
             TreinoRealizado resultado = treinoService.addTreino(null, dto);
 
             assertSame(existente, resultado);
-            verify(atletaRepository, never()).findByIdAndTenantId(any(), any());
             verify(treinoRealizadoRepository, never()).save(any());
+            verify(ingestaoTreinoRealizadoService, never()).registrar(any(), any());
+            verify(provaResultadoSyncer, never()).aoVincular(any(), any());
+        }
+
+        @Test
+        @DisplayName("treinador repetindo o registro de um planejado devolve o existente, sem efeito")
+        void treinadorRepetindoDevolveDuplicado() {
+            UUID atletaId = UUID.randomUUID();
+            UUID treinoPlanejadoId = UUID.randomUUID();
+            String externalId = "garmin-456";
+            TreinoRealizadoInputDto dto = novoInput(atletaId, 6, 9.0, LocalDate.now(), externalId);
+            Atleta atleta = criarAtleta(atletaId);
+
+            TreinoPlanejado planejado = new TreinoPlanejado();
+            planejado.setId(treinoPlanejadoId);
+            planejado.setAtleta(atleta);
+            TreinoRealizado existente = new TreinoRealizado();
+            existente.setId(UUID.randomUUID());
+
+            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoPlanejadoId, tenantId))
+                    .thenReturn(Optional.of(planejado));
+            when(atletaResolver.atuaComoTreinador()).thenReturn(true);
+            when(treinoRealizadoRepository.findByExternalIdAndAtletaId(externalId, atletaId))
+                    .thenReturn(Optional.of(existente));
+
+            TreinoRealizado resultado = treinoService.addTreino(treinoPlanejadoId, dto);
+
+            assertSame(existente, resultado);
+            verify(treinoPlanejadoRepository, never()).save(any());
+            verify(ingestaoTreinoRealizadoService, never()).registrar(any(), any());
+        }
+
+        @Test
+        @DisplayName("quem não é treinador recebe 404 de ID inexistente em treino de plano não visível")
+        void naoTreinadorTreinoNaoVisivel() {
+            UUID atletaId = UUID.randomUUID();
+            UUID treinoPlanejadoId = UUID.randomUUID();
+            String externalId = "garmin-789";
+            TreinoRealizadoInputDto dto = novoInput(atletaId, 6, 9.0, LocalDate.now(), externalId);
+            Atleta atleta = criarAtleta(atletaId);
+            TreinoPlanejado planejado = new TreinoPlanejado();
+            planejado.setId(treinoPlanejadoId);
+            planejado.setAtleta(atleta);
+
+            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoPlanejadoId, tenantId))
+                    .thenReturn(Optional.of(planejado));
+            when(atletaResolver.atuaComoTreinador()).thenReturn(false);
+            when(treinoPlanejadoRepository.existsVisivelParaAtleta(treinoPlanejadoId, tenantId)).thenReturn(false);
+
+            DomainNotFoundException ex = assertThrows(DomainNotFoundException.class, () -> treinoService.addTreino(treinoPlanejadoId, dto));
+            assertEquals("Treino planejado não encontrado", ex.getMessage());
+            verify(treinoRealizadoRepository, never()).findByExternalIdAndAtletaId(any(), any());
+            verify(ingestaoTreinoRealizadoService, never()).registrar(any(), any());
         }
 
         @Test
@@ -543,6 +622,7 @@ class TreinoServiceImplTest {
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
             when(treinoPlanejadoRepository.findByIdAndTenantId(treinoPlanejadoId, tenantId))
                     .thenReturn(Optional.of(planejado));
+            when(atletaResolver.atuaComoTreinador()).thenReturn(true);
             when(treinoMapper.toEntity(dto)).thenReturn(new TreinoRealizado());
             when(ingestaoTreinoRealizadoService.registrar(any(), isNull()))
                     .thenReturn(new br.com.menthoros.backend.services.helper.TreinoDedupHelper.SaveResult(salvo, true));
