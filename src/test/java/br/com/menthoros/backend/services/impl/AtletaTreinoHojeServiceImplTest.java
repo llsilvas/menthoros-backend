@@ -90,7 +90,7 @@ class AtletaTreinoHojeServiceImplTest {
                 EtapaTreino.builder().ordem(1).tipoEtapa("AQUECIMENTO").duracaoMin(10).build(),
                 EtapaTreino.builder().ordem(2).tipoEtapa("INTERVALADO").duracaoMin(4)
                         .fcAlvoEtapa("85-89%").ritmoAlvo("4:30-4:45").build()));
-        when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
+        when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
                 .thenReturn(List.of(tp));
 
         TreinoHojeDto dto = service.getTreinoHoje(atletaId).orElseThrow();
@@ -114,7 +114,7 @@ class AtletaTreinoHojeServiceImplTest {
         tp.setEtapas(List.of(
                 EtapaTreino.builder().ordem(1).tipoEtapa("INTERVALADO").duracaoMin(4)
                         .fcAlvoEtapa("85-89%").ritmoAlvo("4:30-4:45").alvoPrimario(AlvoPrimario.PACE).build()));
-        when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
+        when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
                 .thenReturn(List.of(tp));
 
         TreinoHojeDto dto = service.getTreinoHoje(atletaId).orElseThrow();
@@ -127,7 +127,7 @@ class AtletaTreinoHojeServiceImplTest {
     @DisplayName("sem planejado hoje → vazio")
     void semTreinoHoje() {
         when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
-        when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
+        when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
                 .thenReturn(List.of());
 
         assertThat(service.getTreinoHoje(atletaId)).isEmpty();
@@ -139,7 +139,7 @@ class AtletaTreinoHojeServiceImplTest {
         when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
         TreinoPlanejado tp = planejado(HOJE_DO_ATLETA);
         tp.setDuracaoMin(Duration.ZERO);
-        when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
+        when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
                 .thenReturn(List.of(tp));
 
         TreinoHojeDto dto = service.getTreinoHoje(atletaId).orElseThrow();
@@ -155,6 +155,7 @@ class AtletaTreinoHojeServiceImplTest {
 
         assertThatThrownBy(() -> service.getTreinoHoje(atletaId)).isInstanceOf(DomainNotFoundException.class);
         verify(treinoPlanejadoRepository, never()).findByAtletaIdAndDataBetween(any(), any(), any());
+        verify(treinoPlanejadoRepository, never()).findVisiveisParaAtletaNoPeriodo(any(), any(), any(), any());
     }
 
     @Test
@@ -165,7 +166,7 @@ class AtletaTreinoHojeServiceImplTest {
         tp.setStatusTreino(TreinoExecucaoStatus.PERDIDO);
         tp.setMotivoPulo(MotivoPulo.DOR);
         tp.setPuladoEm(LocalDateTime.of(2026, 8, 26, 22, 0));
-        when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
+        when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
                 .thenReturn(List.of(tp));
 
         TreinoHojeDto dto = service.getTreinoHoje(atletaId).orElseThrow();
@@ -184,7 +185,7 @@ class AtletaTreinoHojeServiceImplTest {
         void pulaComMotivo() {
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
             TreinoPlanejado tp = planejado(HOJE_DO_ATLETA);
-            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
                     .thenReturn(List.of(tp));
             when(treinoPlanejadoRepository.save(tp)).thenReturn(tp);
 
@@ -205,7 +206,7 @@ class AtletaTreinoHojeServiceImplTest {
         void pulaSemMotivo() {
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
             TreinoPlanejado tp = planejado(HOJE_DO_ATLETA);
-            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
                     .thenReturn(List.of(tp));
             when(treinoPlanejadoRepository.save(tp)).thenReturn(tp);
 
@@ -221,7 +222,7 @@ class AtletaTreinoHojeServiceImplTest {
         @DisplayName("sem treino hoje → regra de negócio (422)")
         void semTreinoHoje() {
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
-            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
                     .thenReturn(List.of());
 
             assertThatThrownBy(() -> service.pularHoje(atletaId, MotivoPulo.CANSADO))
@@ -235,7 +236,7 @@ class AtletaTreinoHojeServiceImplTest {
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
             TreinoPlanejado tp = planejado(HOJE_DO_ATLETA);
             tp.setStatusTreino(TreinoExecucaoStatus.REALIZADO);
-            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
                     .thenReturn(List.of(tp));
 
             assertThatThrownBy(() -> service.pularHoje(atletaId, MotivoPulo.DOR))
@@ -253,6 +254,7 @@ class AtletaTreinoHojeServiceImplTest {
             assertThatThrownBy(() -> service.pularHoje(atletaId, MotivoPulo.DOR))
                     .isInstanceOf(DomainNotFoundException.class);
             verify(treinoPlanejadoRepository, never()).findByAtletaIdAndDataBetween(any(), any(), any());
+            verify(treinoPlanejadoRepository, never()).findVisiveisParaAtletaNoPeriodo(any(), any(), any(), any());
             verify(treinoPlanejadoRepository, never()).save(any());
         }
     }

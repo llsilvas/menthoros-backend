@@ -86,10 +86,29 @@ public class TreinoServiceImpl implements TreinoService {
     }
 
     /**
+     * Quem não é treinador (TECNICO/ADMIN) só escreve em treino de plano visível ao atleta. A violação
+     * responde o mesmo 404 de ID inexistente, para não revelar que o treino oculto existe
+     * (fix-athlete-visibility-predicate D6). Deve vir antes de qualquer outra checagem com resposta
+     * própria (posse, status), pelo mesmo motivo.
+     *
+     * <p>Idempotent: YES · Side Effects: NONE (leitura) · Tenant-aware: YES.
+     */
+    private void exigirTreinoVisivelSeNaoTreinador(UUID treinoPlanejadoId, UUID tenantId) {
+        if (atletaResolver.atuaComoTreinador()) {
+            return;
+        }
+        if (!treinoPlanejadoRepository.existsVisivelParaAtleta(treinoPlanejadoId, tenantId)) {
+            log.warn("Escrita em treino de plano não visível ao atleta negada: treinoPlanejadoId={}", treinoPlanejadoId);
+            throw new DomainNotFoundException("Treino planejado não encontrado");
+        }
+    }
+
+    /**
      * Registra um treino realizado vinculado (opcionalmente) a um treino planejado.
      *
      * <p><strong>Idempotent:</strong> NO — cada chamada cria uma nova entidade, exceto quando o
-     * pre-check de duplicidade (passo 1, por externalId+atletaId) encontra um registro existente,
+     * pre-check de duplicidade (passo 3, por externalId+atletaId, depois de tenant, posse e
+     * visibilidade do planejado) encontra um registro existente,
      * caso em que retorna o duplicado sem chamar o seam de ingestão (achado do /qa do Bloco 2,
      * ingestao-treino-realizado — comportamento pré-existente, não regressão desta migração).
      * <p><strong>Side Effects:</strong> Database insert; delega dedup/TSS/evento/recálculo de TSB
@@ -99,23 +118,24 @@ public class TreinoServiceImpl implements TreinoService {
     @Transactional
     @Override
     public TreinoRealizado addTreino(UUID treinoPlanejadoId, TreinoRealizadoInputDto treinoRealizado) {
-        // 1) Duplicidade — usa externalId + atletaId para isolamento por tenant
+        // 1) Carrega atleta — tenant-aware para prevenir cross-tenant data leak
+        UUID tenantId = TenantContext.getRequiredTenantId();
+        Atleta atleta = atletaRepository.findByIdAndTenantId(treinoRealizado.atletaId(), tenantId)
+                .orElseThrow(() -> new DomainNotFoundException("Atleta não encontrado"));
+
+        // 1b) Posse (SEC-06a): atleta só registra treino para si; treinador/admin seguem livres.
+        exigirPosseDoAtleta(atleta.getId());
+
+        // 2) Resolve planejado (id explícito, com o gate de visibilidade do D6)
+        TreinoPlanejado planejado = resolveTreinoPlanejado(treinoPlanejadoId, treinoRealizado).orElse(null);
+
+        // 3) Duplicidade por externalId + atletaId — só depois de tenant, posse e visibilidade:
+        //    antes vinha primeiro e devolvia o realizado sem checar nada (D6).
         Optional<TreinoRealizado> duplicado = buscarTreinoDuplicado(treinoRealizado);
         if (duplicado.isPresent()) {
             log.warn("Treino já registrado: fonte={}, externalId={}", treinoRealizado.fonteDados(), treinoRealizado.externalId());
             return duplicado.get();
         }
-
-        // 2) Carrega atleta — tenant-aware para prevenir cross-tenant data leak
-        UUID tenantId = TenantContext.getRequiredTenantId();
-        Atleta atleta = atletaRepository.findByIdAndTenantId(treinoRealizado.atletaId(), tenantId)
-                .orElseThrow(() -> new DomainNotFoundException("Atleta não encontrado"));
-
-        // 2b) Posse (SEC-06a): atleta só registra treino para si; treinador/admin seguem livres.
-        exigirPosseDoAtleta(atleta.getId());
-
-        // 3) Resolve planejado (id explícito OU conciliação automática)
-        TreinoPlanejado planejado = resolveTreinoPlanejado(treinoPlanejadoId, treinoRealizado).orElse(null);
 
         // 4) Monta realizado — data resolvida uma única vez (D7): antes duplicava LocalDate.now()
         //    aqui e na resolução do plano semanal, podendo divergir numa fronteira de dia.
@@ -203,6 +223,7 @@ public class TreinoServiceImpl implements TreinoService {
             UUID tenantId = TenantContext.getRequiredTenantId();
             TreinoPlanejado planejado = treinoPlanejadoRepository.findByIdAndTenantId(treinoPlanejadoId, tenantId)
                     .orElseThrow(() -> new DomainNotFoundException("Treino planejado não encontrado"));
+            exigirTreinoVisivelSeNaoTreinador(planejado.getId(), tenantId);
             if (!planejado.getAtleta().getId().equals(treinoRealizadoInputDto.atletaId())) {
                 throw new DomainRuleViolationException("Treino planejado não pertence ao atleta.");
             }
@@ -432,6 +453,7 @@ public class TreinoServiceImpl implements TreinoService {
         UUID tenantId = TenantContext.getRequiredTenantId();
         TreinoPlanejado planejado = treinoPlanejadoRepository.findByIdAndTenantId(treinoPlanejadoId, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Treino planejado não encontrado"));
+        exigirTreinoVisivelSeNaoTreinador(planejado.getId(), tenantId);
 
         // Posse (SEC-06a): atleta só marca o próprio treino como perdido.
         exigirPosseDoAtleta(planejado.getAtleta() != null ? planejado.getAtleta().getId() : null);

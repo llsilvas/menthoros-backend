@@ -219,7 +219,8 @@ public class AtletaProgressServiceImpl implements AtletaProgressService {
         // "Hoje" é do atleta: o hero decide o estado do dia por esta data (D2b da training-loop).
         LocalDate hoje = hojeResolver.hojeDe(atleta);
         AtletaHomeDto.ProximoTreino proximo = treinoPlanejadoRepository
-                .findByAtletaIdAndDataBetween(atletaId, hoje, hoje.plusDays(14))
+                .findVisiveisParaAtletaNoPeriodo(atletaId, TenantContext.getRequiredTenantId(),
+                        hoje, hoje.plusDays(14))
                 .stream().findFirst()
                 .map(this::toProximoTreino)
                 .orElse(null);

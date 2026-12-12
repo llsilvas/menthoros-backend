@@ -60,6 +60,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -431,7 +432,7 @@ class AtletaProgressServiceImplTest {
             tp.setDataTreino(HOJE.plusDays(1));
             tp.setTipoTreino(TipoTreino.INTERVALADO);
             tp.setDescricao("6x800m");
-            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, HOJE, HOJE.plusDays(14)))
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE, HOJE.plusDays(14)))
                     .thenReturn(List.of(tp));
             when(metricasDiariasRepository.findLatestByAtletaId(atletaId))
                     .thenReturn(Optional.of(metrica(HOJE, 52.0, 44.0, 8.0, 0)));
@@ -461,7 +462,7 @@ class AtletaProgressServiceImplTest {
                     EtapaTreino.builder().ordem(3).tipoEtapa("RECUPERACAO").duracaoMin(2).blocoId(bloco).blocoRepeticoes(2).build(),
                     EtapaTreino.builder().ordem(4).tipoEtapa("ESFORCO").duracaoMin(4).blocoId(bloco).blocoRepeticoes(2).build(),
                     EtapaTreino.builder().ordem(5).tipoEtapa("RECUPERACAO").duracaoMin(2).blocoId(bloco).blocoRepeticoes(2).build()));
-            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, HOJE, HOJE.plusDays(14)))
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE, HOJE.plusDays(14)))
                     .thenReturn(List.of(tp));
             when(metricasDiariasRepository.findLatestByAtletaId(atletaId)).thenReturn(Optional.empty());
 
@@ -484,7 +485,7 @@ class AtletaProgressServiceImplTest {
             tp.setDataTreino(HOJE);
             tp.setTipoTreino(TipoTreino.FACIL);
             tp.setDuracaoMin(Duration.ZERO);
-            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, HOJE, HOJE.plusDays(14)))
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE, HOJE.plusDays(14)))
                     .thenReturn(List.of(tp));
             when(metricasDiariasRepository.findLatestByAtletaId(atletaId)).thenReturn(Optional.empty());
 
@@ -497,7 +498,7 @@ class AtletaProgressServiceImplTest {
             TreinoPlanejado tp = new TreinoPlanejado();
             tp.setDataTreino(HOJE);
             tp.setTipoTreino(TipoTreino.FACIL);
-            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, HOJE, HOJE.plusDays(14)))
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE, HOJE.plusDays(14)))
                     .thenReturn(List.of(tp));
             when(metricasDiariasRepository.findLatestByAtletaId(atletaId)).thenReturn(Optional.empty());
 
@@ -511,7 +512,7 @@ class AtletaProgressServiceImplTest {
         @Test
         @DisplayName("sem próximo treino → omite, mantém métricas")
         void semProximoTreino() {
-            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(eq(atletaId), any(), any())).thenReturn(List.of());
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(eq(atletaId), eq(tenantId), any(), any())).thenReturn(List.of());
             when(metricasDiariasRepository.findLatestByAtletaId(atletaId))
                     .thenReturn(Optional.of(metrica(HOJE, 52.0, 44.0, 8.0, 0)));
 
@@ -519,6 +520,19 @@ class AtletaProgressServiceImplTest {
 
             assertThat(home.proximoTreino()).isNull();
             assertThat(home.metricasChave().tsb()).isEqualTo(8.0);
+        }
+
+        @Test
+        @DisplayName("N10: busca só treinos visíveis, de hoje a hoje+14, no tenant corrente")
+        void janelaDeTreinosVisiveis() {
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(eq(atletaId), eq(tenantId), any(), any()))
+                    .thenReturn(List.of());
+
+            service.getHome(atletaId);
+
+            verify(treinoPlanejadoRepository)
+                    .findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE, HOJE.plusDays(14));
+            verify(treinoPlanejadoRepository, never()).findByAtletaIdAndDataBetween(any(), any(), any());
         }
 
         @Test
@@ -535,7 +549,7 @@ class AtletaProgressServiceImplTest {
             TreinoPlanejado deHoje = new TreinoPlanejado();
             deHoje.setDataTreino(HOJE);
             deHoje.setTipoTreino(TipoTreino.FACIL);
-            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, HOJE, HOJE.plusDays(14)))
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE, HOJE.plusDays(14)))
                     .thenReturn(List.of(deHoje));
             when(metricasDiariasRepository.findLatestByAtletaId(atletaId)).thenReturn(Optional.empty());
 
@@ -548,7 +562,7 @@ class AtletaProgressServiceImplTest {
         @Test
         @DisplayName("realizado de hoje entra com origem, RPE e carimbo de feedback; o mais recente vence")
         void comRealizadoHoje() {
-            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(eq(atletaId), any(), any())).thenReturn(List.of());
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(eq(atletaId), eq(tenantId), any(), any())).thenReturn(List.of());
             when(metricasDiariasRepository.findLatestByAtletaId(atletaId)).thenReturn(Optional.empty());
             TreinoRealizado antigo = realizado(HOJE, FonteDados.MANUAL, 6, LocalDateTime.of(2026, 6, 17, 7, 0));
             TreinoRealizado recente = realizado(HOJE, FonteDados.INTERVALS_ICU, null, LocalDateTime.of(2026, 6, 17, 9, 0));
@@ -572,7 +586,7 @@ class AtletaProgressServiceImplTest {
         @Test
         @DisplayName("realizado com sensações e comentário: atravessam para o hero mostrar o resumo completo (D3)")
         void realizadoComSensacoesEComentario() {
-            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(eq(atletaId), any(), any())).thenReturn(List.of());
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(eq(atletaId), eq(tenantId), any(), any())).thenReturn(List.of());
             when(metricasDiariasRepository.findLatestByAtletaId(atletaId)).thenReturn(Optional.empty());
             TreinoRealizado tr = realizado(HOJE, FonteDados.MANUAL, 6, LocalDateTime.of(2026, 6, 17, 7, 0));
             tr.setSensacoes(java.util.Set.of(br.com.menthoros.backend.enums.Sensacao.PERNAS_PESADAS));
@@ -588,7 +602,7 @@ class AtletaProgressServiceImplTest {
         @Test
         @DisplayName("sem realizado hoje → realizadoHoje omitido")
         void semRealizadoHoje() {
-            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(eq(atletaId), any(), any())).thenReturn(List.of());
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(eq(atletaId), eq(tenantId), any(), any())).thenReturn(List.of());
             when(metricasDiariasRepository.findLatestByAtletaId(atletaId)).thenReturn(Optional.empty());
             when(treinoRealizadoRepository.findByAtletaIdAndDataTreino(atletaId, HOJE)).thenReturn(List.of());
 
@@ -598,7 +612,7 @@ class AtletaProgressServiceImplTest {
         @Test
         @DisplayName("realizado com feedback carimbado: o carimbo atravessa (o hero decide 'Como foi?' vs resumo por ele)")
         void realizadoComFeedbackCarimbado() {
-            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(eq(atletaId), any(), any())).thenReturn(List.of());
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(eq(atletaId), eq(tenantId), any(), any())).thenReturn(List.of());
             when(metricasDiariasRepository.findLatestByAtletaId(atletaId)).thenReturn(Optional.empty());
             TreinoRealizado tr = realizado(HOJE, FonteDados.MANUAL, 6, LocalDateTime.of(2026, 6, 17, 7, 0));
             tr.setFeedbackRegistradoEm(LocalDateTime.of(2026, 6, 17, 19, 0));
@@ -616,7 +630,7 @@ class AtletaProgressServiceImplTest {
             tp.setTipoTreino(TipoTreino.FACIL);
             tp.setStatusTreino(br.com.menthoros.backend.enums.TreinoExecucaoStatus.PERDIDO);
             tp.setMotivoPulo(br.com.menthoros.backend.enums.MotivoPulo.DOR);
-            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, HOJE, HOJE.plusDays(14)))
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE, HOJE.plusDays(14)))
                     .thenReturn(List.of(tp));
             when(metricasDiariasRepository.findLatestByAtletaId(atletaId)).thenReturn(Optional.empty());
             when(treinoRealizadoRepository.findByAtletaIdAndDataTreino(atletaId, HOJE)).thenReturn(List.of());
@@ -633,7 +647,7 @@ class AtletaProgressServiceImplTest {
             TreinoPlanejado tp = new TreinoPlanejado();
             tp.setDataTreino(HOJE);
             tp.setTipoTreino(TipoTreino.FACIL);
-            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, HOJE, HOJE.plusDays(14)))
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE, HOJE.plusDays(14)))
                     .thenReturn(List.of(tp));
             when(metricasDiariasRepository.findLatestByAtletaId(atletaId)).thenReturn(Optional.empty());
             when(treinoRealizadoRepository.findByAtletaIdAndDataTreino(atletaId, HOJE)).thenReturn(List.of());
