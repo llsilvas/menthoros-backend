@@ -213,6 +213,31 @@ class IntervalsIcuPushListenerTest {
         }
 
         @Test
+        @DisplayName("N7q: treino EM_REVISAO fica nos dois sets — a versão aprovada no dispositivo não vira órfã")
+        void emRevisaoPermaneceNosSets() {
+            TreinoPlanejado emRevisao = treino(UUID.randomUUID());
+            emRevisao.setExternalId("123");
+            PlanoSemanal plano = planoCom(LocalDate.now(), LocalDate.now().plusDays(6));
+
+            mocarConexaoEPlano(plano);
+            when(treinoPlanejadoRepository.findAllByPlanoSemanalIdAndTenantId(planoId, tenantId))
+                    .thenReturn(java.util.List.of(emRevisao));
+            when(pushProcessor.processar(emRevisao.getId(), tenantId, conexao))
+                    .thenReturn(IntervalsIcuPushProcessor.ResultadoPush.simples(
+                            IntervalsIcuPushProcessor.ProcessamentoResultado.EM_REVISAO));
+
+            listener.onPlanoAprovado(event);
+
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<Set<String>> canonicos = ArgumentCaptor.forClass(Set.class);
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<Set<String>> armazenados = ArgumentCaptor.forClass(Set.class);
+            verify(workoutChannel).removerOrfaos(any(), any(), any(), canonicos.capture(), armazenados.capture());
+            assertThat(canonicos.getValue()).containsExactly(canonico(emRevisao.getId()));
+            assertThat(armazenados.getValue()).containsExactly("123");
+        }
+
+        @Test
         @DisplayName("CLAIM_PERDIDO e PROCESSADO_ERRO permanecem DENTRO do set de reconciliação de órfãos")
         void claimPerdidoEProcessadoErroDentroDoSet() {
             TreinoPlanejado t1 = treino(UUID.randomUUID());

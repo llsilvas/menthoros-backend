@@ -177,6 +177,13 @@ public class IntervalsIcuPushProcessor {
             return ClaimResultado.encerrado(ProcessamentoResultado.CLAIM_PERDIDO);
         }
 
+        // Depois da checagem de envio no ar (esse sai CLAIM_PERDIDO e suspende a reconciliação do
+        // lote) e antes da conversão (um DESCANSO em revisão não pode resetar o vínculo aprovado).
+        if (treino.isRevisaoPendente()) {
+            log.info("Push do treino {} adiado: em revisão pelo treinador até a re-aprovação", treinoId);
+            return ClaimResultado.encerrado(ProcessamentoResultado.EM_REVISAO);
+        }
+
         Optional<IntervalsIcuWorkoutConverter.ResultadoConversao> conversaoOpt = converter.converter(treino);
         if (conversaoOpt.isEmpty()) {
             // Treino que já esteve sincronizado e virou não exportável (ex.: coach o transformou
@@ -306,6 +313,12 @@ public class IntervalsIcuPushProcessor {
         NAO_EXPORTAVEL,
         /** Outro worker já reclamou o treino nesta janela — desistência silenciosa. */
         CLAIM_PERDIDO,
+        /**
+         * Treino em revisão pelo treinador em plano reaberto — nada sai para o dispositivo e nada
+         * muda no estado de sincronização; a versão aprovada anterior continua lá. NÃO é saída
+         * antecipada para a reconciliação: o vínculo atual segue no conjunto, senão vira órfão.
+         */
+        EM_REVISAO,
         /** Push bem-sucedido, resultado persistido no treino. */
         PROCESSADO_SUCESSO,
         /** Push com erro (não-autenticação), resultado persistido no treino. */

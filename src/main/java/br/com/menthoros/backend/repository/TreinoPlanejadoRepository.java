@@ -232,9 +232,11 @@ public interface TreinoPlanejadoRepository extends BaseRepository<TreinoPlanejad
         SELECT t FROM TreinoPlanejado t
         JOIN FETCH t.atleta a
         JOIN FETCH a.assessoria
+        JOIN FETCH t.planoSemanal
         WHERE t.statusSincronizacao IN (br.com.menthoros.backend.enums.StatusSincronizacao.AGUARDANDO_RETRY,
                                         br.com.menthoros.backend.enums.StatusSincronizacao.ERRO_TEMPORARIO,
                                         br.com.menthoros.backend.enums.StatusSincronizacao.ERRO_LIMITE_RATE)
+          AND t.revisaoPendente = false
         """)
     List<TreinoPlanejado> findAllAguardandoRetryIntervalsIcu();
 

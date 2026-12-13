@@ -449,6 +449,53 @@ class IntervalsIcuPushProcessorTest {
             assertThat(resultado.tipo()).isEqualTo(IntervalsIcuPushProcessor.ProcessamentoResultado.PROCESSADO_SUCESSO);
             verify(workoutChannel).push(eq(conexao), eq(workout), isNull());
         }
+
+        @Test
+        @DisplayName("N7g: treino em revisão retorna EM_REVISAO sem mutação, sem tentativa e sem push")
+        void emRevisaoNaoMutaNemEnvia() {
+            TreinoPlanejado t = treino("123", StatusSincronizacao.AGUARDANDO_RETRY);
+            t.setTentativasSincronizacao(2);
+            t.setRevisaoPendente(true);
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(t));
+
+            IntervalsIcuPushProcessor.ResultadoPush resultado = processor.processar(treinoId, tenantId, conexao);
+
+            assertThat(resultado.tipo()).isEqualTo(IntervalsIcuPushProcessor.ProcessamentoResultado.EM_REVISAO);
+            assertThat(t.getStatusSincronizacao()).isEqualTo(StatusSincronizacao.AGUARDANDO_RETRY);
+            assertThat(t.getTentativasSincronizacao()).isEqualTo(2);
+            verify(treinoPlanejadoRepository, never()).save(any());
+            verify(treinoPlanejadoRepository, never()).saveAndFlush(any());
+            verifyNoInteractions(converter, workoutChannel);
+        }
+
+        @Test
+        @DisplayName("D6: treino em revisão que virou DESCANSO sai EM_REVISAO sem resetar o vínculo")
+        void emRevisaoNaoExportavelPreservaVinculo() {
+            TreinoPlanejado t = treino("123", StatusSincronizacao.SINCRONIZADO);
+            t.setRevisaoPendente(true);
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(t));
+
+            IntervalsIcuPushProcessor.ResultadoPush resultado = processor.processar(treinoId, tenantId, conexao);
+
+            assertThat(resultado.tipo()).isEqualTo(IntervalsIcuPushProcessor.ProcessamentoResultado.EM_REVISAO);
+            assertThat(t.getExternalId()).isEqualTo("123");
+            assertThat(t.getStatusSincronizacao()).isEqualTo(StatusSincronizacao.SINCRONIZADO);
+            verifyNoInteractions(converter);
+        }
+
+        @Test
+        @DisplayName("D6/D6e: treino em revisão com envio no ar sai CLAIM_PERDIDO, não EM_REVISAO")
+        void emRevisaoComEnvioNoArSaiClaimPerdido() {
+            TreinoPlanejado t = treino(null, StatusSincronizacao.SINCRONIZANDO);
+            t.setUltimaTentativaSincronizacao(java.time.LocalDateTime.now().minusMinutes(1));
+            t.setRevisaoPendente(true);
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(t));
+
+            IntervalsIcuPushProcessor.ResultadoPush resultado = processor.processar(treinoId, tenantId, conexao);
+
+            assertThat(resultado.tipo()).isEqualTo(IntervalsIcuPushProcessor.ProcessamentoResultado.CLAIM_PERDIDO);
+            verifyNoInteractions(converter, workoutChannel);
+        }
     }
 
     @Nested
