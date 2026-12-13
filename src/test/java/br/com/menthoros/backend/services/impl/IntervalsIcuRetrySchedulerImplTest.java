@@ -3,6 +3,7 @@ package br.com.menthoros.backend.services.impl;
 import br.com.menthoros.backend.entity.Assessoria;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.IntegracaoExterna;
+import br.com.menthoros.backend.entity.PlanoSemanal;
 import br.com.menthoros.backend.entity.TreinoPlanejado;
 import br.com.menthoros.backend.enums.StatusSincronizacao;
 import br.com.menthoros.backend.enums.TipoTreino;
@@ -44,6 +45,7 @@ class IntervalsIcuRetrySchedulerImplTest {
     @Mock private IntervalsIcuPushProcessor pushProcessor;
     @Mock private TreinoPlanejadoRepository treinoPlanejadoRepository;
     @Mock private IntegracaoExternaRepository integracaoExternaRepository;
+    @Mock private IntervalsIcuPushListener pushListener;
 
     @InjectMocks private IntervalsIcuRetrySchedulerImpl scheduler;
 
@@ -212,6 +214,40 @@ class IntervalsIcuRetrySchedulerImplTest {
 
             verify(pushProcessor).processar(t1.getId(), tenantId, conexao);
             verify(pushProcessor).processar(t2.getId(), tenantId, conexao);
+        }
+
+        @Test
+        @DisplayName("N7p: NAO_EXPORTAVEL com vínculo removido pelo claim reprocessa o plano, mesmo com candidato sem externalId")
+        void naoExportavelComVinculoRemovidoReprocessaPlano() {
+            TreinoPlanejado t = treino(StatusSincronizacao.AGUARDANDO_RETRY, 0, null);
+            PlanoSemanal plano = new PlanoSemanal();
+            plano.setId(UUID.randomUUID());
+            t.setPlanoSemanal(plano);
+            when(treinoPlanejadoRepository.findAllAguardandoRetryIntervalsIcu()).thenReturn(List.of(t));
+            when(connectionService.conexaoDeCanal(atleta.getId(), tenantId)).thenReturn(Optional.of(conexao));
+            when(pushProcessor.processar(t.getId(), tenantId, conexao))
+                    .thenReturn(new IntervalsIcuPushProcessor.ResultadoPush(
+                            IntervalsIcuPushProcessor.ProcessamentoResultado.NAO_EXPORTAVEL, false, null, null, true));
+
+            scheduler.reprocessarPendentes();
+
+            verify(pushListener).reprocessarPlano(plano.getId(), atleta.getId(), tenantId);
+        }
+
+        @Test
+        @DisplayName("D6d: NAO_EXPORTAVEL sem vínculo removido não reprocessa o plano")
+        void naoExportavelSemVinculoNaoReprocessa() {
+            TreinoPlanejado t = treino(StatusSincronizacao.AGUARDANDO_RETRY, 0, null);
+            t.setExternalId("500");
+            when(treinoPlanejadoRepository.findAllAguardandoRetryIntervalsIcu()).thenReturn(List.of(t));
+            when(connectionService.conexaoDeCanal(atleta.getId(), tenantId)).thenReturn(Optional.of(conexao));
+            when(pushProcessor.processar(t.getId(), tenantId, conexao))
+                    .thenReturn(IntervalsIcuPushProcessor.ResultadoPush.simples(
+                            IntervalsIcuPushProcessor.ProcessamentoResultado.NAO_EXPORTAVEL));
+
+            scheduler.reprocessarPendentes();
+
+            verifyNoInteractions(pushListener);
         }
     }
 

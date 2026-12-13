@@ -70,10 +70,21 @@ public class IntervalsIcuPushListener {
     @Async("intervalsIcuPushExecutor")
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onPlanoAprovado(PlanoAprovadoEvent event) {
-        UUID planoId = event.planoId();
-        UUID atletaId = event.atletaId();
-        UUID tenantId = event.tenantId();
+        reprocessarPlano(event.planoId(), event.atletaId(), event.tenantId());
+    }
 
+    /**
+     * Corpo do push do plano, síncrono — chamado pela aprovação (via {@link #onPlanoAprovado}, já
+     * assíncrono) e pelo retry quando um treino que perdeu o vínculo deixa um órfão no dispositivo
+     * (add-reopened-plan-push-gate, D6d). Sem {@code @Async} e sem transação própria: o chamador
+     * decide a thread, e as TXs curtas por treino vivem no processor.
+     *
+     * <p><b>Idempotente:</b> YES — mesmas garantias de {@link #onPlanoAprovado}.
+     * <p><b>Side Effects:</b> chamada HTTP externa (push, nudge e remoção de órfãos) + atualização
+     * dos treinos (via processor) e da conexão.
+     * <p><b>Tenant-aware:</b> YES — todas as queries usam {@code tenantId}.
+     */
+    public void reprocessarPlano(UUID planoId, UUID atletaId, UUID tenantId) {
         Optional<IntegracaoExterna> conexaoOpt = connectionService.conexaoDeCanal(atletaId, tenantId);
         if (conexaoOpt.isEmpty()) {
             log.info("Push intervals.icu ignorado: sem conexão ativa. planoId={}, atletaId={}", planoId, atletaId);
@@ -121,8 +132,16 @@ public class IntervalsIcuPushListener {
             integracaoExternaRepository.save(conexao);
         }
 
-        workoutChannel.removerOrfaos(conexao, plano.getSemanaInicio(), plano.getSemanaFim(),
-                externalIdsAtuais, idsArmazenadosAtuais);
+        // D6e: com outro envio no ar, ele pode ter criado um workout cujo id ainda não está gravado —
+        // o Garmin reconcilia só pelos ids armazenados e o apagaria. Adiar um órfão custa menos
+        // que apagar um treino válido; ele sai na próxima reconciliação do plano.
+        if (lote.claimsPerdidos > 0) {
+            log.info("Reconciliação de órfãos adiada para o plano {}: {} treino(s) com envio em andamento",
+                    planoId, lote.claimsPerdidos);
+        } else {
+            workoutChannel.removerOrfaos(conexao, plano.getSemanaInicio(), plano.getSemanaFim(),
+                    externalIdsAtuais, idsArmazenadosAtuais);
+        }
 
         // Nudge anti-debounce (CA2): DEPOIS de removerOrfaos de propósito — é a última palavra do
         // lote. Só dispara com 2+ eventos CRIADOS (rajada), no ÚLTIMO deles; best-effort, nunca
@@ -160,6 +179,9 @@ public class IntervalsIcuPushListener {
             return;
         }
 
+        if (resultado.tipo() == ProcessamentoResultado.CLAIM_PERDIDO) {
+            lote.claimsPerdidos++;
+        }
         if (resultado.tipo() == ProcessamentoResultado.PROCESSADO_ERRO_AUTENTICACAO) {
             lote.autenticacaoFalhou = true;
         }
@@ -178,9 +200,17 @@ public class IntervalsIcuPushListener {
         // órfão.
         externalIdsAtuais.add(StructuredWorkout.externalIdCanonico(treinoId));
 
-        // Id gravado no treino: o novo, se o push o devolveu; senão o anterior (erro/claim perdido).
-        String idArmazenado = resultado.eventId() != null
-                ? String.valueOf(resultado.eventId()) : treinoOrigem.getExternalId();
+        // Id gravado no treino: o novo, se o push o devolveu; senão o relido na TX-A, que vê um id
+        // gravado por outro envio depois da carga do lote (D6e). O da lista só sobra sem releitura,
+        // e esse caso é CLAIM_PERDIDO — que suspende a reconciliação.
+        String idArmazenado;
+        if (resultado.eventId() != null) {
+            idArmazenado = String.valueOf(resultado.eventId());
+        } else if (resultado.externalIdRelido() != null) {
+            idArmazenado = resultado.externalIdRelido();
+        } else {
+            idArmazenado = treinoOrigem.getExternalId();
+        }
         if (idArmazenado != null) {
             idsArmazenadosAtuais.add(idArmazenado);
         }
@@ -190,6 +220,7 @@ public class IntervalsIcuPushListener {
     private static final class ResultadoLote {
         private boolean autenticacaoFalhou;
         private boolean algumPushComSucesso;
+        private int claimsPerdidos;
         private int criados;
         private Long ultimoEventoCriado;
         private String ultimoExternalIdCanonico;

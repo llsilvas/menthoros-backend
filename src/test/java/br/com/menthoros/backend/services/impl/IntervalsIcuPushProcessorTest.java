@@ -633,8 +633,60 @@ class IntervalsIcuPushProcessorTest {
             IntervalsIcuPushProcessor.ResultadoPush resultado = processor.processar(treinoId, tenantId, conexao);
 
             assertThat(resultado.tipo()).isEqualTo(IntervalsIcuPushProcessor.ProcessamentoResultado.CLAIM_PERDIDO);
+            assertThat(resultado.externalIdRelido()).isNull();
             verify(treinoPlanejadoRepository, times(2)).saveAndFlush(any());
             verify(workoutChannel, never()).push(any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("D6d: vinculoRemovido só quando o claim reseta o vínculo de treino não exportável")
+        void vinculoRemovidoSoNoReset() {
+            TreinoPlanejado vinculado = treino("777", StatusSincronizacao.SINCRONIZADO);
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(vinculado));
+            when(converter.converter(vinculado)).thenReturn(Optional.empty());
+
+            IntervalsIcuPushProcessor.ResultadoPush comReset = processor.processar(treinoId, tenantId, conexao);
+
+            TreinoPlanejado nunca = treino(null, StatusSincronizacao.PENDENTE);
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(nunca));
+            when(converter.converter(nunca)).thenReturn(Optional.empty());
+
+            IntervalsIcuPushProcessor.ResultadoPush semReset = processor.processar(treinoId, tenantId, conexao);
+
+            assertThat(comReset.vinculoRemovido()).isTrue();
+            assertThat(semReset.vinculoRemovido()).isFalse();
+        }
+
+        @Test
+        @DisplayName("N7s: EM_REVISAO devolve o externalId relido, que pode ter sido gravado depois da carga do lote")
+        void emRevisaoDevolveExternalIdRelido() {
+            TreinoPlanejado t = treino("1000042", StatusSincronizacao.AGUARDANDO_RETRY);
+            t.setRevisaoPendente(true);
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(t));
+
+            IntervalsIcuPushProcessor.ResultadoPush resultado = processor.processar(treinoId, tenantId, conexao);
+
+            assertThat(resultado.externalIdRelido()).isEqualTo("1000042");
+        }
+
+        @Test
+        @DisplayName("D6e: erro de push devolve o externalId relido no claim; NAO_ENCONTRADO não devolve nada")
+        void erroDevolveExternalIdRelidoENaoEncontradoNao() {
+            TreinoPlanejado t = treino("500", StatusSincronizacao.ERRO_TEMPORARIO);
+            StructuredWorkout workout = workout();
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(t));
+            when(converter.converter(t)).thenReturn(Optional.of(conversao(workout)));
+            when(treinoPlanejadoRepository.saveAndFlush(t)).thenReturn(t);
+            when(workoutChannel.push(eq(conexao), eq(workout), eq(500L)))
+                    .thenReturn(PushResult.erro(StatusSincronizacao.ERRO_TEMPORARIO, "timeout"));
+
+            IntervalsIcuPushProcessor.ResultadoPush comErro = processor.processar(treinoId, tenantId, conexao);
+
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.empty());
+            IntervalsIcuPushProcessor.ResultadoPush naoEncontrado = processor.processar(treinoId, tenantId, conexao);
+
+            assertThat(comErro.externalIdRelido()).isEqualTo("500");
+            assertThat(naoEncontrado.externalIdRelido()).isNull();
         }
     }
 

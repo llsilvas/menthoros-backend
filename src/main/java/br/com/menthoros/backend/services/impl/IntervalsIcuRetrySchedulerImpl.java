@@ -50,6 +50,7 @@ public class IntervalsIcuRetrySchedulerImpl {
     private final IntervalsIcuPushProcessor pushProcessor;
     private final TreinoPlanejadoRepository treinoPlanejadoRepository;
     private final IntegracaoExternaRepository integracaoExternaRepository;
+    private final IntervalsIcuPushListener pushListener;
 
     /**
      * Varre e reprocessa treinos planejados nos estados de retry do push intervals.icu.
@@ -128,6 +129,12 @@ public class IntervalsIcuRetrySchedulerImpl {
         ResultadoPush resultado = pushProcessor.processar(treinoId, tenantId, conexao);
         if (resultado.tipo() == ProcessamentoResultado.PROCESSADO_SUCESSO) {
             conexoesComSucesso.putIfAbsent(conexao.getId(), conexao);
+        }
+        // D6d: o claim resetou o vínculo de um treino que virou não exportável (ex.: revisão aprovada
+        // como DESCANSO) e o evento antigo ficou no dispositivo. Só o listener reconcilia órfãos —
+        // com os treinos em revisão no conjunto e a janela da semana inteira (data movida inclusa).
+        if (resultado.tipo() == ProcessamentoResultado.NAO_EXPORTAVEL && resultado.vinculoRemovido()) {
+            pushListener.reprocessarPlano(treino.getPlanoSemanal().getId(), atletaId, tenantId);
         }
         return true;
     }

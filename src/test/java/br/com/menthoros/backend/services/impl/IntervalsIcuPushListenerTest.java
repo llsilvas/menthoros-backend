@@ -238,8 +238,30 @@ class IntervalsIcuPushListenerTest {
         }
 
         @Test
-        @DisplayName("CLAIM_PERDIDO e PROCESSADO_ERRO permanecem DENTRO do set de reconciliação de órfãos")
-        void claimPerdidoEProcessadoErroDentroDoSet() {
+        @DisplayName("PROCESSADO_ERRO permanece DENTRO do set de reconciliação de órfãos")
+        void processadoErroDentroDoSet() {
+            TreinoPlanejado t1 = treino(UUID.randomUUID());
+            PlanoSemanal plano = planoCom(LocalDate.now(), LocalDate.now().plusDays(6));
+
+            mocarConexaoEPlano(plano);
+            when(treinoPlanejadoRepository.findAllByPlanoSemanalIdAndTenantId(planoId, tenantId))
+                    .thenReturn(java.util.List.of(t1));
+            when(pushProcessor.processar(t1.getId(), tenantId, conexao))
+                    .thenReturn(IntervalsIcuPushProcessor.ResultadoPush.simples(
+                            IntervalsIcuPushProcessor.ProcessamentoResultado.PROCESSADO_ERRO));
+
+            listener.onPlanoAprovado(event);
+
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<Set<String>> setCaptor = ArgumentCaptor.forClass(Set.class);
+            verify(workoutChannel).removerOrfaos(any(), any(), any(), setCaptor.capture(), any());
+            assertThat(setCaptor.getValue()).containsExactly(canonico(t1.getId()));
+        }
+
+        @Test
+        @DisplayName("N7r: lote com CLAIM_PERDIDO não reconcilia órfãos — o envio em voo pode ter criado um workout "
+                + "ainda sem id gravado (D6e)")
+        void claimPerdidoSuspendeReconciliacao() {
             TreinoPlanejado t1 = treino(UUID.randomUUID());
             TreinoPlanejado t2 = treino(UUID.randomUUID());
             PlanoSemanal plano = planoCom(LocalDate.now(), LocalDate.now().plusDays(6));
@@ -252,14 +274,51 @@ class IntervalsIcuPushListenerTest {
                             IntervalsIcuPushProcessor.ProcessamentoResultado.CLAIM_PERDIDO));
             when(pushProcessor.processar(t2.getId(), tenantId, conexao))
                     .thenReturn(IntervalsIcuPushProcessor.ResultadoPush.simples(
-                            IntervalsIcuPushProcessor.ProcessamentoResultado.PROCESSADO_ERRO));
+                            IntervalsIcuPushProcessor.ProcessamentoResultado.NAO_EXPORTAVEL));
+
+            listener.onPlanoAprovado(event);
+
+            verify(workoutChannel, never()).removerOrfaos(any(), any(), any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("N7s: o id relido pelo claim entra no set, não o do treino carregado no início do lote")
+        void idRelidoEntraNoSet() {
+            TreinoPlanejado carregadoSemId = treino(UUID.randomUUID());
+            PlanoSemanal plano = planoCom(LocalDate.now(), LocalDate.now().plusDays(6));
+
+            mocarConexaoEPlano(plano);
+            when(treinoPlanejadoRepository.findAllByPlanoSemanalIdAndTenantId(planoId, tenantId))
+                    .thenReturn(java.util.List.of(carregadoSemId));
+            when(pushProcessor.processar(carregadoSemId.getId(), tenantId, conexao))
+                    .thenReturn(new IntervalsIcuPushProcessor.ResultadoPush(
+                            IntervalsIcuPushProcessor.ProcessamentoResultado.EM_REVISAO, false, null, "1000042", false));
 
             listener.onPlanoAprovado(event);
 
             @SuppressWarnings("unchecked")
-            ArgumentCaptor<Set<String>> setCaptor = ArgumentCaptor.forClass(Set.class);
-            verify(workoutChannel).removerOrfaos(any(), any(), any(), setCaptor.capture(), any());
-            assertThat(setCaptor.getValue()).containsExactlyInAnyOrder(canonico(t1.getId()), canonico(t2.getId()));
+            ArgumentCaptor<Set<String>> armazenados = ArgumentCaptor.forClass(Set.class);
+            verify(workoutChannel).removerOrfaos(any(), any(), any(), any(), armazenados.capture());
+            assertThat(armazenados.getValue()).containsExactly("1000042");
+        }
+
+        @Test
+        @DisplayName("reprocessarPlano faz o mesmo lote que a aprovação, de forma síncrona (D6d)")
+        void reprocessarPlanoProcessaOLote() {
+            TreinoPlanejado t1 = treino(UUID.randomUUID());
+            PlanoSemanal plano = planoCom(LocalDate.now(), LocalDate.now().plusDays(6));
+
+            mocarConexaoEPlano(plano);
+            when(treinoPlanejadoRepository.findAllByPlanoSemanalIdAndTenantId(planoId, tenantId))
+                    .thenReturn(java.util.List.of(t1));
+            when(pushProcessor.processar(t1.getId(), tenantId, conexao))
+                    .thenReturn(IntervalsIcuPushProcessor.ResultadoPush.simples(
+                            IntervalsIcuPushProcessor.ProcessamentoResultado.NAO_EXPORTAVEL));
+
+            listener.reprocessarPlano(planoId, atletaId, tenantId);
+
+            verify(workoutChannel).removerOrfaos(eq(conexao), eq(plano.getSemanaInicio()), eq(plano.getSemanaFim()),
+                    any(), any());
         }
 
         @Test

@@ -123,7 +123,7 @@ public class IntervalsIcuPushProcessor {
             return ResultadoPush.simples(ProcessamentoResultado.CLAIM_PERDIDO);
         }
         if (claim.tipo != null) {
-            return ResultadoPush.simples(claim.tipo);
+            return new ResultadoPush(claim.tipo, false, null, claim.externalIdRelido(), claim.vinculoRemovido());
         }
 
         // Rede FORA de transação — nenhuma conexão de banco presa durante o HTTP. O channel
@@ -151,7 +151,7 @@ public class IntervalsIcuPushProcessor {
                     : ProcessamentoResultado.PROCESSADO_ERRO;
         }
         return new ResultadoPush(tipo, resultadoFinal.sucesso() && resultadoFinal.criadoNovo(),
-                resultadoFinal.eventId());
+                resultadoFinal.eventId(), claim.externalIdRelido(), false);
     }
 
     /**
@@ -217,14 +217,14 @@ public class IntervalsIcuPushProcessor {
         if (treino.getStatusSincronizacao() == StatusSincronizacao.SINCRONIZANDO
                 && treino.envioEmAndamento(LocalDateTime.now(clock))) {
             log.info("Push do treino {} já em andamento por outro worker; claim não reclamado", treinoId);
-            return ClaimResultado.encerrado(ProcessamentoResultado.CLAIM_PERDIDO);
+            return ClaimResultado.encerrado(ProcessamentoResultado.CLAIM_PERDIDO, treino.getExternalId(), false);
         }
 
         // Depois da checagem de envio no ar (esse sai CLAIM_PERDIDO e suspende a reconciliação do
         // lote) e antes da conversão (um DESCANSO em revisão não pode resetar o vínculo aprovado).
         if (treino.isRevisaoPendente()) {
             log.info("Push do treino {} adiado: em revisão pelo treinador até a re-aprovação", treinoId);
-            return ClaimResultado.encerrado(ProcessamentoResultado.EM_REVISAO);
+            return ClaimResultado.encerrado(ProcessamentoResultado.EM_REVISAO, treino.getExternalId(), false);
         }
 
         Optional<IntervalsIcuWorkoutConverter.ResultadoConversao> conversaoOpt = converter.converter(treino);
@@ -232,16 +232,18 @@ public class IntervalsIcuPushProcessor {
             // Treino que já esteve sincronizado e virou não exportável (ex.: coach o transformou
             // em DESCANSO): o evento externo vira órfão (o chamador o reconcilia) e o estado
             // local acompanha — reset completo. Treino nunca sincronizado sai sem mutação.
-            if (treino.getExternalId() != null
+            boolean vinculoRemovido = treino.getExternalId() != null
                     || (treino.getStatusSincronizacao() != null
-                            && treino.getStatusSincronizacao().estaSincronizado())) {
+                            && treino.getStatusSincronizacao().estaSincronizado());
+            if (vinculoRemovido) {
                 treino.resetarSincronizacao();
                 treinoPlanejadoRepository.save(treino);
             }
-            return ClaimResultado.encerrado(ProcessamentoResultado.NAO_EXPORTAVEL);
+            return ClaimResultado.encerrado(ProcessamentoResultado.NAO_EXPORTAVEL, null, vinculoRemovido);
         }
 
-        Long eventIdArmazenado = parseEventId(treino.getExternalId());
+        String externalIdRelido = treino.getExternalId();
+        Long eventIdArmazenado = parseEventId(externalIdRelido);
         treino.registrarTentativaSincronizacao();
         treino.setStatusSincronizacao(StatusSincronizacao.SINCRONIZANDO);
         treinoPlanejadoRepository.saveAndFlush(treino);
@@ -252,7 +254,8 @@ public class IntervalsIcuPushProcessor {
                     treinoId, motivoParcial);
         }
         // Lida depois do flush, já incrementada: a TX-B compara com ela (D6b).
-        return ClaimResultado.reclamado(conversao.workout(), eventIdArmazenado, motivoParcial, treino.getVersao());
+        return ClaimResultado.reclamado(conversao.workout(), eventIdArmazenado, motivoParcial, treino.getVersao(),
+                externalIdRelido);
     }
 
     /**
@@ -339,14 +342,24 @@ public class IntervalsIcuPushProcessor {
                                   @Nullable StructuredWorkout workout,
                                   @Nullable Long eventIdArmazenado,
                                   @Nullable String motivoParcial,
-                                  @Nullable Long versao) {
+                                  @Nullable Long versao,
+                                  @Nullable String externalIdRelido,
+                                  boolean vinculoRemovido) {
+        /** Desfecho sem releitura do treino (não encontrado). */
         static ClaimResultado encerrado(ProcessamentoResultado tipo) {
-            return new ClaimResultado(tipo, null, null, null, null);
+            return new ClaimResultado(tipo, null, null, null, null, null, false);
+        }
+
+        static ClaimResultado encerrado(ProcessamentoResultado tipo, @Nullable String externalIdRelido,
+                                        boolean vinculoRemovido) {
+            return new ClaimResultado(tipo, null, null, null, null, externalIdRelido, vinculoRemovido);
         }
 
         static ClaimResultado reclamado(StructuredWorkout workout, @Nullable Long eventIdArmazenado,
-                                        @Nullable String motivoParcial, @Nullable Long versao) {
-            return new ClaimResultado(null, workout, eventIdArmazenado, motivoParcial, versao);
+                                        @Nullable String motivoParcial, @Nullable Long versao,
+                                        @Nullable String externalIdRelido) {
+            return new ClaimResultado(null, workout, eventIdArmazenado, motivoParcial, versao,
+                    externalIdRelido, false);
         }
     }
 
@@ -354,12 +367,23 @@ public class IntervalsIcuPushProcessor {
      * Desfecho do processamento + metadados para o chamador decidir passos adicionais
      * (reconciliação de órfãos, nudge anti-debounce, agregação por lote).
      *
-     * @param tipo       desfecho do processamento
-     * @param criadoNovo true quando o push CRIOU um evento novo (POST) — false em atualização
-     *                   (PUT), erro ou desfecho sem rede
-     * @param eventId    id do evento no intervals.icu quando o push teve sucesso; null nos demais
+     * @param tipo             desfecho do processamento
+     * @param criadoNovo       true quando o push CRIOU um evento novo (POST) — false em atualização
+     *                         (PUT), erro ou desfecho sem rede
+     * @param eventId          id do evento no intervals.icu quando o push teve sucesso; null nos demais
+     * @param externalIdRelido vínculo do treino como a TX-A o releu — mais novo que o da lista do lote,
+     *                         que pode ter sido carregada antes de outro envio gravar o id (D6e); null
+     *                         sem releitura ou sem vínculo
+     * @param vinculoRemovido  true só quando a TX-A resetou o vínculo de um treino que virou não
+     *                         exportável: o evento antigo virou órfão e precisa de reconciliação (D6d)
      */
-    public record ResultadoPush(ProcessamentoResultado tipo, boolean criadoNovo, @Nullable Long eventId) {
+    public record ResultadoPush(ProcessamentoResultado tipo, boolean criadoNovo, @Nullable Long eventId,
+                                @Nullable String externalIdRelido, boolean vinculoRemovido) {
+
+        public ResultadoPush(ProcessamentoResultado tipo, boolean criadoNovo, @Nullable Long eventId) {
+            this(tipo, criadoNovo, eventId, null, false);
+        }
+
         static ResultadoPush simples(ProcessamentoResultado tipo) {
             return new ResultadoPush(tipo, false, null);
         }
