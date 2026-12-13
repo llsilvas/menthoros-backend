@@ -44,7 +44,8 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
     private static final int LIMITE_TREINOS_POR_SEMANA = 14;
     static final String METRICA_REVISAO_MARCADA = "plano_treino_revisao_marcado_total";
     static final String MENSAGEM_EXCLUSAO_PLANO_REABERTO =
-            "Treino de plano reaberto não pode ser excluído. Edite o treino; o atleta recebe a mudança na aprovação.";
+            "Não dá para excluir treinos enquanto o plano está em revisão. Edite o treino (para tirar a carga, "
+                    + "troque por descanso); o atleta vê a mudança quando você aprovar.";
 
     private final PlanoSemanalRepository planoSemanalRepository;
     private final TreinoPlanejadoRepository treinoPlanejadoRepository;
