@@ -81,6 +81,10 @@ public class TreinoPlanejado extends TreinoBase{
     @Column(name = "edited_after_approval_at")
     private Instant editedAfterApprovalAt;
 
+    // Escrita do treinador em plano reaberto liga; só a aprovação desliga (add-reopened-plan-workout-freeze, D1-D3).
+    @Column(name = "revisao_pendente", nullable = false)
+    private boolean revisaoPendente = false;
+
     @OneToMany(mappedBy = "treinoPlanejado", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @OrderBy("ordem ASC")
     private List<EtapaTreino> etapas;
@@ -95,6 +99,15 @@ public class TreinoPlanejado extends TreinoBase{
     public void limparPulo() {
         this.motivoPulo = null;
         this.puladoEm = null;
+    }
+
+    /**
+     * Treino derivado da prova (prova-no-plano-semanal, D1): vínculo preenchido <b>e</b> tipo PROVA.
+     * O tipo sozinho não basta — o treinador pode trocá-lo, e um PROVA manual não tem vínculo
+     * (add-reopened-plan-workout-freeze, D8).
+     */
+    public boolean isVinculadoAProva() {
+        return prova != null && getTipoTreino() == br.com.menthoros.backend.enums.TipoTreino.PROVA;
     }
 
     // ===== INTEGRAÇÃO EXTERNA (PARA FUTURO) =====
