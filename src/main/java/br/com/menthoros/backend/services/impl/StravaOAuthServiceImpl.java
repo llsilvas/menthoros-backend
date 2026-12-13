@@ -62,7 +62,7 @@ public class StravaOAuthServiceImpl implements StravaOAuthService {
 
     @Transactional
     public IntegracaoExterna exchangeCodeForToken(String code, Atleta atleta) {
-        StravaTokenResponse tokenResponse = callTokenEndpoint(buildAuthorizationCodeBody(code));
+        StravaTokenResponse tokenResponse = callTokenEndpoint("authorization_code", buildAuthorizationCodeBody(code));
 
         IntegracaoExterna integracao = integracaoExternaRepository
                 .findByAtletaIdAndPlataforma(atleta.getId(), STRAVA)
@@ -92,7 +92,7 @@ public class StravaOAuthServiceImpl implements StravaOAuthService {
 
     @Transactional
     public String refreshAccessToken(IntegracaoExterna integracao) {
-        StravaTokenResponse tokenResponse = callTokenEndpoint(buildRefreshTokenBody(integracao.getRefreshToken()));
+        StravaTokenResponse tokenResponse = callTokenEndpoint("refresh_token", buildRefreshTokenBody(integracao.getRefreshToken()));
         applyTokenResponse(integracao, tokenResponse);
         integracao.setAtivo(true);
         integracaoExternaRepository.save(integracao);
@@ -112,7 +112,8 @@ public class StravaOAuthServiceImpl implements StravaOAuthService {
             try {
                 return refreshAccessToken(integracao);
             } catch (RuntimeException ex) {
-                log.warn("Falha ao renovar token Strava para atleta {}: {}", atletaId, ex.getMessage());
+                // Classe, não mensagem: o catch é amplo e a mensagem não é controlada por este código.
+                log.warn("Falha ao renovar token Strava para atleta {}: {}", atletaId, ex.getClass().getSimpleName());
                 integracao.setAtivo(false);
                 integracao.setAccessToken(null);
                 integracao.setRefreshToken(null);
@@ -205,7 +206,7 @@ public class StravaOAuthServiceImpl implements StravaOAuthService {
         return new StravaSyncPauseStatusDto(integracao.isAutoSyncPausado(), integracao.getAtualizadoEm());
     }
 
-    private StravaTokenResponse callTokenEndpoint(MultiValueMap<String, String> formData) {
+    private StravaTokenResponse callTokenEndpoint(String operacao, MultiValueMap<String, String> formData) {
         try {
             return stravaWebClient.post()
                     .uri(stravaProperties.getTokenUri())
@@ -214,11 +215,12 @@ public class StravaOAuthServiceImpl implements StravaOAuthService {
                     .bodyToMono(StravaTokenResponse.class)
                     .block();
         } catch (WebClientResponseException ex) {
-            // Strava devolve o motivo exato (code reutilizado, client inválido, etc.) no corpo da resposta
-            log.error("Falha na troca de token com Strava: status={} body={}",
-                    ex.getStatusCode(), ex.getResponseBodyAsString());
+            // O corpo é controlado por terceiro e não vai para log nem para a mensagem da exceção:
+            // status + operação bastam para diagnóstico (mesmo padrão do IntervalsIcuClientImpl).
+            int status = ex.getStatusCode().value();
+            log.error("Falha no endpoint de token do Strava: status={} operacao={}", status, operacao);
             throw new IllegalStateException(
-                    "Falha ao trocar código por token no Strava: " + ex.getResponseBodyAsString(), ex);
+                    "Falha no endpoint de token do Strava: status=" + status + " operacao=" + operacao, ex);
         }
     }
 

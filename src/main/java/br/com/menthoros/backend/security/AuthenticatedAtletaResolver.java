@@ -53,4 +53,15 @@ public class AuthenticatedAtletaResolver {
                 && !principalResolver.hasRole(UserRole.TECNICO)
                 && !principalResolver.hasRole(UserRole.ADMIN);
     }
+
+    /**
+     * {@code true} quando o principal tem papel de coach (TECNICO ou ADMIN). Gates que só o treinador
+     * pode pular usam {@code !atuaComoTreinador()}, e não {@link #atuaComoAtleta()}: este é falso
+     * também para VISUALIZADOR e para token sem papel, que passariam pelo gate.
+     *
+     * Idempotent: YES · Side Effects: NONE · Tenant-aware: N/A.
+     */
+    public boolean atuaComoTreinador() {
+        return principalResolver.hasRole(UserRole.TECNICO) || principalResolver.hasRole(UserRole.ADMIN);
+    }
 }

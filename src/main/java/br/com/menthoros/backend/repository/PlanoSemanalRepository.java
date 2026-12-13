@@ -17,6 +17,18 @@ import java.util.UUID;
 
 @Repository
 public interface PlanoSemanalRepository extends JpaRepository<PlanoSemanal, UUID> {
+
+    /**
+     * Único ponto da regra "plano visível ao atleta": {@code APROVADO}, ou {@code AGUARDANDO_REVISAO}
+     * reaberto (decisão P-01 mora aqui). Alias obrigatório: {@code ps}. Toda consulta de superfície do
+     * atleta concatena esta constante; não reimplementar a regra em memória.
+     */
+    String VISIVEL_AO_ATLETA = """
+            (ps.reviewStatus = br.com.menthoros.backend.enums.PlanoReviewStatus.APROVADO
+             OR (ps.reviewStatus = br.com.menthoros.backend.enums.PlanoReviewStatus.AGUARDANDO_REVISAO
+                 AND ps.motivoReabertura IS NOT NULL))
+            """;
+
     Optional<PlanoSemanal> findPlanoSemanalByAtletaIdAndTreinosPlanejadosDataTreino(UUID id, LocalDate localDate);
 
     @Query("""
@@ -186,8 +198,9 @@ public interface PlanoSemanalRepository extends JpaRepository<PlanoSemanal, UUID
     /**
      * Busca o plano mais recente visível ao atleta: `APROVADO`, ou `AGUARDANDO_REVISAO` reaberto
      * por uma prova (prova-no-plano-semanal, D4 — o atleta continua vendo a versão vigente com
-     * o treino PROVA em vez de cair na semana anterior). Um plano nunca aprovado continua
-     * invisível ao atleta.
+     * o treino PROVA em vez de cair na semana anterior). A regra mora em {@link #VISIVEL_AO_ATLETA}:
+     * um plano nunca aprovado fica invisível ao atleta nas consultas que usam essa constante — não é
+     * uma garantia de toda leitura de plano ou treino.
      *
      * Idempotent: YES — leitura pura.
      * Side Effects: NONE
@@ -197,9 +210,7 @@ public interface PlanoSemanalRepository extends JpaRepository<PlanoSemanal, UUID
             SELECT ps FROM PlanoSemanal ps
             WHERE ps.atleta.id = :atletaId
               AND ps.assessoria.id = :tenantId
-              AND (ps.reviewStatus = br.com.menthoros.backend.enums.PlanoReviewStatus.APROVADO
-                   OR (ps.reviewStatus = br.com.menthoros.backend.enums.PlanoReviewStatus.AGUARDANDO_REVISAO
-                       AND ps.motivoReabertura IS NOT NULL))
+              AND """ + VISIVEL_AO_ATLETA + """
             ORDER BY ps.semanaInicio DESC
             """)
     List<PlanoSemanal> findVisiveisParaAtletaOrderBySemanaInicioDesc(

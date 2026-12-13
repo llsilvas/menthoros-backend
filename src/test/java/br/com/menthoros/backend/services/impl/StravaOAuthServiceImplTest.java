@@ -1,5 +1,6 @@
 package br.com.menthoros.backend.services.impl;
 
+import br.com.menthoros.backend.LogCapture;
 import br.com.menthoros.backend.config.external.StravaProperties;
 import br.com.menthoros.backend.dto.output.StravaSyncPauseStatusDto;
 import br.com.menthoros.backend.dto.strava.StravaTokenResponse;
@@ -8,6 +9,7 @@ import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.IntegracaoExterna;
 import br.com.menthoros.backend.enums.FonteDados;
 import br.com.menthoros.backend.exception.ResourceNotFoundException;
+import br.com.menthoros.backend.exception.handler.GlobalExceptionHandler;
 import br.com.menthoros.backend.multitenancy.TenantContext;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.IntegracaoExternaRepository;
@@ -20,8 +22,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Answers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpHeaders;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -29,6 +35,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -230,6 +237,90 @@ class StravaOAuthServiceImplTest {
             StravaSyncPauseStatusDto resultado = service.retomarSync(atletaId, tenantId);
 
             assertThat(resultado.autoSyncPausado()).isFalse();
+        }
+    }
+
+    @Nested
+    @DisplayName("falha do endpoint de token — corpo do provedor fora do log (fix-log-secret-exposure)")
+    class FalhaDoEndpointDeToken {
+
+        private static final String MARCADOR = "marcador-sintetico-do-corpo-5d8e";
+
+        private LogCapture logs;
+
+        @BeforeEach
+        void setUpFalha() {
+            logs = new LogCapture();
+            when(stravaProperties.getTokenUri()).thenReturn("https://www.strava.com/oauth/token");
+            when(stravaWebClient.post().uri(anyString()).body(any()).retrieve()
+                    .bodyToMono(StravaTokenResponse.class).block())
+                    .thenThrow(WebClientResponseException.create(400, "Bad Request", HttpHeaders.EMPTY,
+                            ("{\"message\":\"" + MARCADOR + "\"}").getBytes(StandardCharsets.UTF_8),
+                            StandardCharsets.UTF_8));
+        }
+
+        @AfterEach
+        void tearDownFalha() {
+            logs.close();
+        }
+
+        @Test
+        @DisplayName("troca de code: nem o log nem a exceção carregam o corpo; ficam status e operação")
+        void trocaDeCodeNaoExpoeOCorpo() {
+            Atleta atleta = new Atleta();
+            atleta.setId(atletaId);
+
+            Throwable erro = catchThrowable(() -> service.exchangeCodeForToken("code-oauth", atleta));
+
+            assertThat(erro).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("status=400")
+                    .hasMessageContaining("operacao=authorization_code");
+            assertThat(erro.getMessage()).doesNotContain(MARCADOR);
+            assertThat(erro.getCause().getMessage()).doesNotContain(MARCADOR);
+            assertThat(logs.linhas()).noneMatch(l -> l.contains(MARCADOR));
+            assertThat(logs.linhas()).anyMatch(l -> l.contains("status=400") && l.contains("operacao=authorization_code"));
+            verify(integracaoExternaRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("a exceção da troca de code atravessa o handler global sem corpo e sem rótulo de tenant")
+        void excecaoAtravessaOHandlerSemCorpoNemRotuloDeTenant() {
+            Atleta atleta = new Atleta();
+            atleta.setId(atletaId);
+            IllegalStateException erro = (IllegalStateException)
+                    catchThrowable(() -> service.exchangeCodeForToken("code-oauth", atleta));
+
+            var resposta = new GlobalExceptionHandler().handleIllegalState(erro);
+
+            assertThat(logs.linhas()).noneMatch(l -> l.contains(MARCADOR));
+            assertThat(logs.linhas()).noneMatch(l -> l.contains("Contexto de tenant"));
+            assertThat(logs.linhas()).anyMatch(l -> l.contains("GlobalExceptionHandler")
+                    && l.contains("IllegalStateException") && l.contains("operacao=authorization_code"));
+            assertThat(resposta.getStatusCode().value()).isEqualTo(403);
+        }
+
+        @Test
+        @DisplayName("renovação: o log não carrega o corpo, registra a operação, e o efeito na integração é o de antes")
+        void renovacaoNaoExpoeOCorpo() {
+            IntegracaoExterna integracao = integracaoStrava(false);
+            integracao.setAccessToken("access-antigo");
+            integracao.setRefreshToken("refresh-antigo");
+            integracao.setTokenExpiraEm(Instant.now().plusSeconds(60));
+            when(integracaoExternaRepository.findActiveByAtletaIdAndPlataformaAndTenantId(atletaId, FonteDados.STRAVA, tenantId))
+                    .thenReturn(Optional.of(integracao));
+
+            assertThatThrownBy(() -> service.getValidToken(atletaId))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Token Strava expirado");
+
+            assertThat(logs.linhas()).noneMatch(l -> l.contains(MARCADOR));
+            assertThat(logs.linhas()).anyMatch(l -> l.contains("status=400") && l.contains("operacao=refresh_token"));
+            assertThat(logs.linhas()).anyMatch(l -> l.contains("Falha ao renovar token Strava para atleta " + atletaId));
+            // Caracterização do efeito em memória; a persistência depende da transação do chamador.
+            assertThat(integracao.isAtivo()).isFalse();
+            assertThat(integracao.getAccessToken()).isNull();
+            assertThat(integracao.getRefreshToken()).isNull();
+            verify(integracaoExternaRepository).save(integracao);
         }
     }
 

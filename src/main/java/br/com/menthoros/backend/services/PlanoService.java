@@ -54,7 +54,9 @@ public interface PlanoService {
      * Tenant-aware: YES — usa TenantContext internamente
      *
      * @param atletaId      ID do atleta
-     * @param apenasAprovados true para ATLETA (só vê APROVADO); false para TECNICO/ADMIN
+     * @param apenasAprovados true para ATLETA: só vê plano visível ao atleta — {@code APROVADO}, ou
+     *                        {@code AGUARDANDO_REVISAO} reaberto (regra em
+     *                        {@code PlanoSemanalRepository.VISIVEL_AO_ATLETA}); false para TECNICO/ADMIN
      */
     PlanoSemanalOutputDto buscarPlanoPorAtleta(UUID atletaId, boolean apenasAprovados);
 

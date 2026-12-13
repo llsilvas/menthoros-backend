@@ -25,6 +25,7 @@ import br.com.menthoros.backend.services.IngestaoTreinoRealizadoService;
 import br.com.menthoros.backend.services.helper.AtletaHojeResolver;
 import br.com.menthoros.backend.services.helper.TipoTreinoConsistenciaValidator;
 import br.com.menthoros.backend.services.helper.TreinoDedupHelper;
+import br.com.menthoros.backend.security.AuthenticatedAtletaResolver;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -73,6 +74,9 @@ class AtletaTreinoServiceImplTest {
     @Mock private java.time.Clock clock;
     @Mock private br.com.menthoros.backend.services.plano.ProvaResultadoSyncer provaResultadoSyncer;
     @Mock private AtletaHojeResolver hojeResolver;
+
+    @Mock
+    private AuthenticatedAtletaResolver atletaResolver;
 
     @InjectMocks private TreinoServiceImpl service;
 

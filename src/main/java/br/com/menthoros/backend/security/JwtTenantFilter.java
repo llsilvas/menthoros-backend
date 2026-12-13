@@ -92,7 +92,7 @@ public class JwtTenantFilter extends OncePerRequestFilter {
 
                 if (tenantIdStr == null || tenantIdStr.isBlank()) {
                     log.error("JWT sem tenant_id - REJEITADO: subject={}, uri={}",
-                            jwt.getSubject(), request.getRequestURI());
+                            jwt.getSubject(), StructuredLoggingFilter.uriParaLog(request.getRequestURI()));
                     writeJsonError(response, HttpStatus.FORBIDDEN,
                             "JWT sem tenant_id. Verifique a configuração do Keycloak Group.");
                     return; // Não continua o processamento
@@ -111,7 +111,7 @@ public class JwtTenantFilter extends OncePerRequestFilter {
                 TenantContext.setTenantId(tenantId);
 
                 log.debug("Tenant {} configurado para a requisição {} (user: {})",
-                        tenantId, request.getRequestURI(), jwt.getSubject());
+                        tenantId, StructuredLoggingFilter.uriParaLog(request.getRequestURI()), jwt.getSubject());
 
                 // Sincroniza usuário do Keycloak com tb_usuario
                 Usuario usuario = null;
@@ -144,7 +144,7 @@ public class JwtTenantFilter extends OncePerRequestFilter {
                 // Só alcança aqui requisições com JWT — rotas públicas sem autenticação não passam por isto.
                 if (usuario != null && Boolean.FALSE.equals(usuario.getAtivo())) {
                     log.warn("Usuário inativo - REJEITADO: id={}, tenant={}, uri={}",
-                            usuario.getId(), tenantId, request.getRequestURI());
+                            usuario.getId(), tenantId, StructuredLoggingFilter.uriParaLog(request.getRequestURI()));
                     writeJsonError(response, HttpStatus.LOCKED, "Usuário inativo");
                     return;
                 }

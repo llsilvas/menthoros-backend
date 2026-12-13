@@ -66,6 +66,7 @@ public class PlanoReviewServiceImpl implements PlanoReviewService {
      * Tenant-aware: YES
      */
     @Override
+    @Transactional(readOnly = true) // a chamada interna a listarPlanosPorStatus não passa pelo proxy
     public List<PlanoSemanalOutputDto> listarPlanosPendentes(UUID tenantId) {
         if (tenantId == null) {
             throw new IllegalArgumentException("tenantId não pode ser nulo");

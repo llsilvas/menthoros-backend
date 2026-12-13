@@ -138,7 +138,8 @@ public class PublicEndpointRateLimitFilter extends OncePerRequestFilter {
         String ip = clientIp(request);
         AtomicInteger contador = politica.contador().get(ip, k -> new AtomicInteger(0));
         if (contador.incrementAndGet() > politica.limite()) {
-            log.warn("Rate-limit excedido: rota={}, ip={}", request.getRequestURI(), mascararIp(ip));
+            log.warn("Rate-limit excedido: rota={}, ip={}",
+                    StructuredLoggingFilter.uriParaLog(request.getRequestURI()), mascararIp(ip));
             responder429(response, politica.janela().toSeconds());
             return;
         }

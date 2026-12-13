@@ -120,4 +120,35 @@ class AuthenticatedAtletaResolverTest {
             assertThat(resolver.atuaComoAtleta()).isFalse();
         }
     }
+
+    @Nested
+    @DisplayName("atuaComoTreinador")
+    class AtuaComoTreinador {
+
+        @Test
+        @DisplayName("TECNICO atua como treinador")
+        void tecnico() {
+            when(principalResolver.hasRole(UserRole.TECNICO)).thenReturn(true);
+
+            assertThat(resolver.atuaComoTreinador()).isTrue();
+        }
+
+        @Test
+        @DisplayName("ADMIN atua como treinador")
+        void admin() {
+            when(principalResolver.hasRole(UserRole.TECNICO)).thenReturn(false);
+            when(principalResolver.hasRole(UserRole.ADMIN)).thenReturn(true);
+
+            assertThat(resolver.atuaComoTreinador()).isTrue();
+        }
+
+        @Test
+        @DisplayName("ATLETA, VISUALIZADOR e token sem papel não atuam como treinador")
+        void semPapelDeCoach() {
+            when(principalResolver.hasRole(UserRole.TECNICO)).thenReturn(false);
+            when(principalResolver.hasRole(UserRole.ADMIN)).thenReturn(false);
+
+            assertThat(resolver.atuaComoTreinador()).isFalse();
+        }
+    }
 }

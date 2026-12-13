@@ -1,6 +1,10 @@
 package br.com.menthoros.backend.security;
 
+import br.com.menthoros.backend.LogCapture;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -126,6 +130,39 @@ class PublicEndpointRateLimitFilterTest {
         }
         assertThat(postEm("/api/v1/garmin/webhook/outro", "10.1.1.1").getStatus())
                 .isEqualTo(HttpStatus.TOO_MANY_REQUESTS.value());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({
+            "POST, /api/v1/garmin/webhook/, 4",
+            "GET, /api/public/founding-invites/, 2",
+            "GET, /api/public/athlete-invites/, 2"
+    })
+    @DisplayName("rate-limit excedido: a linha de log traz o prefixo da rota e nunca o segmento sensível")
+    void logDoLimiteExcedidoNaoTrazOSegredo(String metodo, String prefixo, int limite) throws Exception {
+        String segredo = "segredo-sintetico-7c1e";
+        try (LogCapture logs = new LogCapture()) {
+            for (int i = 0; i <= limite; i++) {
+                MockHttpServletRequest request = new MockHttpServletRequest(metodo, prefixo + segredo);
+                request.setRemoteAddr("11.1.1.1");
+                filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+            }
+
+            assertThat(logs.linhas()).noneMatch(l -> l.contains(segredo));
+            assertThat(logs.linhas()).anyMatch(l -> l.contains("Rate-limit excedido: rota=" + prefixo + "***"));
+        }
+    }
+
+    @Test
+    @DisplayName("rate-limit excedido em rota sem segredo: a rota sai legível")
+    void logDoLimiteExcedidoMantemRotaSemSegredo() throws Exception {
+        try (LogCapture logs = new LogCapture()) {
+            for (int i = 0; i < 4; i++) {
+                post("12.1.1.1", null);
+            }
+
+            assertThat(logs.linhas()).anyMatch(l -> l.contains("Rate-limit excedido: rota=" + PATH + ","));
+        }
     }
 
     private MockHttpServletResponse getEm(String path, String ip) throws ServletException, IOException {

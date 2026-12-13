@@ -42,6 +42,10 @@ public interface TreinoPlanejadoRepository extends BaseRepository<TreinoPlanejad
                                                           @Param("data") LocalDate data,
                                                           @Param("tipoTreino") TipoTreino tipoTreino);
 
+    /**
+     * Sem predicado de aprovação do plano — não usar em superfície do atleta (use
+     * {@link #findVisiveisParaAtletaNoPeriodo}). Serve ao treinador e aos processos do sistema.
+     */
     @Query("""
        select tp from TreinoPlanejado tp
        where tp.atleta.id = :atletaId
@@ -51,6 +55,47 @@ public interface TreinoPlanejadoRepository extends BaseRepository<TreinoPlanejad
     List<TreinoPlanejado> findByAtletaIdAndDataBetween(@Param("atletaId") UUID atletaId,
                                                         @Param("dataInicio") LocalDate dataInicio,
                                                         @Param("dataFim") LocalDate dataFim);
+
+    /**
+     * Treinos do atleta no período cujo plano é visível a ele
+     * ({@link PlanoSemanalRepository#VISIVEL_AO_ATLETA}). Mesma ordenação de
+     * {@link #findByAtletaIdAndDataBetween}, para não mudar qual treino é "o primeiro".
+     *
+     * Idempotent: YES — leitura pura.
+     * Side Effects: NONE
+     * Tenant-aware: YES — filtra por assessoria do plano explicitamente
+     */
+    @Query("""
+       select tp from TreinoPlanejado tp
+       join tp.planoSemanal ps
+       where tp.atleta.id = :atletaId
+         and ps.assessoria.id = :tenantId
+         and tp.dataTreino between :dataInicio and :dataFim
+         and """ + PlanoSemanalRepository.VISIVEL_AO_ATLETA + """
+       order by tp.dataTreino ASC, tp.criadoEm ASC, tp.id ASC
+       """)
+    List<TreinoPlanejado> findVisiveisParaAtletaNoPeriodo(@Param("atletaId") UUID atletaId,
+                                                          @Param("tenantId") UUID tenantId,
+                                                          @Param("dataInicio") LocalDate dataInicio,
+                                                          @Param("dataFim") LocalDate dataFim);
+
+    /**
+     * {@code true} se o treino existe no tenant e o plano dele é visível ao atleta
+     * ({@link PlanoSemanalRepository#VISIVEL_AO_ATLETA}). Gate das escritas por ID de quem não é
+     * treinador (fix-athlete-visibility-predicate D6).
+     *
+     * Idempotent: YES — leitura pura.
+     * Side Effects: NONE
+     * Tenant-aware: YES — filtra por assessoria do plano explicitamente
+     */
+    @Query("""
+       select count(tp) > 0 from TreinoPlanejado tp
+       join tp.planoSemanal ps
+       where tp.id = :treinoId
+         and ps.assessoria.id = :tenantId
+         and """ + PlanoSemanalRepository.VISIVEL_AO_ATLETA + """
+       """)
+    boolean existsVisivelParaAtleta(@Param("treinoId") UUID treinoId, @Param("tenantId") UUID tenantId);
 
     /** Treinos planejados de todos os atletas de um tenant num intervalo (calendário do coach). */
     @Query("""
@@ -82,15 +127,21 @@ public interface TreinoPlanejadoRepository extends BaseRepository<TreinoPlanejad
      * registra tipo {@code PROVA} e o coach também adicionou um treino {@code PROVA} simulado no
      * mesmo dia (sem prova vinculada), o vínculo real da prova não pode perder para o simulado só
      * por ter sido criado antes. Dentro de cada grupo, o mais antigo primeiro.
+     *
+     * <p>Só casa treino de plano visível ao atleta ({@link PlanoSemanalRepository#VISIVEL_AO_ATLETA},
+     * fix-athlete-visibility-predicate D7): o filtro age antes da ordenação, então um planejado de plano
+     * em revisão nunca é vinculado, nem quando é o {@code PROVA} vinculado ou o mais antigo.
      */
     @Query("""
        SELECT tp FROM TreinoPlanejado tp
+       JOIN tp.planoSemanal ps
        WHERE tp.atleta.id = :atletaId
          AND tp.atleta.assessoria.id = :tenantId
          AND tp.dataTreino = :data
          AND tp.tipoTreino = :tipo
          AND tp.treinoRealizado IS NULL
          AND tp.statusTreino IN :statuses
+         AND """ + PlanoSemanalRepository.VISIVEL_AO_ATLETA + """
        ORDER BY (CASE WHEN tp.prova IS NOT NULL THEN 0 ELSE 1 END) ASC, tp.criadoEm ASC
        LIMIT 1
        """)

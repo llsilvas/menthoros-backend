@@ -83,7 +83,9 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
     }
 
     private Optional<TreinoPlanejado> planejadoDeHoje(UUID atletaId, LocalDate hoje) {
-        return treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, hoje, hoje)
+        // Treino de plano não visível ao atleta responde como "sem treino hoje" (D3).
+        return treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(
+                        atletaId, TenantContext.getRequiredTenantId(), hoje, hoje)
                 .stream().findFirst();
     }
 

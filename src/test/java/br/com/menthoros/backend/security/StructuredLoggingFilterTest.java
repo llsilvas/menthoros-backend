@@ -1,61 +1,126 @@
 package br.com.menthoros.backend.security;
 
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
+import br.com.menthoros.backend.LogCapture;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.slf4j.LoggerFactory;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** CA9: o segredo do webhook Garmin não vai ao log nem ao MDC. */
+/** Segredo que viaja no caminho da requisição não vai ao log nem ao MDC (fix-log-secret-exposure). */
 class StructuredLoggingFilterTest {
 
+    private static final String SEGREDO = "segredo-sintetico-9f3a";
+
     private final StructuredLoggingFilter filter = new StructuredLoggingFilter();
-    private ListAppender<ILoggingEvent> logs;
+    private LogCapture logs;
 
     @BeforeEach
     void setUp() {
-        logs = new ListAppender<>();
-        logs.start();
-        ((Logger) LoggerFactory.getLogger(StructuredLoggingFilter.class)).addAppender(logs);
+        logs = new LogCapture();
     }
 
     @AfterEach
     void tearDown() {
-        ((Logger) LoggerFactory.getLogger(StructuredLoggingFilter.class)).detachAppender(logs);
+        logs.close();
     }
 
-    private void executa(String uri) throws Exception {
-        var request = new MockHttpServletRequest("POST", uri);
+    private void executa(String metodo, String uri, String queryString) throws Exception {
+        var request = new MockHttpServletRequest(metodo, uri);
         request.setRequestURI(uri);
+        request.setQueryString(queryString);
         filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
     }
 
-    @Test
-    @DisplayName("webhook Garmin: o segredo vira *** nos dois logs e no MDC")
-    void mascaraSegredo() throws Exception {
-        executa("/api/v1/garmin/webhook/segredo-super-secreto");
+    @Nested
+    @DisplayName("doFilterInternal")
+    class DoFilterInternal {
 
-        assertThat(logs.list).hasSize(2).allSatisfy(e -> {
-            assertThat(e.getFormattedMessage()).contains("/api/v1/garmin/webhook/***")
-                    .doesNotContain("segredo-super-secreto");
-            assertThat(e.getMDCPropertyMap().get("request_uri")).isEqualTo("/api/v1/garmin/webhook/***");
-        });
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = {
+                "/api/v1/garmin/webhook/",
+                "/api/public/founding-invites/",
+                "/api/public/athlete-invites/"
+        })
+        @DisplayName("rota com segredo no caminho: o segmento vira *** nos dois logs e no MDC")
+        void mascaraSegmentoSensivel(String prefixo) throws Exception {
+            executa("GET", prefixo + SEGREDO, null);
+
+            assertThat(logs.linhas()).noneMatch(l -> l.contains(SEGREDO));
+            assertThat(logs.eventos()).hasSize(2).allSatisfy(e -> {
+                assertThat(e.getFormattedMessage()).contains("uri=" + prefixo + "***");
+                assertThat(e.getMDCPropertyMap().get("request_uri")).isEqualTo(prefixo + "***");
+            });
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = {
+                "/api/public/athlete-invites/aceitar",
+                "/api/public/coach-signups",
+                "/api/v1/atletas",
+                "/api/v1/integracoes/me/garmin"
+        })
+        @DisplayName("rota sem segredo continua legível, sem alteração")
+        void rotaSemSegredoIntacta(String uri) throws Exception {
+            executa("POST", uri, null);
+
+            assertThat(logs.eventos()).hasSize(2).allSatisfy(e ->
+                    assertThat(e.getFormattedMessage()).endsWith("uri=" + uri));
+        }
+
+        @Test
+        @DisplayName("query string com parâmetro sensível continua fora do log")
+        void queryStringForaDoLog() throws Exception {
+            executa("GET", "/api/v1/strava/callback", "code=" + SEGREDO + "&state=x");
+
+            assertThat(logs.linhas()).noneMatch(l -> l.contains(SEGREDO));
+        }
     }
 
-    @Test
-    @DisplayName("outras URIs não mudam")
-    void outrasUrisIntactas() throws Exception {
-        executa("/api/v1/integracoes/me/garmin");
+    @Nested
+    @DisplayName("uriParaLog")
+    class UriParaLog {
 
-        assertThat(logs.list).allSatisfy(e ->
-                assertThat(e.getFormattedMessage()).contains("uri=/api/v1/integracoes/me/garmin"));
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = {
+                "/api/public/founding%2Dinvites/" + SEGREDO,
+                "/api/public/founding-invites/%73egredo-sintetico-9f3a",
+                "/api/public/founding-invites/%2573egredo-sintetico-9f3a",
+                "/api/v1/garmin/webhook/x/../" + SEGREDO,
+                "/api/public/athlete-invites;v=1/" + SEGREDO,
+                "/api/public//athlete-invites/" + SEGREDO,
+                "/api/public\\athlete-invites/" + SEGREDO
+        })
+        @DisplayName("URI não canônica vira marcador fixo, sem trecho algum da URI")
+        void uriNaoCanonicaViraMarcador(String uri) {
+            assertThat(StructuredLoggingFilter.uriParaLog(uri)).isEqualTo("[uri-nao-canonica]");
+        }
+
+        @Test
+        @DisplayName("caminho sem a barra inicial é mascarado do mesmo jeito")
+        void caminhoSemBarraInicial() {
+            assertThat(StructuredLoggingFilter.uriParaLog("api/public/founding-invites/" + SEGREDO + "/extra"))
+                    .isEqualTo("/api/public/founding-invites/***");
+        }
+
+        @Test
+        @DisplayName("tudo depois do prefixo sensível é mascarado, não só o primeiro segmento")
+        void mascaraTudoDepoisDoPrefixo() {
+            assertThat(StructuredLoggingFilter.uriParaLog("/api/v1/garmin/webhook/" + SEGREDO + "/" + SEGREDO))
+                    .isEqualTo("/api/v1/garmin/webhook/***");
+        }
+
+        @Test
+        @DisplayName("null continua null")
+        void nulo() {
+            assertThat(StructuredLoggingFilter.uriParaLog(null)).isNull();
+        }
     }
 }
