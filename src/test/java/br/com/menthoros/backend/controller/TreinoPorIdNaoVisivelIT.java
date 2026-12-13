@@ -253,6 +253,26 @@ class TreinoPorIdNaoVisivelIT extends AbstractIntegrationTest {
             assertMesmaResposta(oculto, inexistente);
             assertThat(statusDe(treino)).isEqualTo(TreinoExecucaoStatus.PENDENTE);
         }
+
+        @Test
+        @DisplayName("N7j: treino em revisão de plano reaberto responde ao dono igual a ID inexistente")
+        void treinoEmRevisaoIgualInexistente() throws Exception {
+            TreinoPlanejado treino = treinoEmPlano(PlanoReviewStatus.AGUARDANDO_REVISAO);
+            PlanoSemanal plano = planoSemanalRepository.findById(treino.getPlanoSemanal().getId()).orElseThrow();
+            plano.setMotivoReabertura(br.com.menthoros.backend.enums.MotivoReaberturaRevisao.PROVA_INSERIDA);
+            planoSemanalRepository.save(plano);
+            TreinoPlanejado marcado = treinoPlanejadoRepository.findById(treino.getId()).orElseThrow();
+            marcado.setRevisaoPendente(true);
+            treinoPlanejadoRepository.save(marcado);
+
+            MockHttpServletResponse emRevisao = marcarPerdido(treino.getId(), jwtDe(subDono, "ATLETA"))
+                    .andReturn().getResponse();
+            MockHttpServletResponse inexistente = marcarPerdido(UUID.randomUUID(), jwtDe(subDono, "ATLETA"))
+                    .andReturn().getResponse();
+
+            assertMesmaResposta(emRevisao, inexistente);
+            assertThat(statusDe(treino)).isEqualTo(TreinoExecucaoStatus.PENDENTE);
+        }
     }
 
     // ---- helpers ----
