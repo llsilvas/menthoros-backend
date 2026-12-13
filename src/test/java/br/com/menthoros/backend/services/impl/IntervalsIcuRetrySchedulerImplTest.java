@@ -235,6 +235,27 @@ class IntervalsIcuRetrySchedulerImplTest {
         }
 
         @Test
+        @DisplayName("D6d: plano reprocessado no ciclo não volta a ser processado pelos candidatos seguintes dele")
+        void planoReprocessadoPulaCandidatosSeguintesDoMesmoPlano() {
+            PlanoSemanal plano = new PlanoSemanal();
+            plano.setId(UUID.randomUUID());
+            TreinoPlanejado t1 = treino(StatusSincronizacao.AGUARDANDO_RETRY, 0, null);
+            TreinoPlanejado t2 = treino(StatusSincronizacao.AGUARDANDO_RETRY, 0, null);
+            t1.setPlanoSemanal(plano);
+            t2.setPlanoSemanal(plano);
+            when(treinoPlanejadoRepository.findAllAguardandoRetryIntervalsIcu()).thenReturn(List.of(t1, t2));
+            when(connectionService.conexaoDeCanal(atleta.getId(), tenantId)).thenReturn(Optional.of(conexao));
+            when(pushProcessor.processar(t1.getId(), tenantId, conexao))
+                    .thenReturn(new IntervalsIcuPushProcessor.ResultadoPush(
+                            IntervalsIcuPushProcessor.ProcessamentoResultado.NAO_EXPORTAVEL, false, null, null, true));
+
+            scheduler.reprocessarPendentes();
+
+            verify(pushListener, times(1)).reprocessarPlano(plano.getId(), atleta.getId(), tenantId);
+            verify(pushProcessor, never()).processar(t2.getId(), tenantId, conexao);
+        }
+
+        @Test
         @DisplayName("D6d: NAO_EXPORTAVEL sem vínculo removido não reprocessa o plano")
         void naoExportavelSemVinculoNaoReprocessa() {
             TreinoPlanejado t = treino(StatusSincronizacao.AGUARDANDO_RETRY, 0, null);

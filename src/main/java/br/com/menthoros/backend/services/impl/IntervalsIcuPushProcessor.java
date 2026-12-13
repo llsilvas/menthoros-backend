@@ -196,7 +196,7 @@ public class IntervalsIcuPushProcessor {
         } catch (OptimisticLockingFailureException segundo) {
             // Limite aceito (N7o): o treino fica em SINCRONIZANDO até o próximo evento depois da janela.
             log.warn("Dois conflitos seguidos na marcação do treino {}: resultado do envio não gravado", treinoId);
-            return !resultado.sucesso() && resultado.statusErro() == StatusSincronizacao.ERRO_AUTENTICACAO;
+            return falhaDeAutenticacao(resultado);
         }
     }
 
@@ -285,7 +285,7 @@ public class IntervalsIcuPushProcessor {
             log.info("Treino {} mudou durante o envio (versão {} -> {}): reenvio agendado",
                     treinoId, claim.versao(), treino.getVersao());
             treinoPlanejadoRepository.save(treino);
-            return !resultado.sucesso() && resultado.statusErro() == StatusSincronizacao.ERRO_AUTENTICACAO;
+            return falhaDeAutenticacao(resultado);
         }
 
         boolean autenticacaoFalhou = false;
@@ -335,6 +335,10 @@ public class IntervalsIcuPushProcessor {
             log.warn("externalId '{}' não é um eventId numérico válido, tratando como primeiro push", externalId);
             return null;
         }
+    }
+
+    private static boolean falhaDeAutenticacao(PushResult resultado) {
+        return !resultado.sucesso() && resultado.statusErro() == StatusSincronizacao.ERRO_AUTENTICACAO;
     }
 
     /** Estado interno entre a TX-A e a fase de rede. */
