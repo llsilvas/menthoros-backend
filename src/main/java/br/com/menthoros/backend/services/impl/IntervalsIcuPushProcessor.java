@@ -118,11 +118,8 @@ public class IntervalsIcuPushProcessor {
      * @return desfecho + metadados do push (evento criado × atualizado, id do evento)
      */
     public ResultadoPush processar(UUID treinoId, UUID tenantId, IntegracaoExterna conexao) {
-        ClaimResultado claim;
-        try {
-            claim = txPropria.execute(status -> claimNaTx(treinoId, tenantId));
-        } catch (OptimisticLockingFailureException e) {
-            log.info("Claim de sincronização perdido para o treino {}: outro worker assumiu", treinoId);
+        ClaimResultado claim = claimComReleitura(treinoId, tenantId);
+        if (claim == null) {
             return ResultadoPush.simples(ProcessamentoResultado.CLAIM_PERDIDO);
         }
         if (claim.tipo != null) {
@@ -142,11 +139,11 @@ public class IntervalsIcuPushProcessor {
         }
 
         final PushResult resultadoFinal = resultado;
-        Boolean autenticacaoFalhou = txPropria.execute(
-                status -> marcarNaTx(treinoId, tenantId, conexao.getPlataforma().name(), resultadoFinal, claim.motivoParcial()));
+        boolean autenticacaoFalhou = marcarComReleitura(treinoId, tenantId, conexao.getPlataforma().name(),
+                resultadoFinal, claim);
 
         ProcessamentoResultado tipo;
-        if (Boolean.TRUE.equals(autenticacaoFalhou)) {
+        if (autenticacaoFalhou) {
             tipo = ProcessamentoResultado.PROCESSADO_ERRO_AUTENTICACAO;
         } else {
             tipo = resultadoFinal.sucesso()
@@ -155,6 +152,52 @@ public class IntervalsIcuPushProcessor {
         }
         return new ResultadoPush(tipo, resultadoFinal.sucesso() && resultadoFinal.criadoNovo(),
                 resultadoFinal.eventId());
+    }
+
+    /**
+     * TX-A com uma releitura em conflito otimista (D6c): o conflito pode vir de outra escrita que
+     * não é push (status de execução), e então ninguém mais enviaria. Na releitura, outro worker de
+     * fato no ar cai em {@code envioEmAndamento} e sai {@code CLAIM_PERDIDO} pelo caminho normal.
+     *
+     * @return {@code null} quando os dois claims seguidos conflitaram
+     */
+    private @Nullable ClaimResultado claimComReleitura(UUID treinoId, UUID tenantId) {
+        try {
+            return txPropria.execute(status -> claimNaTx(treinoId, tenantId));
+        } catch (OptimisticLockingFailureException primeiro) {
+            log.info("Conflito no claim do treino {}: relendo uma vez", treinoId);
+        }
+        try {
+            return txPropria.execute(status -> claimNaTx(treinoId, tenantId));
+        } catch (OptimisticLockingFailureException segundo) {
+            // Limite aceito (N7o): o treino fica no estado gravado pela escrita concorrente.
+            log.warn("Dois conflitos seguidos no claim do treino {}: desistindo deste envio", treinoId);
+            return null;
+        }
+    }
+
+    /**
+     * TX-B com uma releitura em conflito otimista (D6c). A releitura vê a versão nova e cai no ramo
+     * de divergência de {@link #marcarNaTx}, que deixa o treino em {@code AGUARDANDO_RETRY}.
+     *
+     * @return true quando o erro marcado foi especificamente de autenticação
+     */
+    private boolean marcarComReleitura(UUID treinoId, UUID tenantId, String plataforma, PushResult resultado,
+                                       ClaimResultado claim) {
+        try {
+            return Boolean.TRUE.equals(txPropria.execute(
+                    status -> marcarNaTx(treinoId, tenantId, plataforma, resultado, claim)));
+        } catch (OptimisticLockingFailureException primeiro) {
+            log.info("Conflito na marcação do treino {}: relendo uma vez", treinoId);
+        }
+        try {
+            return Boolean.TRUE.equals(txPropria.execute(
+                    status -> marcarNaTx(treinoId, tenantId, plataforma, resultado, claim)));
+        } catch (OptimisticLockingFailureException segundo) {
+            // Limite aceito (N7o): o treino fica em SINCRONIZANDO até o próximo evento depois da janela.
+            log.warn("Dois conflitos seguidos na marcação do treino {}: resultado do envio não gravado", treinoId);
+            return !resultado.sucesso() && resultado.statusErro() == StatusSincronizacao.ERRO_AUTENTICACAO;
+        }
     }
 
     /**
@@ -208,7 +251,8 @@ public class IntervalsIcuPushProcessor {
             log.warn("Treino {}: meta de FC descartada (atleta sem FC de limiar medida) — {}",
                     treinoId, motivoParcial);
         }
-        return ClaimResultado.reclamado(conversao.workout(), eventIdArmazenado, motivoParcial);
+        // Lida depois do flush, já incrementada: a TX-B compara com ela (D6b).
+        return ClaimResultado.reclamado(conversao.workout(), eventIdArmazenado, motivoParcial, treino.getVersao());
     }
 
     /**
@@ -218,12 +262,27 @@ public class IntervalsIcuPushProcessor {
      * @return true quando o erro marcado foi especificamente de autenticação
      */
     private boolean marcarNaTx(UUID treinoId, UUID tenantId, String plataforma, PushResult resultado,
-                               @Nullable String motivoParcial) {
+                               ClaimResultado claim) {
         TreinoPlanejado treino = treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId).orElse(null);
         if (treino == null) {
             log.warn("Treino {} sumiu entre o claim e a marcação (deleção concorrente) — resultado descartado",
                     treinoId);
             return false;
+        }
+        String motivoParcial = claim.motivoParcial();
+
+        // D6b: houve escrita no treino durante o envio (ex.: edição aprovada). O que foi enviado não
+        // descreve o conteúdo atual — volta para o retry, com tentativas zeradas, em qualquer desfecho.
+        if (!Objects.equals(claim.versao(), treino.getVersao())) {
+            if (resultado.sucesso()) {
+                treino.marcarComoSincronizado(plataforma);
+                treino.setExternalId(String.valueOf(resultado.eventId()));
+            }
+            treino.reiniciarSincronizacao(LocalDateTime.now(clock));
+            log.info("Treino {} mudou durante o envio (versão {} -> {}): reenvio agendado",
+                    treinoId, claim.versao(), treino.getVersao());
+            treinoPlanejadoRepository.save(treino);
+            return !resultado.sucesso() && resultado.statusErro() == StatusSincronizacao.ERRO_AUTENTICACAO;
         }
 
         boolean autenticacaoFalhou = false;
@@ -279,14 +338,15 @@ public class IntervalsIcuPushProcessor {
     private record ClaimResultado(@Nullable ProcessamentoResultado tipo,
                                   @Nullable StructuredWorkout workout,
                                   @Nullable Long eventIdArmazenado,
-                                  @Nullable String motivoParcial) {
+                                  @Nullable String motivoParcial,
+                                  @Nullable Long versao) {
         static ClaimResultado encerrado(ProcessamentoResultado tipo) {
-            return new ClaimResultado(tipo, null, null, null);
+            return new ClaimResultado(tipo, null, null, null, null);
         }
 
         static ClaimResultado reclamado(StructuredWorkout workout, @Nullable Long eventIdArmazenado,
-                                        @Nullable String motivoParcial) {
-            return new ClaimResultado(null, workout, eventIdArmazenado, motivoParcial);
+                                        @Nullable String motivoParcial, @Nullable Long versao) {
+            return new ClaimResultado(null, workout, eventIdArmazenado, motivoParcial, versao);
         }
     }
 
