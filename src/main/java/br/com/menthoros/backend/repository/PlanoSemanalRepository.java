@@ -235,8 +235,9 @@ public interface PlanoSemanalRepository extends JpaRepository<PlanoSemanal, UUID
      * (usado na geração): filtra tenant e exclui semana encerrada (`CONCLUIDO`) e plano
      * rejeitado — tocar um `REJEITADO` não faz sentido, ele já não representa a semana.
      *
-     * Idempotent: YES — leitura pura.
-     * Side Effects: NONE
+     * Idempotent: YES — não altera dados.
+     * Side Effects: lock PESSIMISTIC_WRITE na linha do plano até o fim da transação (D7); exige
+     * transação ativa no chamador.
      * Tenant-aware: YES — filtra por assessoria.id explicitamente
      */
     @Query("""

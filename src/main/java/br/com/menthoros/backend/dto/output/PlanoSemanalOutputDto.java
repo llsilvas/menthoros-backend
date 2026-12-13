@@ -103,7 +103,7 @@ public record PlanoSemanalOutputDto(
         boolean emRevisao,
 
         @Schema(description = "Datas dos treinos em revisão, omitidos do plano do atleta até a aprovação; "
-                + "vazio quando não há; ausente fora do plano do atleta")
+                + "vazio quando não há e sempre vazio fora da visão do atleta")
         List<LocalDate> diasEmRevisao
 ) {
 
