@@ -143,7 +143,7 @@ class PlanoReviewServiceImplTest {
             plano.setConsumedReviewOutcome(ConsumedReviewOutcome.PENDING);
             plano.setTreinosPlanejados(List.of(new TreinoPlanejado()));
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId))
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId))
                     .thenReturn(Optional.of(plano));
             when(planoSemanalRepository.save(any())).thenReturn(plano);
             when(planoSemanalMapper.toOutputDtoSafe(plano))
@@ -163,7 +163,7 @@ class PlanoReviewServiceImplTest {
             plano.setAtleta(Atleta.builder().id(atletaId).build());
             plano.setConsumedReviewOutcome(ConsumedReviewOutcome.NOT_CONSUMED);
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId))
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId))
                     .thenReturn(Optional.of(plano));
             when(planoSemanalRepository.save(any())).thenReturn(plano);
             when(planoSemanalMapper.toOutputDtoSafe(plano))
@@ -182,7 +182,7 @@ class PlanoReviewServiceImplTest {
             plano.setAtleta(Atleta.builder().id(atletaId).build());
             PlanoSemanalOutputDto dto = outputDto(PlanoReviewStatus.APROVADO);
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId))
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId))
                     .thenReturn(Optional.of(plano));
             when(planoSemanalRepository.save(any())).thenReturn(plano);
             when(planoSemanalMapper.toOutputDtoSafe(plano)).thenReturn(dto);
@@ -209,7 +209,7 @@ class PlanoReviewServiceImplTest {
         @Test
         @DisplayName("lança DomainNotFoundException quando plano não existe no tenant")
         void lancaNotFoundQuandoPlanoAusente() {
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId))
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId))
                     .thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> service.aprovarPlano(planoId, tenantId))
@@ -222,7 +222,7 @@ class PlanoReviewServiceImplTest {
         @DisplayName("lança DomainRuleViolationException quando plano já está APROVADO; NÃO publica evento")
         void lancaRuleViolationQuandoJaAprovado() {
             PlanoSemanal plano = planoComStatus(PlanoReviewStatus.APROVADO);
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId))
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId))
                     .thenReturn(Optional.of(plano));
 
             assertThatThrownBy(() -> service.aprovarPlano(planoId, tenantId))
@@ -237,7 +237,7 @@ class PlanoReviewServiceImplTest {
         @DisplayName("lança DomainRuleViolationException quando plano está REJEITADO; NÃO publica evento")
         void lancaRuleViolationQuandoRejeitado() {
             PlanoSemanal plano = planoComStatus(PlanoReviewStatus.REJEITADO);
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId))
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId))
                     .thenReturn(Optional.of(plano));
 
             assertThatThrownBy(() -> service.aprovarPlano(planoId, tenantId))
@@ -284,6 +284,25 @@ class PlanoReviewServiceImplTest {
             verify(eventPublisher).publishEvent(eventCaptor.capture());
             assertThat(eventCaptor.getValue().atletaId()).isEqualTo(atletaId);
             assertThat(eventCaptor.getValue().tenantId()).isEqualTo(tenantId);
+        }
+
+        @Test
+        @DisplayName("N7b: publica todos os treinos em revisão do plano (add-reopened-plan-workout-freeze, D3)")
+        void limpaMarcadorDeTodosOsTreinos() {
+            PlanoSemanal plano = planoAguardando();
+            plano.setAtleta(Atleta.builder().id(atletaId).build());
+            plano.setMotivoReabertura(br.com.menthoros.backend.enums.MotivoReaberturaRevisao.PROVA_INSERIDA);
+            br.com.menthoros.backend.entity.TreinoPlanejado editado = new br.com.menthoros.backend.entity.TreinoPlanejado();
+            editado.setRevisaoPendente(true);
+            br.com.menthoros.backend.entity.TreinoPlanejado criado = new br.com.menthoros.backend.entity.TreinoPlanejado();
+            criado.setRevisaoPendente(true);
+            plano.setTreinosPlanejados(new java.util.ArrayList<>(java.util.List.of(editado, criado)));
+            when(planoSemanalRepository.save(any())).thenReturn(plano);
+
+            service.aprovarTransicao(plano, tenantId, OrigemAprovacao.COACH);
+
+            assertThat(plano.getTreinosPlanejados())
+                    .noneMatch(br.com.menthoros.backend.entity.TreinoPlanejado::isRevisaoPendente);
         }
 
         @Test

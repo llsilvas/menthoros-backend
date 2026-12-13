@@ -42,6 +42,9 @@ import java.util.UUID;
 public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
 
     private static final int LIMITE_TREINOS_POR_SEMANA = 14;
+    static final String METRICA_REVISAO_MARCADA = "plano_treino_revisao_marcado_total";
+    static final String MENSAGEM_EXCLUSAO_PLANO_REABERTO =
+            "Treino de plano reaberto não pode ser excluído. Edite o treino; o atleta recebe a mudança na aprovação.";
 
     private final PlanoSemanalRepository planoSemanalRepository;
     private final TreinoPlanejadoRepository treinoPlanejadoRepository;
@@ -74,6 +77,9 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
         log.info("coach-adicionou-treino: planoId={}, tenantId={}, tipoTreino={}, comEtapas={}",
                 planoId, tenantId, dto.tipoTreino(), etapasCount);
 
+        // Lock antes do fetch com dependências (D7): a consulta com joins não aceita FOR UPDATE, e a
+        // segunda leitura devolve a mesma instância, já travada.
+        travarPlano(planoId, tenantId);
         PlanoSemanal plano = planoSemanalRepository.findByIdWithDependenciesAndTenant(planoId, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Plano não encontrado: " + planoId));
 
@@ -85,6 +91,7 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
         Integer tssPlanejado = calcularTss(dto, duracaoMin);
 
         TreinoPlanejado treino = construirTreinoParaAdicao(dto, plano, tipoTreino, diaSemana, duracaoMin, tssPlanejado);
+        marcarRevisaoSePlanoReaberto(plano, treino);
 
         TreinoPlanejado salvo = treinoPlanejadoRepository.save(treino);
         ajustarVolumePlano(plano, salvo.getDistanciaKm(), true);
@@ -129,8 +136,7 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
 
         log.info("Editando treino: treinoId={}, planoId={}, tenantId={}", treinoId, planoId, tenantId);
 
-        PlanoSemanal plano = planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)
-                .orElseThrow(() -> new DomainNotFoundException("Plano não encontrado: " + planoId));
+        PlanoSemanal plano = travarPlano(planoId, tenantId);
 
         validarEstadoDoPlanoParaEdicao(plano);
         boolean planoAprovado = plano.getReviewStatus() == PlanoReviewStatus.APROVADO;
@@ -163,6 +169,7 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
             postApprovalEditCoordinator.applyAfterPatch(plano, treino, snapshotAntes, patch.editReason());
         } else {
             treino.setEditadoPeloCoach(true);
+            marcarRevisaoSePlanoReaberto(plano, treino);
         }
 
         TreinoPlanejado salvo = treinoPlanejadoRepository.save(treino);
@@ -194,12 +201,15 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
 
         UUID tenantId = TenantContext.getRequiredTenantId();
 
-        PlanoSemanal plano = planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)
-                .orElseThrow(() -> new DomainNotFoundException("Plano não encontrado: " + planoId));
+        PlanoSemanal plano = travarPlano(planoId, tenantId);
         // Em plano aprovado o treino já foi ao relógio, e a exclusão apagaria em cascata o registro da
         // edição pós-aprovação (coach-editar-treino-aprovado: excluir em plano aprovado é non-goal).
         if (plano.getReviewStatus() == PlanoReviewStatus.APROVADO) {
             throw new DomainRuleViolationException("Treino de plano aprovado não pode ser excluído.");
+        }
+        // Sem marcador para esconder uma ausência: o treino sumiria do atleta na hora (D9).
+        if (plano.isReaberto()) {
+            throw new DomainRuleViolationException(MENSAGEM_EXCLUSAO_PLANO_REABERTO);
         }
 
         log.info("Excluindo treino: planoId={}, treinoId={}", planoId, treinoId);
@@ -219,6 +229,24 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
         planoSemanalRepository.save(plano);
 
         log.info("Treino excluido com sucesso: planoId={}, treinoId={}", planoId, treinoId);
+    }
+
+    private PlanoSemanal travarPlano(UUID planoId, UUID tenantId) {
+        return planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)
+                .orElseThrow(() -> new DomainNotFoundException("Plano não encontrado: " + planoId));
+    }
+
+    /**
+     * Escrita do treinador em plano reaberto deixa o treino em revisão até a aprovação (D2). O treino
+     * vinculado à prova fica de fora: o conteúdo vem da prova, que o atleta já vê (D8). Só a aprovação
+     * desliga — por isso nenhuma edição limpa o marcador.
+     */
+    private void marcarRevisaoSePlanoReaberto(PlanoSemanal plano, TreinoPlanejado treino) {
+        if (!plano.isReaberto() || treino.isVinculadoAProva() || treino.isRevisaoPendente()) {
+            return;
+        }
+        treino.setRevisaoPendente(true);
+        meterRegistry.counter(METRICA_REVISAO_MARCADA).increment();
     }
 
     private void ajustarVolumePlano(PlanoSemanal plano, BigDecimal distanciaKm, boolean adicionar) {
