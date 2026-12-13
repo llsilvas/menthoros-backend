@@ -54,6 +54,17 @@ class VisibilidadeAtletaPredicadoUnicoTest {
             assertThat(queryDe(ler(arquivo), metodo)).contains("VISIVEL_AO_ATLETA");
         }
 
+        @ParameterizedTest
+        @CsvSource({
+                "findVisiveisParaAtletaNoPeriodo",
+                "existsVisivelParaAtleta",
+                "findFirstForManualMatch"})
+        @DisplayName("consultas de treino do atleta também concatenam TREINO_VISIVEL_AO_ATLETA (D4)")
+        void usamAConstanteDeTreino(String metodo) throws IOException {
+            assertThat(queryDe(ler("repository/TreinoPlanejadoRepository.java"), metodo))
+                    .contains("TREINO_VISIVEL_AO_ATLETA");
+        }
+
         @Test
         @DisplayName("a regra existe uma única vez em src/main")
         void regraNaoDuplicada() throws IOException {

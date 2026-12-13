@@ -3,6 +3,7 @@ package br.com.menthoros.backend.services.impl;
 import br.com.menthoros.backend.dto.llm.PlanoSemanalLlmDto;
 import br.com.menthoros.backend.dto.output.PlanoSemanalOutputDto;
 import br.com.menthoros.backend.dto.output.TreinoPlanejadoOutputDto;
+import br.com.menthoros.backend.entity.TreinoPlanejado;
 import br.com.menthoros.backend.entity.AnaliseWorkout;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.PlanoSemanal;
@@ -370,7 +371,26 @@ public class PlanoServiceImpl implements PlanoService {
                             "Plano não encontrado para o atleta: " + atletaId));
         }
 
-        return montarOutputDto(planoSemanal, atletaId, tenantId);
+        PlanoSemanalOutputDto dto = montarOutputDto(planoSemanal, atletaId, tenantId);
+        return apenasAprovados ? semTreinosEmRevisao(dto, planoSemanal) : dto.toBuilder().diasEmRevisao(List.of()).build();
+    }
+
+    /**
+     * O atleta recebe só o que foi aprovado (add-reopened-plan-workout-freeze, D5): o treino em revisão
+     * sai da lista, e o plano e o dia ganham o selo. O cliente renderiza; não decide visibilidade.
+     */
+    private PlanoSemanalOutputDto semTreinosEmRevisao(PlanoSemanalOutputDto dto, PlanoSemanal plano) {
+        List<TreinoPlanejado> emRevisao = plano.getTreinosPlanejados().stream()
+                .filter(TreinoPlanejado::isRevisaoPendente)
+                .toList();
+        Set<UUID> idsEmRevisao = emRevisao.stream().map(TreinoPlanejado::getId).collect(Collectors.toSet());
+        List<TreinoPlanejadoOutputDto> visiveis = dto.treinosPlanejados() == null ? null
+                : dto.treinosPlanejados().stream().filter(t -> !idsEmRevisao.contains(t.id())).toList();
+        return dto.toBuilder()
+                .treinosPlanejados(visiveis)
+                .emRevisao(plano.isReaberto())
+                .diasEmRevisao(emRevisao.stream().map(TreinoPlanejado::getDataTreino).filter(Objects::nonNull).distinct().sorted().toList())
+                .build();
     }
 
     /** Quantas semanas concluídas o dialog de planos do coach recebe — as demais ficam no banco. */

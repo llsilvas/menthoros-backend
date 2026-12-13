@@ -349,8 +349,11 @@ class ProvaServiceImplTest {
 
             provaService.atualizarProva(atletaId, provaId, inputDto);
 
-            verify(provaNoPlanoService).removerProvaDeSemanaExistente(prova, dataAntiga);
-            verify(provaNoPlanoService).aplicarProvaEmSemanaExistente(prova);
+            // add-reopened-plan-workout-freeze, D7: as duas semanas travadas antes de qualquer escrita
+            InOrder ordem = inOrder(provaNoPlanoService);
+            ordem.verify(provaNoPlanoService).travarSemanasEmOrdem(prova, dataAntiga, dataNova);
+            ordem.verify(provaNoPlanoService).removerProvaDeSemanaExistente(prova, dataAntiga);
+            ordem.verify(provaNoPlanoService).aplicarProvaEmSemanaExistente(prova);
             verify(provaNoPlanoService, never()).atualizarTreinoVinculado(any());
         }
 

@@ -311,6 +311,24 @@ public class ProvaNoPlanoService {
         log.info("Treino PROVA da prova {} atualizado sem reabrir revisão (plano {})", prova.getId(), plano.getId());
     }
 
+    /**
+     * Trava, em ordem crescente de data, as semanas das datas informadas — antes de qualquer escrita
+     * (add-reopened-plan-workout-freeze, D7). A troca de data da prova escreve em duas semanas; travando
+     * cada uma na hora, duas provas do mesmo atleta movidas em sentidos opostos travariam em ciclo.
+     * As buscas seguintes na mesma transação reencontram as linhas já travadas.
+     *
+     * Idempotent: YES. Side Effects: locks de linha até o fim da transação. Tenant-aware: SIM.
+     */
+    public void travarSemanasEmOrdem(Prova prova, LocalDate... datas) {
+        UUID atletaId = prova.getAtleta().getId();
+        UUID tenantId = prova.getAssessoria().getId();
+        java.util.Arrays.stream(datas)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .sorted()
+                .forEach(data -> planoSemanalRepository.findSemanaAbertaParaProva(atletaId, tenantId, data));
+    }
+
     private BigDecimal calcularVolumeTotalPlanejado(List<TreinoPlanejado> treinos) {
         double volume = treinos.stream().mapToDouble(this::distanciaTreinoPlanejado).sum();
         return BigDecimal.valueOf(volume);

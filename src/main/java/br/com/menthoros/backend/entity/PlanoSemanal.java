@@ -112,6 +112,15 @@ public class PlanoSemanal {
     @Column(name = "reaberto_em")
     private LocalDateTime reabertoEm;
 
+    /**
+     * Plano aprovado que voltou à revisão por prova (prova-no-plano-semanal, D4). Plano nunca aprovado
+     * em {@code AGUARDANDO_REVISAO} não conta: inteiro invisível ao atleta, não há o que congelar.
+     */
+    public boolean isReaberto() {
+        return reviewStatus == br.com.menthoros.backend.enums.PlanoReviewStatus.AGUARDANDO_REVISAO
+                && motivoReabertura != null;
+    }
+
     @Column(name = "objetivo_semana")
     private String objetivoSemanal;
 

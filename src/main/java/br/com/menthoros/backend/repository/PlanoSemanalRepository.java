@@ -4,7 +4,9 @@ import br.com.menthoros.backend.entity.PlanoSemanal;
 import br.com.menthoros.backend.enums.PlanoReviewStatus;
 import br.com.menthoros.backend.enums.PlanoStatus;
 import org.springframework.data.domain.Pageable;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -137,6 +139,17 @@ public interface PlanoSemanalRepository extends JpaRepository<PlanoSemanal, UUID
     Optional<PlanoSemanal> findByIdAndTenantId(@Param("id") UUID id, @Param("tenantId") UUID tenantId);
 
     /**
+     * Como {@link #findByIdAndTenantId}, com lock pessimista: serializa edição, exclusão, adição e
+     * aprovação do mesmo plano (add-reopened-plan-workout-freeze, D7). Quem trava antes de ler o estado
+     * de revisão nunca liga o marcador num plano que outra transação acabou de aprovar.
+     *
+     * Idempotent: YES — leitura. Side Effects: lock de linha até o fim da transação. Tenant-aware: YES.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT ps FROM PlanoSemanal ps WHERE ps.id = :id AND ps.assessoria.id = :tenantId")
+    Optional<PlanoSemanal> findByIdAndTenantIdForUpdate(@Param("id") UUID id, @Param("tenantId") UUID tenantId);
+
+    /**
      * Semana corrente de um atleta (plano cujo intervalo contém :hoje), tenant-scoped.
      * Retorna lista ordenada por semanaInicio desc — o chamador usa o primeiro — para ser
      * resiliente a eventual sobreposição de semanas (em vez de estourar como Optional).
@@ -222,8 +235,9 @@ public interface PlanoSemanalRepository extends JpaRepository<PlanoSemanal, UUID
      * (usado na geração): filtra tenant e exclui semana encerrada (`CONCLUIDO`) e plano
      * rejeitado — tocar um `REJEITADO` não faz sentido, ele já não representa a semana.
      *
-     * Idempotent: YES — leitura pura.
-     * Side Effects: NONE
+     * Idempotent: YES — não altera dados.
+     * Side Effects: lock PESSIMISTIC_WRITE na linha do plano até o fim da transação (D7); exige
+     * transação ativa no chamador.
      * Tenant-aware: YES — filtra por assessoria.id explicitamente
      */
     @Query("""
@@ -234,6 +248,8 @@ public interface PlanoSemanalRepository extends JpaRepository<PlanoSemanal, UUID
               AND ps.status <> br.com.menthoros.backend.enums.PlanoStatus.CONCLUIDO
               AND ps.reviewStatus <> br.com.menthoros.backend.enums.PlanoReviewStatus.REJEITADO
             """)
+    // Só fluxos de escrita da prova usam esta busca; o lock os serializa com edição e aprovação (D7).
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<PlanoSemanal> findSemanaAbertaParaProva(
             @Param("atletaId") UUID atletaId, @Param("tenantId") UUID tenantId, @Param("data") LocalDate data);
 
