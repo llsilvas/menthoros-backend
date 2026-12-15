@@ -335,16 +335,7 @@ public class ProvaNoPlanoService {
     }
 
     private double distanciaTreinoPlanejado(TreinoPlanejado treino) {
-        if (treino.getDistanciaKm() != null) {
-            return treino.getDistanciaKm().doubleValue();
-        }
-        if (treino.getEtapas() != null) {
-            return treino.getEtapas().stream()
-                    .map(e -> e.getDistanciaKm() == null ? 0.0 : e.getDistanciaKm().doubleValue())
-                    .mapToDouble(Double::doubleValue)
-                    .sum();
-        }
-        return 0.0;
+        return treino.distanciaEfetivaKm().doubleValue();
     }
 
     private long paceSegundosPorKm(Duration duracao, double distanciaKm) {

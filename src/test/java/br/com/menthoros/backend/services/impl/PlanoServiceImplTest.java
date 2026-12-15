@@ -2206,6 +2206,24 @@ class PlanoServiceImplTest {
         }
 
         @Test
+        @DisplayName("D1: diasEmRevisao une o dia dos treinos omitidos e as origens guardadas no plano, sem repetir")
+        void diasEmRevisaoIncluiOrigens() {
+            UUID atletaId = UUID.randomUUID();
+            TreinoPlanejado emRevisao = new TreinoPlanejado();
+            TreinoPlanejado intacto = new TreinoPlanejado();
+            PlanoSemanal plano = planoReabertoComTreinoEmRevisao(emRevisao, intacto);
+            plano.setDiasOrigemRevisao("2026-07-01,2026-07-03");
+            when(planoSemanalRepository.findVisiveisParaAtletaOrderBySemanaInicioDesc(atletaId, tenantId))
+                    .thenReturn(List.of(plano));
+            stubPlano(plano, emRevisao, intacto);
+
+            PlanoSemanalOutputDto resultado = planoService.buscarPlanoPorAtleta(atletaId, true);
+
+            assertThat(resultado.diasEmRevisao()).containsExactly(
+                    java.time.LocalDate.of(2026, 7, 1), java.time.LocalDate.of(2026, 7, 3));
+        }
+
+        @Test
         @DisplayName("D5: plano aprovado chega ao atleta sem selo de revisão")
         void planoAprovadoSemSelo() {
             UUID atletaId = UUID.randomUUID();

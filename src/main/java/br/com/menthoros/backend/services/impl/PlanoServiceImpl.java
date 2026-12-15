@@ -389,7 +389,9 @@ public class PlanoServiceImpl implements PlanoService {
         return dto.toBuilder()
                 .treinosPlanejados(visiveis)
                 .emRevisao(plano.isReaberto())
-                .diasEmRevisao(emRevisao.stream().map(TreinoPlanejado::getDataTreino).filter(Objects::nonNull).distinct().sorted().toList())
+                .diasEmRevisao(java.util.stream.Stream.concat(
+                        emRevisao.stream().map(TreinoPlanejado::getDataTreino).filter(Objects::nonNull),
+                        plano.diasOrigemRevisaoComoLista().stream()).distinct().sorted().toList())
                 .build();
     }
 

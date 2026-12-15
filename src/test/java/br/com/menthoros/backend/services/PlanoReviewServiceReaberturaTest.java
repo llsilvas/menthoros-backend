@@ -137,6 +137,37 @@ class PlanoReviewServiceReaberturaTest {
     }
 
     @Nested
+    @DisplayName("aprovarTransicao zera a captura do aprovado (add-reopened-plan-derived-views, D1)")
+    class AprovarZeraCaptura {
+
+        @Test
+        @DisplayName("zera captura de todo treino, inclusive o que não está mais marcado, e a lista de origens do plano")
+        void aprovarZeraCapturas() {
+            PlanoSemanal plano = planoComStatus(PlanoReviewStatus.AGUARDANDO_REVISAO, PlanoStatus.EM_ANDAMENTO);
+            plano.setMotivoReabertura(MotivoReaberturaRevisao.PROVA_INSERIDA);
+            plano.setDiasOrigemRevisao("2026-07-01,2026-07-03");
+            br.com.menthoros.backend.entity.TreinoPlanejado marcado = new br.com.menthoros.backend.entity.TreinoPlanejado();
+            marcado.setRevisaoPendente(true);
+            marcado.setDataOrigemRevisao(java.time.LocalDate.of(2026, 7, 1));
+            marcado.setDistanciaAprovadaKm(java.math.BigDecimal.TEN);
+            br.com.menthoros.backend.entity.TreinoPlanejado soCapturado = new br.com.menthoros.backend.entity.TreinoPlanejado();
+            soCapturado.setDataOrigemRevisao(java.time.LocalDate.of(2026, 7, 3));
+            soCapturado.setDistanciaAprovadaKm(java.math.BigDecimal.ONE);
+            plano.setTreinosPlanejados(new java.util.ArrayList<>(java.util.List.of(marcado, soCapturado)));
+            when(planoSemanalRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            service.aprovarTransicao(plano, tenantId, OrigemAprovacao.COACH);
+
+            assertThat(plano.getDiasOrigemRevisao()).isNull();
+            for (var t : java.util.List.of(marcado, soCapturado)) {
+                assertThat(t.getDataOrigemRevisao()).isNull();
+                assertThat(t.getDistanciaAprovadaKm()).isNull();
+            }
+            assertThat(marcado.isRevisaoPendente()).isFalse();
+        }
+    }
+
+    @Nested
     @DisplayName("rejeitarPlano limpa a reabertura")
     class RejeitarLimpaReabertura {
 

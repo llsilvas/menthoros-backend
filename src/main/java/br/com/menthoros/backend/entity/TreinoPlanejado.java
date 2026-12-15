@@ -109,6 +109,33 @@ public class TreinoPlanejado extends TreinoBase{
         this.puladoEm = null;
     }
 
+    /** Guarda o que o atleta vê aprovado, antes da primeira escrita oculta (add-reopened-plan-derived-views, D1). */
+    public void capturarAprovado() {
+        this.dataOrigemRevisao = dataTreino;
+        this.distanciaAprovadaKm = distanciaEfetivaKm();
+    }
+
+    public void limparCaptura() {
+        this.dataOrigemRevisao = null;
+        this.distanciaAprovadaKm = null;
+    }
+
+    /**
+     * Distância usada em toda escrita e leitura de volume: {@code distanciaKm} ou, se nula, a soma das etapas.
+     * Treino com distância só nas etapas entra no total e no desvio da revisão pelo mesmo valor.
+     */
+    public BigDecimal distanciaEfetivaKm() {
+        if (distanciaKm != null) {
+            return distanciaKm;
+        }
+        if (etapas == null) {
+            return BigDecimal.ZERO;
+        }
+        return etapas.stream()
+                .map(e -> e.getDistanciaKm() == null ? BigDecimal.ZERO : e.getDistanciaKm())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
     /**
      * Treino derivado da prova (prova-no-plano-semanal, D1): vínculo preenchido <b>e</b> tipo PROVA.
      * O tipo sozinho não basta — o treinador pode trocá-lo, e um PROVA manual não tem vínculo

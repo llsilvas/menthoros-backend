@@ -15,6 +15,7 @@ import org.hibernate.type.SqlTypes;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -65,6 +66,23 @@ public class PlanoSemanal {
     // CSV de datas ISO dos dias de origem em revisão; a aprovação zera (add-reopened-plan-derived-views, D1).
     @Column(name = "dias_origem_revisao", length = 100)
     private String diasOrigemRevisao;
+
+    /** Entrada em conjunto: a mesma origem não repete (CSV de datas ISO, no máximo uma semana). */
+    public void registrarDiaOrigemRevisao(LocalDate dia) {
+        List<LocalDate> dias = new ArrayList<>(diasOrigemRevisaoComoLista());
+        if (!dias.contains(dia)) {
+            dias.add(dia);
+            this.diasOrigemRevisao = dias.stream().sorted().map(LocalDate::toString)
+                    .collect(java.util.stream.Collectors.joining(","));
+        }
+    }
+
+    public List<LocalDate> diasOrigemRevisaoComoLista() {
+        if (diasOrigemRevisao == null || diasOrigemRevisao.isBlank()) {
+            return List.of();
+        }
+        return java.util.Arrays.stream(diasOrigemRevisao.split(",")).map(LocalDate::parse).toList();
+    }
 
     @Column(name = "tsb_inicio", precision = 10, scale = 3)
     private BigDecimal tsbInicio;
