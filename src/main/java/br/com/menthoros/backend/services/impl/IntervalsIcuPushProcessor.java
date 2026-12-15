@@ -118,15 +118,12 @@ public class IntervalsIcuPushProcessor {
      * @return desfecho + metadados do push (evento criado × atualizado, id do evento)
      */
     public ResultadoPush processar(UUID treinoId, UUID tenantId, IntegracaoExterna conexao) {
-        ClaimResultado claim;
-        try {
-            claim = txPropria.execute(status -> claimNaTx(treinoId, tenantId));
-        } catch (OptimisticLockingFailureException e) {
-            log.info("Claim de sincronização perdido para o treino {}: outro worker assumiu", treinoId);
+        ClaimResultado claim = claimComReleitura(treinoId, tenantId);
+        if (claim == null) {
             return ResultadoPush.simples(ProcessamentoResultado.CLAIM_PERDIDO);
         }
         if (claim.tipo != null) {
-            return ResultadoPush.simples(claim.tipo);
+            return new ResultadoPush(claim.tipo, false, null, claim.externalIdRelido(), claim.vinculoRemovido());
         }
 
         // Rede FORA de transação — nenhuma conexão de banco presa durante o HTTP. O channel
@@ -142,11 +139,11 @@ public class IntervalsIcuPushProcessor {
         }
 
         final PushResult resultadoFinal = resultado;
-        Boolean autenticacaoFalhou = txPropria.execute(
-                status -> marcarNaTx(treinoId, tenantId, conexao.getPlataforma().name(), resultadoFinal, claim.motivoParcial()));
+        boolean autenticacaoFalhou = marcarComReleitura(treinoId, tenantId, conexao.getPlataforma().name(),
+                resultadoFinal, claim);
 
         ProcessamentoResultado tipo;
-        if (Boolean.TRUE.equals(autenticacaoFalhou)) {
+        if (autenticacaoFalhou) {
             tipo = ProcessamentoResultado.PROCESSADO_ERRO_AUTENTICACAO;
         } else {
             tipo = resultadoFinal.sucesso()
@@ -154,7 +151,53 @@ public class IntervalsIcuPushProcessor {
                     : ProcessamentoResultado.PROCESSADO_ERRO;
         }
         return new ResultadoPush(tipo, resultadoFinal.sucesso() && resultadoFinal.criadoNovo(),
-                resultadoFinal.eventId());
+                resultadoFinal.eventId(), claim.externalIdRelido(), false);
+    }
+
+    /**
+     * TX-A com uma releitura em conflito otimista (D6c): o conflito pode vir de outra escrita que
+     * não é push (status de execução), e então ninguém mais enviaria. Na releitura, outro worker de
+     * fato no ar cai em {@code envioEmAndamento} e sai {@code CLAIM_PERDIDO} pelo caminho normal.
+     *
+     * @return {@code null} quando os dois claims seguidos conflitaram
+     */
+    private @Nullable ClaimResultado claimComReleitura(UUID treinoId, UUID tenantId) {
+        try {
+            return txPropria.execute(status -> claimNaTx(treinoId, tenantId));
+        } catch (OptimisticLockingFailureException primeiro) {
+            log.info("Conflito no claim do treino {}: relendo uma vez", treinoId);
+        }
+        try {
+            return txPropria.execute(status -> claimNaTx(treinoId, tenantId));
+        } catch (OptimisticLockingFailureException segundo) {
+            // Limite aceito (N7o): o treino fica no estado gravado pela escrita concorrente.
+            log.warn("Dois conflitos seguidos no claim do treino {}: desistindo deste envio", treinoId);
+            return null;
+        }
+    }
+
+    /**
+     * TX-B com uma releitura em conflito otimista (D6c). A releitura vê a versão nova e cai no ramo
+     * de divergência de {@link #marcarNaTx}, que deixa o treino em {@code AGUARDANDO_RETRY}.
+     *
+     * @return true quando o erro marcado foi especificamente de autenticação
+     */
+    private boolean marcarComReleitura(UUID treinoId, UUID tenantId, String plataforma, PushResult resultado,
+                                       ClaimResultado claim) {
+        try {
+            return Boolean.TRUE.equals(txPropria.execute(
+                    status -> marcarNaTx(treinoId, tenantId, plataforma, resultado, claim)));
+        } catch (OptimisticLockingFailureException primeiro) {
+            log.info("Conflito na marcação do treino {}: relendo uma vez", treinoId);
+        }
+        try {
+            return Boolean.TRUE.equals(txPropria.execute(
+                    status -> marcarNaTx(treinoId, tenantId, plataforma, resultado, claim)));
+        } catch (OptimisticLockingFailureException segundo) {
+            // Limite aceito (N7o): o treino fica em SINCRONIZANDO até o próximo evento depois da janela.
+            log.warn("Dois conflitos seguidos na marcação do treino {}: resultado do envio não gravado", treinoId);
+            return falhaDeAutenticacao(resultado);
+        }
     }
 
     /**
@@ -174,7 +217,14 @@ public class IntervalsIcuPushProcessor {
         if (treino.getStatusSincronizacao() == StatusSincronizacao.SINCRONIZANDO
                 && treino.envioEmAndamento(LocalDateTime.now(clock))) {
             log.info("Push do treino {} já em andamento por outro worker; claim não reclamado", treinoId);
-            return ClaimResultado.encerrado(ProcessamentoResultado.CLAIM_PERDIDO);
+            return ClaimResultado.encerrado(ProcessamentoResultado.CLAIM_PERDIDO, treino.getExternalId(), false);
+        }
+
+        // Depois da checagem de envio no ar (esse sai CLAIM_PERDIDO e suspende a reconciliação do
+        // lote) e antes da conversão (um DESCANSO em revisão não pode resetar o vínculo aprovado).
+        if (treino.isRevisaoPendente()) {
+            log.info("Push do treino {} adiado: em revisão pelo treinador até a re-aprovação", treinoId);
+            return ClaimResultado.encerrado(ProcessamentoResultado.EM_REVISAO, treino.getExternalId(), false);
         }
 
         Optional<IntervalsIcuWorkoutConverter.ResultadoConversao> conversaoOpt = converter.converter(treino);
@@ -182,16 +232,18 @@ public class IntervalsIcuPushProcessor {
             // Treino que já esteve sincronizado e virou não exportável (ex.: coach o transformou
             // em DESCANSO): o evento externo vira órfão (o chamador o reconcilia) e o estado
             // local acompanha — reset completo. Treino nunca sincronizado sai sem mutação.
-            if (treino.getExternalId() != null
+            boolean vinculoRemovido = treino.getExternalId() != null
                     || (treino.getStatusSincronizacao() != null
-                            && treino.getStatusSincronizacao().estaSincronizado())) {
+                            && treino.getStatusSincronizacao().estaSincronizado());
+            if (vinculoRemovido) {
                 treino.resetarSincronizacao();
                 treinoPlanejadoRepository.save(treino);
             }
-            return ClaimResultado.encerrado(ProcessamentoResultado.NAO_EXPORTAVEL);
+            return ClaimResultado.encerrado(ProcessamentoResultado.NAO_EXPORTAVEL, null, vinculoRemovido);
         }
 
-        Long eventIdArmazenado = parseEventId(treino.getExternalId());
+        String externalIdRelido = treino.getExternalId();
+        Long eventIdArmazenado = parseEventId(externalIdRelido);
         treino.registrarTentativaSincronizacao();
         treino.setStatusSincronizacao(StatusSincronizacao.SINCRONIZANDO);
         treinoPlanejadoRepository.saveAndFlush(treino);
@@ -201,7 +253,9 @@ public class IntervalsIcuPushProcessor {
             log.warn("Treino {}: meta de FC descartada (atleta sem FC de limiar medida) — {}",
                     treinoId, motivoParcial);
         }
-        return ClaimResultado.reclamado(conversao.workout(), eventIdArmazenado, motivoParcial);
+        // Lida depois do flush, já incrementada: a TX-B compara com ela (D6b).
+        return ClaimResultado.reclamado(conversao.workout(), eventIdArmazenado, motivoParcial, treino.getVersao(),
+                externalIdRelido);
     }
 
     /**
@@ -211,12 +265,27 @@ public class IntervalsIcuPushProcessor {
      * @return true quando o erro marcado foi especificamente de autenticação
      */
     private boolean marcarNaTx(UUID treinoId, UUID tenantId, String plataforma, PushResult resultado,
-                               @Nullable String motivoParcial) {
+                               ClaimResultado claim) {
         TreinoPlanejado treino = treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId).orElse(null);
         if (treino == null) {
             log.warn("Treino {} sumiu entre o claim e a marcação (deleção concorrente) — resultado descartado",
                     treinoId);
             return false;
+        }
+        String motivoParcial = claim.motivoParcial();
+
+        // D6b: houve escrita no treino durante o envio (ex.: edição aprovada). O que foi enviado não
+        // descreve o conteúdo atual — volta para o retry, com tentativas zeradas, em qualquer desfecho.
+        if (!Objects.equals(claim.versao(), treino.getVersao())) {
+            if (resultado.sucesso()) {
+                treino.marcarComoSincronizado(plataforma);
+                treino.setExternalId(String.valueOf(resultado.eventId()));
+            }
+            treino.reiniciarSincronizacao(LocalDateTime.now(clock));
+            log.info("Treino {} mudou durante o envio (versão {} -> {}): reenvio agendado",
+                    treinoId, claim.versao(), treino.getVersao());
+            treinoPlanejadoRepository.save(treino);
+            return falhaDeAutenticacao(resultado);
         }
 
         boolean autenticacaoFalhou = false;
@@ -268,18 +337,33 @@ public class IntervalsIcuPushProcessor {
         }
     }
 
+    private static boolean falhaDeAutenticacao(PushResult resultado) {
+        return !resultado.sucesso() && resultado.statusErro() == StatusSincronizacao.ERRO_AUTENTICACAO;
+    }
+
     /** Estado interno entre a TX-A e a fase de rede. */
     private record ClaimResultado(@Nullable ProcessamentoResultado tipo,
                                   @Nullable StructuredWorkout workout,
                                   @Nullable Long eventIdArmazenado,
-                                  @Nullable String motivoParcial) {
+                                  @Nullable String motivoParcial,
+                                  @Nullable Long versao,
+                                  @Nullable String externalIdRelido,
+                                  boolean vinculoRemovido) {
+        /** Desfecho sem releitura do treino (não encontrado). */
         static ClaimResultado encerrado(ProcessamentoResultado tipo) {
-            return new ClaimResultado(tipo, null, null, null);
+            return new ClaimResultado(tipo, null, null, null, null, null, false);
+        }
+
+        static ClaimResultado encerrado(ProcessamentoResultado tipo, @Nullable String externalIdRelido,
+                                        boolean vinculoRemovido) {
+            return new ClaimResultado(tipo, null, null, null, null, externalIdRelido, vinculoRemovido);
         }
 
         static ClaimResultado reclamado(StructuredWorkout workout, @Nullable Long eventIdArmazenado,
-                                        @Nullable String motivoParcial) {
-            return new ClaimResultado(null, workout, eventIdArmazenado, motivoParcial);
+                                        @Nullable String motivoParcial, @Nullable Long versao,
+                                        @Nullable String externalIdRelido) {
+            return new ClaimResultado(null, workout, eventIdArmazenado, motivoParcial, versao,
+                    externalIdRelido, false);
         }
     }
 
@@ -287,12 +371,23 @@ public class IntervalsIcuPushProcessor {
      * Desfecho do processamento + metadados para o chamador decidir passos adicionais
      * (reconciliação de órfãos, nudge anti-debounce, agregação por lote).
      *
-     * @param tipo       desfecho do processamento
-     * @param criadoNovo true quando o push CRIOU um evento novo (POST) — false em atualização
-     *                   (PUT), erro ou desfecho sem rede
-     * @param eventId    id do evento no intervals.icu quando o push teve sucesso; null nos demais
+     * @param tipo             desfecho do processamento
+     * @param criadoNovo       true quando o push CRIOU um evento novo (POST) — false em atualização
+     *                         (PUT), erro ou desfecho sem rede
+     * @param eventId          id do evento no intervals.icu quando o push teve sucesso; null nos demais
+     * @param externalIdRelido vínculo do treino como a TX-A o releu — mais novo que o da lista do lote,
+     *                         que pode ter sido carregada antes de outro envio gravar o id (D6e); null
+     *                         sem releitura ou sem vínculo
+     * @param vinculoRemovido  true só quando a TX-A resetou o vínculo de um treino que virou não
+     *                         exportável: o evento antigo virou órfão e precisa de reconciliação (D6d)
      */
-    public record ResultadoPush(ProcessamentoResultado tipo, boolean criadoNovo, @Nullable Long eventId) {
+    public record ResultadoPush(ProcessamentoResultado tipo, boolean criadoNovo, @Nullable Long eventId,
+                                @Nullable String externalIdRelido, boolean vinculoRemovido) {
+
+        public ResultadoPush(ProcessamentoResultado tipo, boolean criadoNovo, @Nullable Long eventId) {
+            this(tipo, criadoNovo, eventId, null, false);
+        }
+
         static ResultadoPush simples(ProcessamentoResultado tipo) {
             return new ResultadoPush(tipo, false, null);
         }
@@ -306,6 +401,12 @@ public class IntervalsIcuPushProcessor {
         NAO_EXPORTAVEL,
         /** Outro worker já reclamou o treino nesta janela — desistência silenciosa. */
         CLAIM_PERDIDO,
+        /**
+         * Treino em revisão pelo treinador em plano reaberto — nada sai para o dispositivo e nada
+         * muda no estado de sincronização; a versão aprovada anterior continua lá. NÃO é saída
+         * antecipada para a reconciliação: o vínculo atual segue no conjunto, senão vira órfão.
+         */
+        EM_REVISAO,
         /** Push bem-sucedido, resultado persistido no treino. */
         PROCESSADO_SUCESSO,
         /** Push com erro (não-autenticação), resultado persistido no treino. */

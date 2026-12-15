@@ -101,6 +101,19 @@ class WorkoutEditedPushListenerTest {
         }
 
         @Test
+        @DisplayName("treino em revisão (EM_REVISAO) não mexe na conexão")
+        void emRevisaoNaoMexeNaConexao() {
+            when(connectionService.conexaoDeCanal(event.atletaId(), event.tenantId())).thenReturn(Optional.of(conexao));
+            when(pushProcessor.processar(event.treinoId(), event.tenantId(), conexao))
+                    .thenReturn(ResultadoPush.simples(ProcessamentoResultado.EM_REVISAO));
+
+            listener.onWorkoutEdited(event);
+
+            assertThat(conexao.getUltimaSincronizacao()).isNull();
+            verify(integracaoExternaRepository, never()).save(any());
+        }
+
+        @Test
         @DisplayName("sem canal (conexão caiu depois do commit): não empurra")
         void semCanalNaoEmpurra() {
             when(connectionService.conexaoDeCanal(event.atletaId(), event.tenantId())).thenReturn(Optional.empty());

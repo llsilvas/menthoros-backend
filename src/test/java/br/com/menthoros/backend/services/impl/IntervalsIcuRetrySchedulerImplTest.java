@@ -3,6 +3,7 @@ package br.com.menthoros.backend.services.impl;
 import br.com.menthoros.backend.entity.Assessoria;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.IntegracaoExterna;
+import br.com.menthoros.backend.entity.PlanoSemanal;
 import br.com.menthoros.backend.entity.TreinoPlanejado;
 import br.com.menthoros.backend.enums.StatusSincronizacao;
 import br.com.menthoros.backend.enums.TipoTreino;
@@ -16,7 +17,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -30,6 +30,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -44,6 +45,7 @@ class IntervalsIcuRetrySchedulerImplTest {
     @Mock private IntervalsIcuPushProcessor pushProcessor;
     @Mock private TreinoPlanejadoRepository treinoPlanejadoRepository;
     @Mock private IntegracaoExternaRepository integracaoExternaRepository;
+    @Mock private IntervalsIcuPushListener pushListener;
 
     @InjectMocks private IntervalsIcuRetrySchedulerImpl scheduler;
 
@@ -213,6 +215,61 @@ class IntervalsIcuRetrySchedulerImplTest {
             verify(pushProcessor).processar(t1.getId(), tenantId, conexao);
             verify(pushProcessor).processar(t2.getId(), tenantId, conexao);
         }
+
+        @Test
+        @DisplayName("N7p: NAO_EXPORTAVEL com vínculo removido pelo claim reprocessa o plano, mesmo com candidato sem externalId")
+        void naoExportavelComVinculoRemovidoReprocessaPlano() {
+            TreinoPlanejado t = treino(StatusSincronizacao.AGUARDANDO_RETRY, 0, null);
+            PlanoSemanal plano = new PlanoSemanal();
+            plano.setId(UUID.randomUUID());
+            t.setPlanoSemanal(plano);
+            when(treinoPlanejadoRepository.findAllAguardandoRetryIntervalsIcu()).thenReturn(List.of(t));
+            when(connectionService.conexaoDeCanal(atleta.getId(), tenantId)).thenReturn(Optional.of(conexao));
+            when(pushProcessor.processar(t.getId(), tenantId, conexao))
+                    .thenReturn(new IntervalsIcuPushProcessor.ResultadoPush(
+                            IntervalsIcuPushProcessor.ProcessamentoResultado.NAO_EXPORTAVEL, false, null, null, true));
+
+            scheduler.reprocessarPendentes();
+
+            verify(pushListener).reprocessarPlano(plano.getId(), atleta.getId(), tenantId);
+        }
+
+        @Test
+        @DisplayName("D6d: plano reprocessado no ciclo não volta a ser processado pelos candidatos seguintes dele")
+        void planoReprocessadoPulaCandidatosSeguintesDoMesmoPlano() {
+            PlanoSemanal plano = new PlanoSemanal();
+            plano.setId(UUID.randomUUID());
+            TreinoPlanejado t1 = treino(StatusSincronizacao.AGUARDANDO_RETRY, 0, null);
+            TreinoPlanejado t2 = treino(StatusSincronizacao.AGUARDANDO_RETRY, 0, null);
+            t1.setPlanoSemanal(plano);
+            t2.setPlanoSemanal(plano);
+            when(treinoPlanejadoRepository.findAllAguardandoRetryIntervalsIcu()).thenReturn(List.of(t1, t2));
+            when(connectionService.conexaoDeCanal(atleta.getId(), tenantId)).thenReturn(Optional.of(conexao));
+            when(pushProcessor.processar(t1.getId(), tenantId, conexao))
+                    .thenReturn(new IntervalsIcuPushProcessor.ResultadoPush(
+                            IntervalsIcuPushProcessor.ProcessamentoResultado.NAO_EXPORTAVEL, false, null, null, true));
+
+            scheduler.reprocessarPendentes();
+
+            verify(pushListener, times(1)).reprocessarPlano(plano.getId(), atleta.getId(), tenantId);
+            verify(pushProcessor, never()).processar(t2.getId(), tenantId, conexao);
+        }
+
+        @Test
+        @DisplayName("D6d: NAO_EXPORTAVEL sem vínculo removido não reprocessa o plano")
+        void naoExportavelSemVinculoNaoReprocessa() {
+            TreinoPlanejado t = treino(StatusSincronizacao.AGUARDANDO_RETRY, 0, null);
+            t.setExternalId("500");
+            when(treinoPlanejadoRepository.findAllAguardandoRetryIntervalsIcu()).thenReturn(List.of(t));
+            when(connectionService.conexaoDeCanal(atleta.getId(), tenantId)).thenReturn(Optional.of(conexao));
+            when(pushProcessor.processar(t.getId(), tenantId, conexao))
+                    .thenReturn(IntervalsIcuPushProcessor.ResultadoPush.simples(
+                            IntervalsIcuPushProcessor.ProcessamentoResultado.NAO_EXPORTAVEL));
+
+            scheduler.reprocessarPendentes();
+
+            verifyNoInteractions(pushListener);
+        }
     }
 
     @Nested
@@ -220,7 +277,7 @@ class IntervalsIcuRetrySchedulerImplTest {
     class UltimaSincronizacaoNoRetry {
 
         @Test
-        @DisplayName("retry com sucesso grava ultimaSincronizacao e salva a conexão exatamente uma vez")
+        @DisplayName("retry com sucesso grava só ultimaSincronizacao, uma única vez")
         void retrySucessoGravaESalvaUmaVez() {
             TreinoPlanejado t = treino(StatusSincronizacao.ERRO_TEMPORARIO, 1, null);
             when(treinoPlanejadoRepository.findAllAguardandoRetryIntervalsIcu()).thenReturn(List.of(t));
@@ -231,10 +288,10 @@ class IntervalsIcuRetrySchedulerImplTest {
 
             scheduler.reprocessarPendentes();
 
-            ArgumentCaptor<IntegracaoExterna> captor = ArgumentCaptor.forClass(IntegracaoExterna.class);
-            verify(integracaoExternaRepository, times(1)).save(captor.capture());
-            assertThat(captor.getValue().getId()).isEqualTo(conexao.getId());
-            assertThat(conexao.getUltimaSincronizacao()).isNotNull();
+            // Só a coluna: um save da entidade carregada antes apagaria lastSyncError gravado no ciclo.
+            verify(integracaoExternaRepository, times(1))
+                    .atualizarUltimaSincronizacao(eq(conexao.getId()), eq(conexao.getTenantId()), any());
+            verify(integracaoExternaRepository, never()).save(any());
         }
 
         @Test
@@ -253,8 +310,8 @@ class IntervalsIcuRetrySchedulerImplTest {
 
             scheduler.reprocessarPendentes();
 
+            verify(integracaoExternaRepository, never()).atualizarUltimaSincronizacao(any(), any(), any());
             verify(integracaoExternaRepository, never()).save(any());
-            assertThat(conexao.getUltimaSincronizacao()).isNull();
         }
 
         @Test
@@ -273,7 +330,7 @@ class IntervalsIcuRetrySchedulerImplTest {
 
             scheduler.reprocessarPendentes();
 
-            verify(integracaoExternaRepository, times(1)).save(any());
+            verify(integracaoExternaRepository, times(1)).atualizarUltimaSincronizacao(any(), any(), any());
         }
     }
 

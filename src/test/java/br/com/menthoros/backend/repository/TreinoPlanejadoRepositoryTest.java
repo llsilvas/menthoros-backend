@@ -78,6 +78,35 @@ class TreinoPlanejadoRepositoryTest extends AbstractIntegrationTest {
     }
 
     @Test
+    @DisplayName("findAllAguardandoRetryIntervalsIcu exclui treino em revisão (add-reopened-plan-push-gate, D6)")
+    void retryExcluiTreinoEmRevisao() {
+        TreinoPlanejado emRevisao = salvarTreino(seedAtleta(), StatusSincronizacao.AGUARDANDO_RETRY);
+        emRevisao.setRevisaoPendente(true);
+        TreinoPlanejado livre = salvarTreino(seedAtleta(), StatusSincronizacao.AGUARDANDO_RETRY);
+        entityManager.flush();
+        entityManager.clear();
+
+        List<UUID> ids = treinoPlanejadoRepository.findAllAguardandoRetryIntervalsIcu().stream()
+                .map(TreinoPlanejado::getId).toList();
+
+        assertThat(ids).contains(livre.getId()).doesNotContain(emRevisao.getId());
+    }
+
+    @Test
+    @DisplayName("findAllAguardandoRetryIntervalsIcu traz o plano carregado: o scheduler lê o id fora de sessão (D6d)")
+    void retryTrazPlanoCarregado() {
+        Atleta atleta = seedAtleta();
+        TreinoPlanejado treino = salvarTreino(atleta, StatusSincronizacao.AGUARDANDO_RETRY);
+        entityManager.flush();
+        entityManager.clear();
+
+        TreinoPlanejado candidato = treinoPlanejadoRepository.findAllAguardandoRetryIntervalsIcu().stream()
+                .filter(t -> t.getId().equals(treino.getId())).findFirst().orElseThrow();
+
+        assertThat(org.hibernate.Hibernate.isInitialized(candidato.getPlanoSemanal())).isTrue();
+    }
+
+    @Test
     @DisplayName("findComRealizadoByAtletaAndPeriodoAteData exclui treinos planejados após dataFim")
     void findComRealizadoByAtletaAndPeriodoAteDataExcluiFuturos() {
         Atleta atleta = seedAtleta();

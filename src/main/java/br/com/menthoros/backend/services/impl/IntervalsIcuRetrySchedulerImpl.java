@@ -16,9 +16,11 @@ import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -50,6 +52,7 @@ public class IntervalsIcuRetrySchedulerImpl {
     private final IntervalsIcuPushProcessor pushProcessor;
     private final TreinoPlanejadoRepository treinoPlanejadoRepository;
     private final IntegracaoExternaRepository integracaoExternaRepository;
+    private final IntervalsIcuPushListener pushListener;
 
     /**
      * Varre e reprocessa treinos planejados nos estados de retry do push intervals.icu.
@@ -61,8 +64,8 @@ public class IntervalsIcuRetrySchedulerImpl {
      * {@link TreinoPlanejado} em TXs próprias e curtas do processor — este método NÃO abre
      * transação de lote (CA1 do hardening): claim perdido em um treino não arrasta os demais.
      * Ao final do ciclo, toda {@link IntegracaoExterna} com ao menos um retry
-     * {@code PROCESSADO_SUCESSO} tem {@link IntegracaoExterna#setUltimaSincronizacao(Instant)}
-     * gravado e é salva exatamente uma vez, mesmo com múltiplos treinos bem-sucedidos da mesma
+     * {@code PROCESSADO_SUCESSO} tem {@code ultimaSincronizacao}
+     * atualizado exatamente uma vez, mesmo com múltiplos treinos bem-sucedidos da mesma
      * conexão no ciclo (CA3 do hardening).
      * <p><b>Tenant-aware:</b> YES — job de sistema sem contexto de requisição HTTP; cada treino usa
      * o próprio {@code tenantId} ({@code treino.getTenantId()}) nas operações, nunca
@@ -75,10 +78,11 @@ public class IntervalsIcuRetrySchedulerImpl {
         log.info("Retry intervals.icu: {} treinos candidatos a reprocessamento", candidatos.size());
 
         Map<UUID, IntegracaoExterna> conexoesComSucesso = new HashMap<>();
+        Set<UUID> planosReprocessados = new HashSet<>();
         int processados = 0;
         for (TreinoPlanejado treino : candidatos) {
             try {
-                if (processarRetry(treino, conexoesComSucesso)) {
+                if (processarRetry(treino, conexoesComSucesso, planosReprocessados)) {
                     processados++;
                 }
             } catch (Exception e) {
@@ -94,8 +98,14 @@ public class IntervalsIcuRetrySchedulerImpl {
      * @return true se o treino chegou a ser processado (push tentado via
      *         {@link IntervalsIcuPushProcessor}), false se pulado sem mutação de estado.
      */
-    private boolean processarRetry(TreinoPlanejado treino, Map<UUID, IntegracaoExterna> conexoesComSucesso) {
+    private boolean processarRetry(TreinoPlanejado treino, Map<UUID, IntegracaoExterna> conexoesComSucesso,
+                                   Set<UUID> planosReprocessados) {
         UUID treinoId = treino.getId();
+
+        // O lote do plano já passou por este treino neste ciclo; o snapshot da lista está velho.
+        if (treino.getPlanoSemanal() != null && planosReprocessados.contains(treino.getPlanoSemanal().getId())) {
+            return false;
+        }
 
         // Limite de tentativas já esgotado finaliza como estado final sem nova chamada de rede —
         // independente da janela de retry ter passado ou não.
@@ -129,11 +139,19 @@ public class IntervalsIcuRetrySchedulerImpl {
         if (resultado.tipo() == ProcessamentoResultado.PROCESSADO_SUCESSO) {
             conexoesComSucesso.putIfAbsent(conexao.getId(), conexao);
         }
+        // D6d: o claim resetou o vínculo de um treino que virou não exportável (ex.: revisão aprovada
+        // como DESCANSO) e o evento antigo ficou no dispositivo. Só o listener reconcilia órfãos —
+        // com os treinos em revisão no conjunto e a janela da semana inteira (data movida inclusa).
+        if (resultado.tipo() == ProcessamentoResultado.NAO_EXPORTAVEL && resultado.vinculoRemovido()) {
+            UUID planoId = treino.getPlanoSemanal().getId();
+            planosReprocessados.add(planoId);
+            pushListener.reprocessarPlano(planoId, atletaId, tenantId);
+        }
         return true;
     }
 
     /**
-     * Grava {@code ultimaSincronizacao} e salva, uma única vez por conexão, todas as conexões que
+     * Grava só a coluna {@code ultimaSincronizacao}, uma única vez por conexão, em todas as que
      * tiveram ao menos um retry bem-sucedido no ciclo (CA3 do hardening) — o mesmo instante é usado
      * para todas, refletindo que pertencem ao mesmo ciclo do scheduler.
      */
@@ -143,8 +161,9 @@ public class IntervalsIcuRetrySchedulerImpl {
         }
         Instant agora = Instant.now();
         for (IntegracaoExterna conexao : conexoesComSucesso.values()) {
-            conexao.setUltimaSincronizacao(agora);
-            integracaoExternaRepository.save(conexao);
+            // Sem save da entidade: a instância é anterior ao reprocessamento de plano do ciclo e
+            // apagaria o lastSyncError que ele gravou.
+            integracaoExternaRepository.atualizarUltimaSincronizacao(conexao.getId(), conexao.getTenantId(), agora);
         }
     }
 
