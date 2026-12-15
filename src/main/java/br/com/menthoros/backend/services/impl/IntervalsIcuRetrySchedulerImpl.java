@@ -64,8 +64,8 @@ public class IntervalsIcuRetrySchedulerImpl {
      * {@link TreinoPlanejado} em TXs próprias e curtas do processor — este método NÃO abre
      * transação de lote (CA1 do hardening): claim perdido em um treino não arrasta os demais.
      * Ao final do ciclo, toda {@link IntegracaoExterna} com ao menos um retry
-     * {@code PROCESSADO_SUCESSO} tem {@link IntegracaoExterna#setUltimaSincronizacao(Instant)}
-     * gravado e é salva exatamente uma vez, mesmo com múltiplos treinos bem-sucedidos da mesma
+     * {@code PROCESSADO_SUCESSO} tem {@code ultimaSincronizacao}
+     * atualizado exatamente uma vez, mesmo com múltiplos treinos bem-sucedidos da mesma
      * conexão no ciclo (CA3 do hardening).
      * <p><b>Tenant-aware:</b> YES — job de sistema sem contexto de requisição HTTP; cada treino usa
      * o próprio {@code tenantId} ({@code treino.getTenantId()}) nas operações, nunca
@@ -151,7 +151,7 @@ public class IntervalsIcuRetrySchedulerImpl {
     }
 
     /**
-     * Grava {@code ultimaSincronizacao} e salva, uma única vez por conexão, todas as conexões que
+     * Grava só a coluna {@code ultimaSincronizacao}, uma única vez por conexão, em todas as que
      * tiveram ao menos um retry bem-sucedido no ciclo (CA3 do hardening) — o mesmo instante é usado
      * para todas, refletindo que pertencem ao mesmo ciclo do scheduler.
      */
@@ -161,8 +161,9 @@ public class IntervalsIcuRetrySchedulerImpl {
         }
         Instant agora = Instant.now();
         for (IntegracaoExterna conexao : conexoesComSucesso.values()) {
-            conexao.setUltimaSincronizacao(agora);
-            integracaoExternaRepository.save(conexao);
+            // Sem save da entidade: a instância é anterior ao reprocessamento de plano do ciclo e
+            // apagaria o lastSyncError que ele gravou.
+            integracaoExternaRepository.atualizarUltimaSincronizacao(conexao.getId(), conexao.getTenantId(), agora);
         }
     }
 

@@ -17,7 +17,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -31,6 +30,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -277,7 +277,7 @@ class IntervalsIcuRetrySchedulerImplTest {
     class UltimaSincronizacaoNoRetry {
 
         @Test
-        @DisplayName("retry com sucesso grava ultimaSincronizacao e salva a conexão exatamente uma vez")
+        @DisplayName("retry com sucesso grava só ultimaSincronizacao, uma única vez")
         void retrySucessoGravaESalvaUmaVez() {
             TreinoPlanejado t = treino(StatusSincronizacao.ERRO_TEMPORARIO, 1, null);
             when(treinoPlanejadoRepository.findAllAguardandoRetryIntervalsIcu()).thenReturn(List.of(t));
@@ -288,10 +288,10 @@ class IntervalsIcuRetrySchedulerImplTest {
 
             scheduler.reprocessarPendentes();
 
-            ArgumentCaptor<IntegracaoExterna> captor = ArgumentCaptor.forClass(IntegracaoExterna.class);
-            verify(integracaoExternaRepository, times(1)).save(captor.capture());
-            assertThat(captor.getValue().getId()).isEqualTo(conexao.getId());
-            assertThat(conexao.getUltimaSincronizacao()).isNotNull();
+            // Só a coluna: um save da entidade carregada antes apagaria lastSyncError gravado no ciclo.
+            verify(integracaoExternaRepository, times(1))
+                    .atualizarUltimaSincronizacao(eq(conexao.getId()), eq(conexao.getTenantId()), any());
+            verify(integracaoExternaRepository, never()).save(any());
         }
 
         @Test
@@ -310,8 +310,8 @@ class IntervalsIcuRetrySchedulerImplTest {
 
             scheduler.reprocessarPendentes();
 
+            verify(integracaoExternaRepository, never()).atualizarUltimaSincronizacao(any(), any(), any());
             verify(integracaoExternaRepository, never()).save(any());
-            assertThat(conexao.getUltimaSincronizacao()).isNull();
         }
 
         @Test
@@ -330,7 +330,7 @@ class IntervalsIcuRetrySchedulerImplTest {
 
             scheduler.reprocessarPendentes();
 
-            verify(integracaoExternaRepository, times(1)).save(any());
+            verify(integracaoExternaRepository, times(1)).atualizarUltimaSincronizacao(any(), any(), any());
         }
     }
 

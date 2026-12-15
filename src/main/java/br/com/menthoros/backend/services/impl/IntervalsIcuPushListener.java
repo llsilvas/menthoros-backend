@@ -114,6 +114,7 @@ public class IntervalsIcuPushListener {
                 processarTreino(treinoOrigem, tenantId, conexao, externalIdsAtuais, idsArmazenadosAtuais, lote);
             } catch (Exception e) {
                 // Regra 6: erro em um treino não pode abortar o processamento dos demais.
+                lote.falhas++;
                 log.error("Erro inesperado ao processar push do treino {}: {}",
                         treinoOrigem.getId(), e.getMessage(), e);
             }
@@ -132,12 +133,13 @@ public class IntervalsIcuPushListener {
             integracaoExternaRepository.save(conexao);
         }
 
+        // Treino que falhou ficou fora dos conjuntos: reconciliar apagaria o evento válido dele.
         // D6e: com outro envio no ar, ele pode ter criado um workout cujo id ainda não está gravado —
         // o Garmin reconcilia só pelos ids armazenados e o apagaria. Adiar um órfão custa menos
         // que apagar um treino válido; ele sai na próxima reconciliação do plano.
-        if (lote.claimsPerdidos > 0) {
-            log.info("Reconciliação de órfãos adiada para o plano {}: {} treino(s) com envio em andamento",
-                    planoId, lote.claimsPerdidos);
+        if (lote.claimsPerdidos > 0 || lote.falhas > 0) {
+            log.warn("Reconciliação de órfãos adiada para o plano {}: {} treino(s) com envio em andamento, {} com falha",
+                    planoId, lote.claimsPerdidos, lote.falhas);
         } else {
             workoutChannel.removerOrfaos(conexao, plano.getSemanaInicio(), plano.getSemanaFim(),
                     externalIdsAtuais, idsArmazenadosAtuais);
@@ -221,6 +223,7 @@ public class IntervalsIcuPushListener {
         private boolean autenticacaoFalhou;
         private boolean algumPushComSucesso;
         private int claimsPerdidos;
+        private int falhas;
         private int criados;
         private Long ultimoEventoCriado;
         private String ultimoExternalIdCanonico;

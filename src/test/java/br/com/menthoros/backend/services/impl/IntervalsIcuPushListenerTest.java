@@ -399,10 +399,8 @@ class IntervalsIcuPushListenerTest {
             verify(pushProcessor).processar(t1.getId(), tenantId, conexao);
             verify(pushProcessor).processar(t2.getId(), tenantId, conexao);
 
-            @SuppressWarnings("unchecked")
-            ArgumentCaptor<Set<String>> setCaptor = ArgumentCaptor.forClass(Set.class);
-            verify(workoutChannel).removerOrfaos(any(), any(), any(), setCaptor.capture(), any());
-            assertThat(setCaptor.getValue()).containsExactly(canonico(t2.getId()));
+            // O treino que falhou ficou fora dos conjuntos: reconciliar apagaria o evento válido dele.
+            verify(workoutChannel, never()).removerOrfaos(any(), any(), any(), any(), any());
         }
 
         @Test
