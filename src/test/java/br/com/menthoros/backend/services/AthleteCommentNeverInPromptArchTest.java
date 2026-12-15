@@ -34,6 +34,7 @@ class AthleteCommentNeverInPromptArchTest {
     static final ArchRule promptNaoLeComentarioNemEvidencias =
             noClasses().that().haveSimpleNameEndingWith("PromptDataBuilder")
                     .or().haveSimpleNameEndingWith("PromptBuilder")
+                    .or().haveSimpleNameEndingWith("PromptReader")
                     .or().resideInAPackage("..services.prompt..")
                     .or(USA_SPRING_AI)
                     .should().callMethod(TreinoRealizado.class, "getFeedbackAtleta")
