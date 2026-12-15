@@ -62,6 +62,10 @@ public class PlanoSemanal {
     @Column(name = "volume_alvo_km", precision = 10, scale = 3)
     private BigDecimal volumeAlvoKm;
 
+    // CSV de datas ISO dos dias de origem em revisão; a aprovação zera (add-reopened-plan-derived-views, D1).
+    @Column(name = "dias_origem_revisao", length = 100)
+    private String diasOrigemRevisao;
+
     @Column(name = "tsb_inicio", precision = 10, scale = 3)
     private BigDecimal tsbInicio;
 

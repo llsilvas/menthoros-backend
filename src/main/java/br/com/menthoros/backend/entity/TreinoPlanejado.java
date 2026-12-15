@@ -10,6 +10,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.Duration;
 import java.time.Instant;
@@ -84,6 +85,13 @@ public class TreinoPlanejado extends TreinoBase{
     // Escrita do treinador em plano reaberto liga; só a aprovação desliga (add-reopened-plan-workout-freeze, D1-D3).
     @Column(name = "revisao_pendente", nullable = false)
     private boolean revisaoPendente = false;
+
+    // Aprovado capturado antes da primeira escrita oculta na reabertura; a aprovação zera (add-reopened-plan-derived-views, D1).
+    @Column(name = "data_origem_revisao")
+    private LocalDate dataOrigemRevisao;
+
+    @Column(name = "distancia_aprovada_km", precision = 10, scale = 3)
+    private BigDecimal distanciaAprovadaKm;
 
     @OneToMany(mappedBy = "treinoPlanejado", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @OrderBy("ordem ASC")
