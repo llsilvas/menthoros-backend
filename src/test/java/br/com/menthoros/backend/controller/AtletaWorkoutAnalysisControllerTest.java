@@ -66,7 +66,7 @@ class AtletaWorkoutAnalysisControllerTest {
                         "Capriche no sono.",
                         new AthleteWorkoutAnalysisOutputDto.Executado(58L, new BigDecimal("11.2"), 7, null, null),
                         new AthleteWorkoutAnalysisOutputDto.Planejado(61L, new BigDecimal("11.0"), 6),
-                        WorkoutPlanVerdict.DENTRO_DO_PLANO)));
+                        WorkoutPlanVerdict.DENTRO_DO_PLANO, null)));
 
         mockMvc.perform(get("/api/v1/atletas/me/realizados/{id}/analise", treinoId))
                 .andExpect(status().isOk())
@@ -87,7 +87,7 @@ class AtletaWorkoutAnalysisControllerTest {
                 new AthleteWorkoutAnalysisOutputDto(AnaliseStatus.PENDING, null,
                         null, null, null, null,
                         new AthleteWorkoutAnalysisOutputDto.Executado(58L, new BigDecimal("11.2"), 7, null, null),
-                        null, null)));
+                        null, null, null)));
 
         mockMvc.perform(get("/api/v1/atletas/me/realizados/{id}/analise", treinoId))
                 .andExpect(status().isOk())
