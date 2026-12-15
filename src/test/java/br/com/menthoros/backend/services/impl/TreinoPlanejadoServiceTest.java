@@ -1958,6 +1958,21 @@ class TreinoPlanejadoServiceTest {
         }
 
         @Test
+        @DisplayName("3.2: edição que reduz a distância usa a variação líquida e um clamp só (planejado 5, 20 → 10 dá zero)")
+        void variacaoLiquidaComClampUnico() {
+            plano.setVolumePlanejadoKm(BigDecimal.valueOf(5));
+            TreinoPlanejado treino = criarTreino(plano);
+            treino.setDistanciaKm(BigDecimal.valueOf(20));
+            plano.getTreinosPlanejados().add(treino);
+            stubEdicao(treino);
+
+            service.editarTreino(planoId, treinoId, patchDistancia(10));
+
+            assertThat(plano.getVolumePlanejadoKm()).isEqualByComparingTo("0");
+            assertThat(plano.getVolumeAlvoKm()).isEqualByComparingTo("0");
+        }
+
+        @Test
         @DisplayName("adicionar treino com distância só nas etapas soma as etapas ao volume")
         void adicionarSomaEtapas() {
             stubPlanoFound(plano);

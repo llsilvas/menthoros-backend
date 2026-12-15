@@ -187,7 +187,7 @@ public class ProvaNoPlanoService {
         novo.setDataTreino(prova.getDataProva());
         treinos.add(novo);
 
-        plano.setVolumePlanejadoKm(calcularVolumeTotalPlanejado(treinos));
+        atualizarVolume(plano, treinos);
 
         if (plano.getReviewStatus() == PlanoReviewStatus.APROVADO) {
             planoReviewService.reabrirRevisao(plano, MotivoReaberturaRevisao.PROVA_INSERIDA, tenantId);
@@ -247,7 +247,7 @@ public class ProvaNoPlanoService {
         }
 
         treinos.remove(vinculado.get());
-        plano.setVolumePlanejadoKm(calcularVolumeTotalPlanejado(treinos));
+        atualizarVolume(plano, treinos);
 
         if (plano.getReviewStatus() == PlanoReviewStatus.APROVADO) {
             planoReviewService.reabrirRevisao(plano, MotivoReaberturaRevisao.PROVA_REMOVIDA, tenantId);
@@ -305,7 +305,7 @@ public class ProvaNoPlanoService {
         treino.setDuracaoMin(treinoMapper.stringToDuration(atualizado.duracaoMin()));
         treino.setDistanciaKm(atualizado.distanciaKm() != null ? BigDecimal.valueOf(atualizado.distanciaKm()) : null);
 
-        plano.setVolumePlanejadoKm(calcularVolumeTotalPlanejado(treinos));
+        atualizarVolume(plano, treinos);
         planoSemanalRepository.save(plano);
 
         log.info("Treino PROVA da prova {} atualizado sem reabrir revisão (plano {})", prova.getId(), plano.getId());
@@ -327,6 +327,13 @@ public class ProvaNoPlanoService {
                 .distinct()
                 .sorted()
                 .forEach(data -> planoSemanalRepository.findSemanaAbertaParaProva(atletaId, tenantId, data));
+    }
+
+    /** O alvo acompanha o planejado, como na geração (add-reopened-plan-derived-views, D2). */
+    private void atualizarVolume(PlanoSemanal plano, List<TreinoPlanejado> treinos) {
+        BigDecimal total = calcularVolumeTotalPlanejado(treinos);
+        plano.setVolumePlanejadoKm(total);
+        plano.setVolumeAlvoKm(total);
     }
 
     private BigDecimal calcularVolumeTotalPlanejado(List<TreinoPlanejado> treinos) {

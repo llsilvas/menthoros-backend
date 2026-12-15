@@ -95,7 +95,7 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
         marcarRevisaoSePlanoReaberto(plano, treino);
 
         TreinoPlanejado salvo = treinoPlanejadoRepository.save(treino);
-        ajustarVolumePlano(plano, salvo.distanciaEfetivaKm(), true);
+        ajustarVolumePlano(plano, salvo.distanciaEfetivaKm());
         removerDescansoDoDia(plano, diaSemana);
         planoSemanalRepository.save(plano);
         TreinoPlanejadoOutputDto output = treinoMapper.toOutputDto(salvo);
@@ -182,8 +182,7 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
 
         BigDecimal distanciaEfetivaNova = treino.distanciaEfetivaKm();
         if (distanciaEfetivaAnterior.compareTo(distanciaEfetivaNova) != 0) {
-            ajustarVolumePlano(plano, distanciaEfetivaAnterior, false);
-            ajustarVolumePlano(plano, distanciaEfetivaNova, true);
+            ajustarVolumePlano(plano, distanciaEfetivaNova.subtract(distanciaEfetivaAnterior));
             planoSemanalRepository.save(plano);
         }
 
@@ -227,7 +226,7 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
         if (plano.getTreinosPlanejados() != null) {
             plano.getTreinosPlanejados().removeIf(t -> treinoId.equals(t.getId()));
         }
-        ajustarVolumePlano(plano, treinoPlanejado.distanciaEfetivaKm(), false);
+        ajustarVolumePlano(plano, treinoPlanejado.distanciaEfetivaKm().negate());
         avisarSeDiaFicouSemPrescricao(plano, treinoPlanejado.getDiaSemana(), treinoPlanejado.getId(), tenantId);
         planoSemanalRepository.save(plano);
 
@@ -255,15 +254,14 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
         meterRegistry.counter(METRICA_REVISAO_MARCADA).increment();
     }
 
-    private void ajustarVolumePlano(PlanoSemanal plano, BigDecimal distanciaKm, boolean adicionar) {
-        if (distanciaKm == null || distanciaKm.compareTo(BigDecimal.ZERO) == 0) {
+    /** Variação líquida em uma chamada só: o clamp em zero vale uma vez sobre o resultado (D2). */
+    private void ajustarVolumePlano(PlanoSemanal plano, BigDecimal variacaoKm) {
+        if (variacaoKm.signum() == 0) {
             return;
         }
         BigDecimal volumeAtual = plano.getVolumePlanejadoKm() != null
                 ? plano.getVolumePlanejadoKm() : BigDecimal.ZERO;
-        BigDecimal novoVolume = adicionar
-                ? volumeAtual.add(distanciaKm)
-                : volumeAtual.subtract(distanciaKm).max(BigDecimal.ZERO);
+        BigDecimal novoVolume = volumeAtual.add(variacaoKm).max(BigDecimal.ZERO);
         plano.setVolumePlanejadoKm(novoVolume);
         plano.setVolumeAlvoKm(novoVolume);
     }

@@ -87,6 +87,24 @@ class ProvaNoPlanoServiceAtualizarVinculadoTest {
         }
 
         @Test
+        @DisplayName("D2: a atualização do treino vinculado grava o alvo igual ao planejado")
+        void atualizacaoGravaAlvoIgualAoPlanejado() {
+            Atleta atleta = atletaComAssessoria();
+            LocalDate dataProva = LocalDate.now().plusDays(3);
+            Prova prova = provaCom(atleta, dataProva, "Prova", Duration.ofHours(2));
+            TreinoPlanejado vinculado = treinoVinculado(prova, dataProva, TreinoExecucaoStatus.PENDENTE);
+            PlanoSemanal plano = planoCom(atleta, PlanoReviewStatus.APROVADO, vinculado);
+            plano.setVolumeAlvoKm(BigDecimal.valueOf(99));
+            when(planoSemanalRepository.findSemanaAbertaParaProva(atleta.getId(), tenantId, dataProva))
+                    .thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.save(plano)).thenReturn(plano);
+
+            service.atualizarTreinoVinculado(prova);
+
+            assertThat(plano.getVolumeAlvoKm()).isEqualByComparingTo(plano.getVolumePlanejadoKm());
+        }
+
+        @Test
         @DisplayName("N7i: em plano reaberto, o treino vinculado atualizado pela prova não entra em revisão")
         void planoReabertoNaoMarca() {
             Atleta atleta = atletaComAssessoria();

@@ -90,6 +90,23 @@ class ProvaNoPlanoServiceAplicarTest {
         }
 
         @Test
+        @DisplayName("D2: a inserção grava o alvo igual ao planejado, inclusive corrigindo alvo antigo diferente")
+        void insercaoGravaAlvoIgualAoPlanejado() {
+            Atleta atleta = atletaComAssessoria();
+            Prova prova = provaCom(atleta, LocalDate.now().plusDays(3), BigDecimal.valueOf(10.0));
+            TreinoPlanejado longoNoDia = treinoPendente(prova.getDataProva(), TipoTreino.LONGO, 15.0);
+            PlanoSemanal plano = planoCom(atleta, PlanoReviewStatus.APROVADO, PlanoStatus.EM_ANDAMENTO, longoNoDia);
+            plano.setVolumeAlvoKm(BigDecimal.valueOf(99));
+            when(planoSemanalRepository.findSemanaAbertaParaProva(atleta.getId(), tenantId, prova.getDataProva()))
+                    .thenReturn(Optional.of(plano));
+
+            service.aplicarProvaEmSemanaExistente(prova);
+
+            assertThat(plano.getVolumeAlvoKm()).isEqualByComparingTo(plano.getVolumePlanejadoKm());
+            assertThat(plano.getVolumeAlvoKm()).isEqualByComparingTo(BigDecimal.valueOf(10.0));
+        }
+
+        @Test
         @DisplayName("semana AGUARDANDO_REVISAO nunca aprovada: substitui sem mudar o status")
         void semanaAguardandoNuncaAprovadaSubstituiSemMudarStatus() {
             Atleta atleta = atletaComAssessoria();
