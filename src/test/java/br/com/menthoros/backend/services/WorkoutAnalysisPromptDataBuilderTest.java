@@ -30,6 +30,7 @@ import static org.mockito.Mockito.when;
 class WorkoutAnalysisPromptDataBuilderTest {
 
     @Mock private PlanoMetadadosRepository planoMetadadosRepository;
+    @Mock private br.com.menthoros.backend.repository.TreinoRealizadoRepository treinoRealizadoRepository;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private WorkoutAnalysisPromptDataBuilder builder;
@@ -38,7 +39,8 @@ class WorkoutAnalysisPromptDataBuilderTest {
     void setUp() {
         // lenient pontual: o teste sem atleta não consulta metadados — strict no resto.
         lenient().when(planoMetadadosRepository.findByAtletaId(any())).thenReturn(Optional.empty());
-        builder = new WorkoutAnalysisPromptDataBuilder(planoMetadadosRepository, objectMapper);
+        builder = new WorkoutAnalysisPromptDataBuilder(planoMetadadosRepository, objectMapper,
+                new PlannedWorkoutPromptReader(treinoRealizadoRepository));
     }
 
     private TreinoRealizado treinoComEtapas() {
@@ -57,6 +59,10 @@ class WorkoutAnalysisPromptDataBuilderTest {
         planejado.setEtapas(List.of(etapa));
 
         TreinoRealizado treino = new TreinoRealizado();
+        treino.setId(UUID.randomUUID());
+        treino.setTenantId(UUID.randomUUID());
+        lenient().when(treinoRealizadoRepository.findByIdAndTenantId(treino.getId(), treino.getTenantId()))
+                .thenReturn(Optional.of(treino));
         treino.setDataTreino(LocalDate.now());
         treino.setPercepcaoEsforco(7);
         treino.setDuracaoMin(Duration.ofMinutes(58));
@@ -112,6 +118,19 @@ class WorkoutAnalysisPromptDataBuilderTest {
         assertFalse(json.contains("texto livre do treino"));
         assertFalse(json.contains("Trote leve"));
         assertFalse(json.contains("comentário livre da etapa"));
+    }
+
+    @Test
+    void planejado_em_revisao_nao_aparece_no_prompt() throws Exception {
+        TreinoRealizado treino = treinoComEtapas();
+        treino.getTreinoPlanejado().setRevisaoPendente(true);
+
+        String json = builder.build(treino);
+
+        assertTrue(objectMapper.readTree(json).at("/planned").isEmpty());
+        assertFalse(json.contains("11.0"));
+        assertFalse(json.contains("AQUECIMENTO\",\"duration_min\":15"));
+        assertEquals(58, objectMapper.readTree(json).at("/actual/duration_min").asInt());
     }
 
     @Test

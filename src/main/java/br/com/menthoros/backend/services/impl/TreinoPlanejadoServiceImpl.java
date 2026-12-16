@@ -95,7 +95,7 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
         marcarRevisaoSePlanoReaberto(plano, treino);
 
         TreinoPlanejado salvo = treinoPlanejadoRepository.save(treino);
-        ajustarVolumePlano(plano, salvo.getDistanciaKm(), true);
+        ajustarVolumePlano(plano, salvo.distanciaEfetivaKm());
         removerDescansoDoDia(plano, diaSemana);
         planoSemanalRepository.save(plano);
         TreinoPlanejadoOutputDto output = treinoMapper.toOutputDto(salvo);
@@ -151,10 +151,15 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
         if (novaData != null) {
             validarDataDentroDoPlano(plano, novaData);
         }
+        // Antes de qualquer mutação (D1): o aprovado é o que o atleta vê até a aprovação.
+        if (plano.isReaberto() && !treino.isRevisaoPendente()) {
+            treino.capturarAprovado();
+        }
         String snapshotAntes = planoAprovado
                 ? postApprovalEditCoordinator.checkBeforePatch(plano, treino, novaData) : null;
 
         BigDecimal distanciaAnterior = treino.getDistanciaKm();
+        BigDecimal distanciaEfetivaAnterior = treino.distanciaEfetivaKm();
         Duration duracaoAnterior = treino.getDuracaoMin();
 
         if (novaData != null) {
@@ -175,13 +180,9 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
 
         TreinoPlanejado salvo = treinoPlanejadoRepository.save(treino);
 
-        BigDecimal distanciaNova = treino.getDistanciaKm();
-        boolean distanciaMudou = distanciaAnterior == null
-                ? distanciaNova != null
-                : distanciaNova == null || distanciaAnterior.compareTo(distanciaNova) != 0;
-        if (distanciaMudou) {
-            ajustarVolumePlano(plano, distanciaAnterior, false);
-            ajustarVolumePlano(plano, distanciaNova, true);
+        BigDecimal distanciaEfetivaNova = treino.distanciaEfetivaKm();
+        if (distanciaEfetivaAnterior.compareTo(distanciaEfetivaNova) != 0) {
+            ajustarVolumePlano(plano, distanciaEfetivaNova.subtract(distanciaEfetivaAnterior));
             planoSemanalRepository.save(plano);
         }
 
@@ -225,7 +226,7 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
         if (plano.getTreinosPlanejados() != null) {
             plano.getTreinosPlanejados().removeIf(t -> treinoId.equals(t.getId()));
         }
-        ajustarVolumePlano(plano, treinoPlanejado.getDistanciaKm(), false);
+        ajustarVolumePlano(plano, treinoPlanejado.distanciaEfetivaKm().negate());
         avisarSeDiaFicouSemPrescricao(plano, treinoPlanejado.getDiaSemana(), treinoPlanejado.getId(), tenantId);
         planoSemanalRepository.save(plano);
 
@@ -247,18 +248,20 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
             return;
         }
         treino.setRevisaoPendente(true);
+        if (treino.getDataOrigemRevisao() != null) {
+            plano.registrarDiaOrigemRevisao(treino.getDataOrigemRevisao());
+        }
         meterRegistry.counter(METRICA_REVISAO_MARCADA).increment();
     }
 
-    private void ajustarVolumePlano(PlanoSemanal plano, BigDecimal distanciaKm, boolean adicionar) {
-        if (distanciaKm == null || distanciaKm.compareTo(BigDecimal.ZERO) == 0) {
+    /** Variação líquida em uma chamada só: o clamp em zero vale uma vez sobre o resultado (D2). */
+    private void ajustarVolumePlano(PlanoSemanal plano, BigDecimal variacaoKm) {
+        if (variacaoKm.signum() == 0) {
             return;
         }
         BigDecimal volumeAtual = plano.getVolumePlanejadoKm() != null
                 ? plano.getVolumePlanejadoKm() : BigDecimal.ZERO;
-        BigDecimal novoVolume = adicionar
-                ? volumeAtual.add(distanciaKm)
-                : volumeAtual.subtract(distanciaKm).max(BigDecimal.ZERO);
+        BigDecimal novoVolume = volumeAtual.add(variacaoKm).max(BigDecimal.ZERO);
         plano.setVolumePlanejadoKm(novoVolume);
         plano.setVolumeAlvoKm(novoVolume);
     }

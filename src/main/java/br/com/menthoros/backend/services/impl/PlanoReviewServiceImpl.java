@@ -378,13 +378,14 @@ public class PlanoReviewServiceImpl implements PlanoReviewService {
      * persistência com o valor velho.
      */
     private void publicarTreinosEmRevisao(PlanoSemanal plano) {
+        plano.setDiasOrigemRevisao(null);
         if (plano.getTreinosPlanejados() == null) {
             return;
         }
+        // Todos os treinos, não só os marcados: um treino capturado e depois não marcado também carrega valores.
         for (TreinoPlanejado treino : plano.getTreinosPlanejados()) {
-            if (treino.isRevisaoPendente()) {
-                treino.setRevisaoPendente(false);
-            }
+            treino.setRevisaoPendente(false);
+            treino.limparCaptura();
         }
     }
 

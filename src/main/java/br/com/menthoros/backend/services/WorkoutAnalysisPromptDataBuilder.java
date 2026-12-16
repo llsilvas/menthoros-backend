@@ -1,9 +1,7 @@
 package br.com.menthoros.backend.services;
 
 import br.com.menthoros.backend.entity.EtapaRealizada;
-import br.com.menthoros.backend.entity.EtapaTreino;
 import br.com.menthoros.backend.entity.PlanoMetaDados;
-import br.com.menthoros.backend.entity.TreinoPlanejado;
 import br.com.menthoros.backend.entity.TreinoRealizado;
 import br.com.menthoros.backend.repository.PlanoMetadadosRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -36,6 +34,7 @@ public class WorkoutAnalysisPromptDataBuilder {
 
     private final PlanoMetadadosRepository planoMetadadosRepository;
     private final ObjectMapper objectMapper;
+    private final PlannedWorkoutPromptReader plannedReader;
 
     /**
      * Idempotent: YES — mesma entrada, mesmo JSON.
@@ -45,18 +44,9 @@ public class WorkoutAnalysisPromptDataBuilder {
     public String build(TreinoRealizado treino) {
         Map<String, Object> data = new HashMap<>();
 
-        Map<String, Object> planned = new HashMap<>();
-        TreinoPlanejado planejado = treino.getTreinoPlanejado();
-        if (planejado != null) {
-            planned.put("type", planejado.getTipoTreino());
-            planned.put("distance_km", planejado.getDistanciaKm());
-            planned.put("expected_rpe", planejado.getPercepcaoEsforcoEsperada());
-            putMinutos(planned, "duration_min", planejado.getDuracaoMin());
-            List<EtapaTreino> etapas = planejado.getEtapas();
-            if (etapas != null && !etapas.isEmpty()) {
-                planned.put("steps", etapas.stream().map(this::plannedStep).toList());
-            }
-        }
+        // Bloco lido em transação própria e consistente; vazio quando o planejado está em revisão (D3).
+        Map<String, Object> planned = treino.getId() != null
+                ? plannedReader.ler(treino.getId(), treino.getTenantId()) : new HashMap<>();
 
         Map<String, Object> actual = new HashMap<>();
         actual.put("distance_km", treino.getDistanciaKm());
@@ -90,18 +80,6 @@ public class WorkoutAnalysisPromptDataBuilder {
         }
     }
 
-    private Map<String, Object> plannedStep(EtapaTreino e) {
-        Map<String, Object> step = new HashMap<>();
-        step.put("order", e.getOrdem());
-        step.put("type", e.getTipoEtapa());
-        step.put("duration_min", e.getDuracaoMin());
-        step.put("distance_km", e.getDistanciaKm());
-        step.put("hr_target", e.getFcAlvoEtapa());
-        step.put("pace_target", e.getRitmoAlvo());
-        step.put("repetitions", e.getRepeticoes());
-        return step;
-    }
-
     private Map<String, Object> actualStep(EtapaRealizada e) {
         Map<String, Object> step = new HashMap<>();
         step.put("order", e.getOrdem());
@@ -116,7 +94,7 @@ public class WorkoutAnalysisPromptDataBuilder {
         return step;
     }
 
-    private static void putMinutos(Map<String, Object> map, String key, Duration duration) {
+    static void putMinutos(Map<String, Object> map, String key, Duration duration) {
         if (duration != null) {
             map.put(key, duration.toMinutes());
         }

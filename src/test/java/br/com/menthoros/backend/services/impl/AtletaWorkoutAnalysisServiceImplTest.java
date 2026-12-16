@@ -246,6 +246,71 @@ class AtletaWorkoutAnalysisServiceImplTest {
         });
     }
 
+    private TreinoPlanejado planejadoEmRevisao(TreinoRealizado tr, boolean emRevisao) {
+        TreinoPlanejado planejado = new TreinoPlanejado();
+        planejado.setDuracaoMin(Duration.ofMinutes(45));
+        planejado.setDistanciaKm(new BigDecimal("30.0"));
+        planejado.setPercepcaoEsforcoEsperada(7);
+        planejado.setRevisaoPendente(emRevisao);
+        tr.setTreinoPlanejado(planejado);
+        return planejado;
+    }
+
+    @Test
+    @DisplayName("N7l: PENDING com planejado em revisão não traz comparação nem veredito e avisa")
+    void pendingComPlanejadoEmRevisaoOmiteAPrescricao() {
+        TreinoRealizado tr = realizado();
+        planejadoEmRevisao(tr, true);
+        when(analiseRepository.findByTreinoRealizadoIdAndTenantId(treinoId, tenantId))
+                .thenReturn(Optional.empty());
+
+        Optional<AthleteWorkoutAnalysisOutputDto> result = service.buscarAnalise(atletaId, treinoId);
+
+        assertThat(result).hasValueSatisfying(dto -> {
+            assertThat(dto.planejado()).isNull();
+            assertThat(dto.veredito()).isNull();
+            assertThat(dto.prescricaoEmRevisao()).isTrue();
+            assertThat(dto.executado().duracaoMin()).isEqualTo(58L);
+        });
+    }
+
+    @Test
+    @DisplayName("N7l: COMPLETED com planejado em revisão não traz comparação nem veredito e avisa")
+    void completedComPlanejadoEmRevisaoOmiteAPrescricao() {
+        TreinoRealizado tr = realizado();
+        planejadoEmRevisao(tr, true);
+        AnaliseWorkout analise = completa();
+        when(analiseRepository.findByTreinoRealizadoIdAndTenantId(treinoId, tenantId))
+                .thenReturn(Optional.of(analise));
+        when(analiseRepository.marcarPrimeiraVisualizacao(eq(analise.getId()), any())).thenReturn(1);
+
+        Optional<AthleteWorkoutAnalysisOutputDto> result = service.buscarAnalise(atletaId, treinoId);
+
+        assertThat(result).hasValueSatisfying(dto -> {
+            assertThat(dto.status()).isEqualTo(AnaliseStatus.COMPLETED);
+            assertThat(dto.planejado()).isNull();
+            assertThat(dto.veredito()).isNull();
+            assertThat(dto.prescricaoEmRevisao()).isTrue();
+        });
+    }
+
+    @Test
+    @DisplayName("N7l: sem marcador a comparação e o veredito voltam e o aviso não aparece")
+    void semMarcadorAComparacaoVolta() {
+        TreinoRealizado tr = realizado();
+        planejadoEmRevisao(tr, false);
+        when(analiseRepository.findByTreinoRealizadoIdAndTenantId(treinoId, tenantId))
+                .thenReturn(Optional.empty());
+
+        Optional<AthleteWorkoutAnalysisOutputDto> result = service.buscarAnalise(atletaId, treinoId);
+
+        assertThat(result).hasValueSatisfying(dto -> {
+            assertThat(dto.planejado()).isNotNull();
+            assertThat(dto.veredito()).isNotNull();
+            assertThat(dto.prescricaoEmRevisao()).isNull();
+        });
+    }
+
     @Test
     @DisplayName("linha PENDING devolve 200 PENDING")
     void linhaPendingEhPending() {

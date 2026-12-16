@@ -10,6 +10,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.Duration;
 import java.time.Instant;
@@ -85,6 +86,13 @@ public class TreinoPlanejado extends TreinoBase{
     @Column(name = "revisao_pendente", nullable = false)
     private boolean revisaoPendente = false;
 
+    // Aprovado capturado antes da primeira escrita oculta na reabertura; a aprovação zera (add-reopened-plan-derived-views, D1).
+    @Column(name = "data_origem_revisao")
+    private LocalDate dataOrigemRevisao;
+
+    @Column(name = "distancia_aprovada_km", precision = 10, scale = 3)
+    private BigDecimal distanciaAprovadaKm;
+
     @OneToMany(mappedBy = "treinoPlanejado", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @OrderBy("ordem ASC")
     private List<EtapaTreino> etapas;
@@ -99,6 +107,33 @@ public class TreinoPlanejado extends TreinoBase{
     public void limparPulo() {
         this.motivoPulo = null;
         this.puladoEm = null;
+    }
+
+    /** Guarda o que o atleta vê aprovado, antes da primeira escrita oculta (add-reopened-plan-derived-views, D1). */
+    public void capturarAprovado() {
+        this.dataOrigemRevisao = dataTreino;
+        this.distanciaAprovadaKm = distanciaEfetivaKm();
+    }
+
+    public void limparCaptura() {
+        this.dataOrigemRevisao = null;
+        this.distanciaAprovadaKm = null;
+    }
+
+    /**
+     * Distância usada em toda escrita e leitura de volume: {@code distanciaKm} ou, se nula, a soma das etapas.
+     * Treino com distância só nas etapas entra no total e no desvio da revisão pelo mesmo valor.
+     */
+    public BigDecimal distanciaEfetivaKm() {
+        if (distanciaKm != null) {
+            return distanciaKm;
+        }
+        if (etapas == null) {
+            return BigDecimal.ZERO;
+        }
+        return etapas.stream()
+                .map(e -> e.getDistanciaKm() == null ? BigDecimal.ZERO : e.getDistanciaKm())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     /**
