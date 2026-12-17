@@ -4,6 +4,8 @@ package br.com.menthoros.backend.exception.handler;
 import br.com.menthoros.backend.exception.AccessDeniedException;
 import br.com.menthoros.backend.exception.AsaasIntegrationException;
 import br.com.menthoros.backend.exception.ConsentResolutionUnavailableException;
+import br.com.menthoros.backend.exception.DomainConflictCodeException;
+import br.com.menthoros.backend.exception.SubjectInvalidoException;
 import br.com.menthoros.backend.exception.ConsentVersionStaleException;
 import br.com.menthoros.backend.exception.DomainConflictException;
 import br.com.menthoros.backend.exception.InvalidZoneAnchorsException;
@@ -445,6 +447,29 @@ public class GlobalExceptionHandler {
                 "message", ex.getMessage()
         );
         return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    }
+
+    @ExceptionHandler(DomainConflictCodeException.class)
+    public ResponseEntity<Map<String, Object>> handleDomainConflictCode(DomainConflictCodeException ex) {
+        log.warn("Conflito de domínio [{}]: {}", ex.getCode(), ex.getMessage());
+        Map<String, Object> body = Map.of(
+                "status", 409,
+                "error", "Conflict",
+                "message", ex.getMessage(),
+                "code", ex.getCode()
+        );
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    }
+
+    @ExceptionHandler(SubjectInvalidoException.class)
+    public ResponseEntity<Map<String, Object>> handleSubjectInvalido(SubjectInvalidoException ex) {
+        log.warn("Token com sub que não é UUID");
+        Map<String, Object> body = Map.of(
+                "status", 400,
+                "error", "Bad Request",
+                "message", ex.getMessage()
+        );
+        return ResponseEntity.badRequest().body(body);
     }
 
     @ExceptionHandler(FitParseException.class)
