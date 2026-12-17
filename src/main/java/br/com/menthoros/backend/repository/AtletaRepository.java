@@ -8,7 +8,9 @@ import br.com.menthoros.backend.repository.custom.AtletaRepositoryCustom;
 import br.com.menthoros.backend.repository.projection.AtletaListProjection;
 import br.com.menthoros.backend.repository.projection.AtletaProjection;
 import br.com.menthoros.backend.repository.projection.LimiarPaceStatusProjection;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.PagingAndSortingRepository;
@@ -95,6 +97,22 @@ public interface AtletaRepository extends PagingAndSortingRepository<Atleta, UUI
       and atl.assessoria.id = :tenantId
     """)
     Optional<Atleta> findByIdAndTenantId(@Param("id") UUID id, @Param("tenantId") UUID tenantId);
+
+    /**
+     * Mesma leitura com {@code SELECT ... FOR UPDATE} (add-injury-clearance-flow, D7, ADR-0016): serializa
+     * reporte, sinal, recusa, ciência, liberação e os escritores de {@code tb_atleta} que tocam a lesão.
+     * Só faz sentido dentro de uma transação, e só trava se for a <strong>primeira</strong> leitura do
+     * atleta nela: com a entidade já no contexto, devolve a instância velha — nesse caso use
+     * {@code EntityManager.refresh(atleta, PESSIMISTIC_WRITE)}.
+     * Tenant-aware: YES.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+    select atl from Atleta atl
+    where atl.id = :id
+      and atl.assessoria.id = :tenantId
+    """)
+    Optional<Atleta> findByIdAndTenantIdForUpdate(@Param("id") UUID id, @Param("tenantId") UUID tenantId);
 
     /**
      * Busca atleta por email dentro do tenant (usado no vínculo Usuario↔Atleta e no convite).

@@ -1,6 +1,7 @@
 package br.com.menthoros.backend.services.impl;
 
 import br.com.menthoros.backend.domain.billing.AthleteBilling;
+import br.com.menthoros.backend.domain.injury.InjuryClearanceRule;
 import br.com.menthoros.backend.dto.input.AtletaInputDto;
 import br.com.menthoros.backend.dto.output.AtletaOutputDto;
 import br.com.menthoros.backend.entity.Assessoria;
@@ -140,41 +141,15 @@ public class AtletaServiceImpl implements AtletaService {
                 .orElseThrow(() -> new ResourceNotFoundException("Atleta não encontrado: " + id));
 
         boolean tinhaLesao = Boolean.TRUE.equals(atleta.getTemLesao());
-        String descricaoAnterior = atleta.getDescricaoLesao();
+        boolean tinhaDescricao = atleta.getDescricaoLesao() != null && !atleta.getDescricaoLesao().isBlank();
 
         atletaMapper.updateEntity(atletaInputDto, atleta);
-        aplicarRegraDaLesao(atleta, tinhaLesao, descricaoAnterior);
+        InjuryClearanceRule.apply(atleta, tinhaLesao, tinhaDescricao, LocalDate.now(clock));
+        if (tinhaLesao && !Boolean.TRUE.equals(atleta.getTemLesao())) {
+            log.info("Lesão liberada: atletaId={}, data={}", atleta.getId(), atleta.getDataUltimaLesao());
+        }
         Atleta saved = atletaRepository.save(atleta);
         return comCobranca(atletaMapper.toOutputDto(saved));
-    }
-
-    /**
-     * Atleta sem lesão nunca guarda descrição: a gravada vai para o histórico. Na liberação
-     * ({@code true → false}) a data de hoje vira {@code dataUltimaLesao}, o que abre a janela de
-     * {@code RETURN_TO_TRAINING} no {@code InjuryPolicyResolver}. Ignorar a descrição do payload é
-     * o que mantém o PUT idempotente (o front manda a descrição com o checkbox desmarcado).
-     */
-    private void aplicarRegraDaLesao(Atleta atleta, boolean tinhaLesao, String descricaoAnterior) {
-        if (Boolean.TRUE.equals(atleta.getTemLesao())) {
-            return;
-        }
-        LocalDate hoje = LocalDate.now(clock);
-        boolean temDescricao = descricaoAnterior != null && !descricaoAnterior.isBlank();
-        if (tinhaLesao) {
-            atleta.setDataUltimaLesao(hoje);
-            acrescentarAoHistorico(atleta, hoje + " — " + (temDescricao ? descricaoAnterior.strip() : "lesão encerrada"));
-            log.info("Lesão liberada: atletaId={}, data={}", atleta.getId(), hoje);
-        } else if (temDescricao) {
-            acrescentarAoHistorico(atleta, hoje + " — " + descricaoAnterior.strip() + " (descrição sem lesão ativa)");
-        }
-        atleta.setDescricaoLesao(null);
-    }
-
-    private static void acrescentarAoHistorico(Atleta atleta, String linha) {
-        // uma linha por evento: quebra de linha no texto livre forjaria linhas no histórico e no prompt
-        String linhaUnica = linha.replaceAll("[\\r\\n]+", " ");
-        String historico = atleta.getHistoricoLesoes();
-        atleta.setHistoricoLesoes(historico == null || historico.isBlank() ? linhaUnica : historico + "\n" + linhaUnica);
     }
 
     /**

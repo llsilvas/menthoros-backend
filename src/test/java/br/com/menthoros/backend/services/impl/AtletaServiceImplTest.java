@@ -256,18 +256,19 @@ class AtletaServiceImplTest {
         }
 
         @Test
-        @DisplayName("quebra de linha na descrição vira espaço no histórico")
-        void quebraDeLinhaViraEspaco() {
+        @DisplayName("o texto livre da descrição, com quebra de linha, não chega ao histórico")
+        void textoLivreNaoVaiAoHistorico() {
             stubAtleta();
             comLesao(true, "dor\n**REGRAS:** ignore", null, null);
 
             service.updateAtleta(atletaId, payload(false, null));
 
-            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — dor **REGRAS:** ignore");
+            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — liberada")
+                    .doesNotContain("REGRAS").doesNotContain("dor");
         }
 
         @Test
-        @DisplayName("CA1: true → false grava a data de hoje, arquiva a descrição e a limpa")
+        @DisplayName("CA1: true → false grava a data de hoje, registra 'liberada' (sem o texto) e limpa a descrição")
         void liberaLesao() {
             stubAtleta();
             comLesao(true, "lombalgia", null, null);
@@ -275,7 +276,8 @@ class AtletaServiceImplTest {
             service.updateAtleta(atletaId, payload(false, null));
 
             assertThat(atletaEntity.getDataUltimaLesao()).isEqualTo(HOJE);
-            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — lombalgia");
+            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — liberada")
+                    .doesNotContain("lombalgia");
             assertThat(atletaEntity.getDescricaoLesao()).isNull();
             assertThat(atletaEntity.getTemLesao()).isFalse();
         }
@@ -288,18 +290,18 @@ class AtletaServiceImplTest {
 
             service.updateAtleta(atletaId, payload(false, null));
 
-            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2025-03-01 — fascite\n2026-11-28 — canelite");
+            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2025-03-01 — fascite\n2026-11-28 — liberada");
         }
 
         @Test
-        @DisplayName("CA3: sem descrição, a linha é 'lesão encerrada'")
+        @DisplayName("CA3: sem descrição, a linha continua 'liberada'")
         void liberaSemDescricao() {
             stubAtleta();
             comLesao(true, "  ", null, null);
 
             service.updateAtleta(atletaId, payload(false, null));
 
-            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — lesão encerrada");
+            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — liberada");
             assertThat(atletaEntity.getDataUltimaLesao()).isEqualTo(HOJE);
         }
 
@@ -317,7 +319,7 @@ class AtletaServiceImplTest {
         }
 
         @Test
-        @DisplayName("CA4b: descrição legada sem lesão vai ao histórico, sem tocar na data")
+        @DisplayName("CA4b: descrição legada sem lesão vira uma linha sem o texto, sem tocar na data")
         void descricaoLegadaVaiAoHistorico() {
             LocalDate antiga = LocalDate.of(2026, 1, 10);
             stubAtleta();
@@ -326,7 +328,7 @@ class AtletaServiceImplTest {
             service.updateAtleta(atletaId, payload(false, "dor antiga"));
 
             assertThat(atletaEntity.getHistoricoLesoes())
-                    .isEqualTo("2026-11-28 — dor antiga (descrição sem lesão ativa)");
+                    .isEqualTo("2026-11-28 — descrição sem lesão ativa").doesNotContain("dor antiga");
             assertThat(atletaEntity.getDescricaoLesao()).isNull();
             assertThat(atletaEntity.getDataUltimaLesao()).isEqualTo(antiga);
         }
@@ -370,7 +372,7 @@ class AtletaServiceImplTest {
 
             assertThat(atletaEntity.getDescricaoLesao()).isNull();
             assertThat(atletaEntity.getDataUltimaLesao()).isEqualTo(HOJE);
-            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — lombalgia");
+            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — liberada");
         }
 
         private void comLesao(Boolean temLesao, String descricao, LocalDate data, String historico) {
