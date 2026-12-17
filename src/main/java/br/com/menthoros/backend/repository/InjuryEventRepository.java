@@ -4,6 +4,7 @@ import br.com.menthoros.backend.entity.InjuryEvent;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -89,4 +90,14 @@ public interface InjuryEventRepository extends JpaRepository<InjuryEvent, UUID> 
     default Optional<InjuryEvent> ultimoPedidoDoEpisodio(UUID tenantId, UUID athleteId) {
         return findPedidosDoEpisodioAberto(tenantId, athleteId, PageRequest.of(0, 1)).stream().findFirst();
     }
+
+    /**
+     * Anula o texto livre dos eventos do atleta (exclusão do atleta, padrão do ledger). O evento fica: quem,
+     * quando e o tipo seguem sendo trilha. Idempotent: SIM — só toca linhas com texto.
+     * Side Effects: {@code tb_injury_event.text}. Tenant-aware: YES.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE InjuryEvent e SET e.text = NULL "
+            + "WHERE e.tenantId = :tenantId AND e.athleteId = :athleteId AND e.text IS NOT NULL")
+    int anonimizarTextos(@Param("tenantId") UUID tenantId, @Param("athleteId") UUID athleteId);
 }

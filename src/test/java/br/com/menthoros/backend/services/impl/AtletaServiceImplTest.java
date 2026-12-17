@@ -437,40 +437,49 @@ class AtletaServiceImplTest {
     }
 
     @Test
-    @DisplayName("deleteAtleta deve marcar atleta como inativo (soft delete)")
+    @DisplayName("deleteAtleta marca o atleta INATIVO, lê com trava e anula os textos de lesão em tb_atleta")
     void testDeleteAtletaSuccess() {
-        when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
+        atletaEntity.setDescricaoLesao("dor no joelho");
+        atletaEntity.setHistoricoLesoes("2025-03-01 — liberada");
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
         when(atletaRepository.save(any(Atleta.class))).thenReturn(atletaEntity);
 
         atletaService.deleteAtleta(atletaId);
 
         assertThat(atletaEntity.getAtivo()).isEqualTo(AtletaStatus.INATIVO);
-        verify(atletaRepository).findByIdAndTenantId(atletaId, tenantId);
+        assertThat(atletaEntity.getDescricaoLesao()).isNull();
+        assertThat(atletaEntity.getHistoricoLesoes()).isNull();
         verify(atletaRepository).save(atletaEntity);
     }
 
     @Test
-    @DisplayName("deleteAtleta anonimiza as respostas do atleta no ledger (add-plan-generation-ledger, D7)")
-    void testDeleteAtletaAnonimizaLedger() {
-        when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
+    @DisplayName("deleteAtleta: escritas, depois o contrato, e o ledger por último (CA31, D3)")
+    void testDeleteAtletaOrdem() {
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
         when(atletaRepository.save(any(Atleta.class))).thenReturn(atletaEntity);
+        when(athleteContractService.findActiveContract(atletaId))
+                .thenReturn(Optional.of(mock(br.com.menthoros.backend.entity.AthleteContract.class)));
 
         atletaService.deleteAtleta(atletaId);
 
-        verify(llmCallLedger).anonimizarRespostasDoAtleta(atletaId);
+        org.mockito.InOrder ordem = inOrder(atletaRepository, injuryClearanceService, athleteContractService, llmCallLedger);
+        ordem.verify(atletaRepository).save(atletaEntity);
+        ordem.verify(injuryClearanceService).anonimizarTextos(atletaId);
+        ordem.verify(athleteContractService).end(atletaId);
+        ordem.verify(llmCallLedger).anonimizarRespostasDoAtleta(atletaId);
     }
 
     @Test
     @DisplayName("deleteAtleta deve lançar exceção quando atleta não existe")
     void testDeleteAtletaNotFound() {
-        when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> atletaService.deleteAtleta(atletaId))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Atleta não encontrado");
 
         verify(atletaRepository, never()).save(any());
-        verify(llmCallLedger, never()).anonimizarRespostasDoAtleta(any());
+        verifyNoInteractions(injuryClearanceService, llmCallLedger);
     }
 
     @Test

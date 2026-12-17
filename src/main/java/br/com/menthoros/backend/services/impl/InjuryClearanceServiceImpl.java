@@ -14,6 +14,7 @@ import br.com.menthoros.backend.exception.SubjectInvalidoException;
 import br.com.menthoros.backend.multitenancy.TenantContext;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.InjuryEventRepository;
+import br.com.menthoros.backend.repository.PerfilOnboardingAtletaRepository;
 import br.com.menthoros.backend.security.AuthenticatedPrincipalResolver;
 import br.com.menthoros.backend.services.InjuryClearanceService;
 import lombok.RequiredArgsConstructor;
@@ -47,6 +48,7 @@ public class InjuryClearanceServiceImpl implements InjuryClearanceService {
 
     private final AtletaRepository atletaRepository;
     private final InjuryEventRepository eventRepository;
+    private final PerfilOnboardingAtletaRepository perfilOnboardingRepository;
     private final AuthenticatedPrincipalResolver principalResolver;
     private final Clock clock;
 
@@ -168,6 +170,19 @@ public class InjuryClearanceServiceImpl implements InjuryClearanceService {
         }
         pedidoPendente(atleta).ifPresent(p -> resolver(p, ClearanceRequestStatus.CONFIRMED));
         gravar(atleta, InjuryEventKind.CLEARED, InjuryAuthorRole.COACH, autor, null, null, null);
+    }
+
+    @Override
+    public void anonimizarTextos(UUID atletaId) {
+        UUID tenantId = TenantContext.getRequiredTenantId();
+        int eventos = eventRepository.anonimizarTextos(tenantId, atletaId);
+        // o rascunho continua existindo: o OnboardingMapper o devolve e o texto não pode estar nele
+        perfilOnboardingRepository.findByAtletaIdAndTenantId(atletaId, tenantId).ifPresent(p -> {
+            p.setDescricaoLesao(null);
+            p.setHistoricoLesoes(null);
+            perfilOnboardingRepository.save(p);
+        });
+        log.info("Textos de lesão anonimizados: atletaId={}, eventos={}", atletaId, eventos);
     }
 
     // ---- helpers ----

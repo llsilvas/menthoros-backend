@@ -162,8 +162,9 @@ public class AtletaServiceImpl implements AtletaService {
      * Remove (soft delete) um atleta do tenant da requisição atual.
      *
      * Idempotent: YES — Deletar duas vezes é seguro (já está inativo).
-     * Side Effects: Database update (Atleta marcado como INATIVO); anula response_json das
-     *   Chamadas LLM do atleta no ledger (add-plan-generation-ledger, D7) — best-effort, nunca lança.
+     * Side Effects: Database update (Atleta INATIVO; textos de lesão anulados em tb_atleta, tb_injury_event e
+     *   no rascunho de onboarding, na mesma transação); encerra o contrato ativo; anula response_json das
+     *   Chamadas LLM do atleta no ledger (add-plan-generation-ledger, D7) — best-effort, nunca lança, fora da garantia.
      * Tenant-aware: YES — usa TenantContext.getRequiredTenantId()
      *
      * <p>Este é hoje o único "exclusão" que existe em {@code Atleta} — soft delete, a linha
@@ -175,6 +176,7 @@ public class AtletaServiceImpl implements AtletaService {
      * @throws ResourceNotFoundException se o atleta não for encontrado no tenant
      */
     @Override
+    @Transactional
     @Caching(evict = {
             @CacheEvict(value = "atletas", key = "#id + '_' + " + TENANT_KEY, condition = HAS_TENANT),
             @CacheEvict(value = "atletas-list", key = TENANT_KEY, condition = HAS_TENANT),
@@ -183,14 +185,19 @@ public class AtletaServiceImpl implements AtletaService {
     public void deleteAtleta(UUID id) {
         UUID tenantId = TenantContext.getRequiredTenantId();
 
-        Atleta atleta = atletaRepository.findByIdAndTenantId(id, tenantId)
+        // trava: um reporte concorrente regravaria o texto depois da anonimização (D7)
+        Atleta atleta = atletaRepository.findByIdAndTenantIdForUpdate(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Atleta não encontrado: " + id));
 
         atleta.setAtivo(AtletaStatus.INATIVO);
+        atleta.setDescricaoLesao(null);
+        atleta.setHistoricoLesoes(null);
         atletaRepository.save(atleta);
-        llmCallLedger.anonimizarRespostasDoAtleta(id);
+        injuryClearanceService.anonimizarTextos(id);
         // sem atleta não há a quem cobrar: o contrato ativo encerra junto, senão o scheduler gera mensalidade para ninguém
         athleteContractService.findActiveContract(id).ifPresent(c -> athleteContractService.end(id));
+        // por último e fora da garantia: o writer do ledger roda em REQUIRES_NEW e nunca lança (log-only)
+        llmCallLedger.anonimizarRespostasDoAtleta(id);
     }
 
     /**

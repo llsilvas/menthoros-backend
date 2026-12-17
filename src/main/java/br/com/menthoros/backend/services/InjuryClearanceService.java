@@ -61,4 +61,13 @@ public interface InjuryClearanceService {
      * @throws br.com.menthoros.backend.exception.DomainConflictCodeException {@code LESAO_REPORTADA_NAO_VISTA}
      */
     void registrarLiberacaoPeloCadastro(br.com.menthoros.backend.entity.Atleta atleta);
+
+    /**
+     * Anula o texto livre de lesão do atleta que sai (exclusão): {@code tb_injury_event.text} e os campos
+     * {@code descricaoLesao}/{@code historicoLesoes} do rascunho de onboarding. Os campos de {@code tb_atleta}
+     * ficam com o chamador. Roda na transação do chamador, que já leu o atleta com a trava.
+     * Idempotent: SIM — repetir não muda nada. Side Effects: {@code tb_injury_event},
+     * {@code tb_perfil_onboarding_atleta}. Tenant-aware: YES.
+     */
+    void anonimizarTextos(java.util.UUID atletaId);
 }
