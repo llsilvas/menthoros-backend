@@ -808,15 +808,16 @@ class OnboardingServiceTest {
         }
 
         @Test
-        @DisplayName("relê o atleta com PESSIMISTIC_WRITE antes de copiar o rascunho (D7, D8)")
+        @DisplayName("trava a linha e só então relê o atleta, antes de copiar o rascunho (D7, D8)")
         void releComTrava() {
             PerfilOnboardingAtleta perfil = rascunhoPreenchido(Instant.now().minusSeconds(3600));
             stubFluxoDeConclusaoSemProva(perfil);
 
             service.concluirOnboarding(atletaId, tenantId, true, null, null, null, null, null);
 
-            org.mockito.InOrder ordem = org.mockito.Mockito.inOrder(entityManager, atletaRepository);
-            ordem.verify(entityManager).refresh(atleta, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+            org.mockito.InOrder ordem = org.mockito.Mockito.inOrder(atletaRepository, entityManager);
+            ordem.verify(atletaRepository).lockRow(atletaId, tenantId);
+            ordem.verify(entityManager).refresh(atleta);
             ordem.verify(atletaRepository).save(atleta);
         }
 

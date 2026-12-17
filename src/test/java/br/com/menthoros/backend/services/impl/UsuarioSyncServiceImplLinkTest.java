@@ -114,8 +114,10 @@ class UsuarioSyncServiceImplLinkTest {
 
         service.syncUsuarioFromJwt(jwtAtleta(), tenantId);
 
-        verify(entityManager).refresh(orfao, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-        verify(atletaRepository).save(orfao);
+        org.mockito.InOrder ordem = org.mockito.Mockito.inOrder(atletaRepository, entityManager);
+        ordem.verify(atletaRepository).lockRow(orfao.getId(), tenantId);
+        ordem.verify(entityManager).refresh(orfao);
+        ordem.verify(atletaRepository).save(orfao);
     }
 
     @Test
@@ -130,7 +132,8 @@ class UsuarioSyncServiceImplLinkTest {
 
         service.syncUsuarioFromJwt(jwtAtleta(), tenantId);
 
-        verify(entityManager, never()).refresh(any(), any(jakarta.persistence.LockModeType.class));
+        verify(atletaRepository, never()).lockRow(any(), any());
+        verify(entityManager, never()).refresh(any());
     }
 
     @Test
@@ -145,7 +148,7 @@ class UsuarioSyncServiceImplLinkTest {
         org.mockito.Mockito.doAnswer(inv -> {
             ((Atleta) inv.getArgument(0)).setUsuario(new Usuario());
             return null;
-        }).when(entityManager).refresh(orfao, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        }).when(entityManager).refresh(orfao);
 
         service.syncUsuarioFromJwt(jwtAtleta(), tenantId);
 

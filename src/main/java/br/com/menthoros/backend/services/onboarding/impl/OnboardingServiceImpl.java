@@ -279,9 +279,11 @@ public class OnboardingServiceImpl implements OnboardingService {
         Atleta atleta = atletaRepository.findByIdAndTenantId(atletaId, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Atleta nao encontrado: " + atletaId));
         // Para o chamador atleta o validarPosseOuCoach já carregou o Atleta no contexto (o resolver junta a
-        // transação), então uma consulta com FOR UPDATE devolveria a instância velha: o refresh relê do banco
-        // com a trava. Vale também para o coach, sem custo relevante. Ver ADR-0016.
-        entityManager.refresh(atleta, LockModeType.PESSIMISTIC_WRITE);
+        // transação), então uma consulta com FOR UPDATE devolveria a instância velha. Trava a linha e só então
+        // faz o refresh: refresh(.., PESSIMISTIC_WRITE) leria os dados antes da trava (follow-on locking do
+        // Hibernate, HHH000444). Vale também para o coach, sem custo relevante. Ver ADR-0016.
+        atletaRepository.lockRow(atletaId, tenantId);
+        entityManager.refresh(atleta);
         PerfilOnboardingAtleta perfil = perfilOnboardingAtletaRepository
                 .findByAtletaIdAndTenantId(atletaId, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Rascunho de onboarding nao encontrado para atleta: " + atletaId));

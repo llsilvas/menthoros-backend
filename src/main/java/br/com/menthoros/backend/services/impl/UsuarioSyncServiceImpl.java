@@ -8,7 +8,6 @@ import br.com.menthoros.backend.repository.AssessoriaRepository;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.UsuarioRepository;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -155,10 +154,11 @@ public class UsuarioSyncServiceImpl implements UsuarioSyncService {
                 .filter(atleta -> atleta.getUsuario() == null)
                 .ifPresent(atleta -> {
                     // A leitura acima roda em toda requisição de ATLETA e não trava (incidente de pool de
-                    // 2026-09-04). Só quem vai gravar relê com trava: o save escreve a linha inteira e
-                    // apagaria um reporte de lesão commitado no meio. refresh, não consulta: a entidade já
-                    // está no contexto e uma consulta devolveria o estado velho (ADR-0016).
-                    entityManager.refresh(atleta, LockModeType.PESSIMISTIC_WRITE);
+                    // 2026-09-04). Só quem vai gravar trava e relê: o save escreve a linha inteira e apagaria
+                    // um reporte de lesão commitado no meio. Trava primeiro e refresh depois, nessa ordem:
+                    // refresh(.., PESSIMISTIC_WRITE) leria os dados ANTES da trava (follow-on locking do Hibernate).
+                    atletaRepository.lockRow(atleta.getId(), tenantId);
+                    entityManager.refresh(atleta);
                     if (atleta.getUsuario() != null) {
                         return;
                     }
