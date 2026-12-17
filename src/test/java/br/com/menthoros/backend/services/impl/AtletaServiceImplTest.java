@@ -73,6 +73,9 @@ class AtletaServiceImplTest {
     @Mock
     private br.com.menthoros.backend.services.AthleteContractService athleteContractService;
 
+    @Mock
+    private br.com.menthoros.backend.services.InjuryClearanceService injuryClearanceService;
+
     @org.mockito.Spy
     private java.time.Clock clock = java.time.Clock.systemUTC();
 
@@ -189,7 +192,7 @@ class AtletaServiceImplTest {
     @Test
     @DisplayName("updateAtleta deve atualizar dados de um atleta existente")
     void testUpdateAtletaSuccess() {
-        when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
         when(atletaRepository.save(any(Atleta.class))).thenReturn(atletaEntity);
         when(atletaMapper.toOutputDto(atletaEntity)).thenReturn(atletaOutputDto);
 
@@ -198,7 +201,7 @@ class AtletaServiceImplTest {
         assertThat(result).isNotNull();
         assertThat(result.id()).isEqualTo(atletaId);
 
-        verify(atletaRepository).findByIdAndTenantId(atletaId, tenantId);
+        verify(atletaRepository).findByIdAndTenantIdForUpdate(atletaId, tenantId);
         verify(atletaMapper).updateEntity(atletaInputDto, atletaEntity);
         verify(atletaRepository).save(atletaEntity);
     }
@@ -206,7 +209,7 @@ class AtletaServiceImplTest {
     @Test
     @DisplayName("updateAtleta deve lançar exceção quando atleta não existe")
     void testUpdateAtletaNotFound() {
-        when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> atletaService.updateAtleta(atletaId, atletaInputDto))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -236,12 +239,12 @@ class AtletaServiceImplTest {
             Clock fixo = Clock.fixed(HOJE.atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC);
             service = new AtletaServiceImpl(atletaRepository, assessoriaRepository, mapperReal,
                     planoMetadadosRepository, tsbService, null /* athleteInviteService */, llmCallLedger,
-                    athleteContractService, fixo);
+                    athleteContractService, fixo, injuryClearanceService);
         }
 
         private void stubAtleta() {
             doReturn(atletaOutputDto).when(mapperReal).toOutputDto(any());
-            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
+            when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
             when(atletaRepository.save(atletaEntity)).thenReturn(atletaEntity);
         }
 
@@ -280,6 +283,49 @@ class AtletaServiceImplTest {
                     .doesNotContain("lombalgia");
             assertThat(atletaEntity.getDescricaoLesao()).isNull();
             assertThat(atletaEntity.getTemLesao()).isFalse();
+        }
+
+        @Test
+        @DisplayName("CA16: true → false registra a liberação pelo cadastro antes de gravar")
+        void liberacaoRegistraEvento() {
+            stubAtleta();
+            comLesao(true, "lombalgia", null, null);
+
+            service.updateAtleta(atletaId, payload(false, null));
+
+            org.mockito.InOrder ordem = inOrder(injuryClearanceService, atletaRepository);
+            ordem.verify(injuryClearanceService).registrarLiberacaoPeloCadastro(atletaEntity);
+            ordem.verify(atletaRepository).save(atletaEntity);
+        }
+
+        @Test
+        @DisplayName("CA15: reporte sem ciência bloqueia a liberação pelo cadastro e nada é gravado")
+        void liberacaoBloqueadaPorReporte() {
+            when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
+            comLesao(true, "lombalgia", null, null);
+            doThrow(new br.com.menthoros.backend.exception.DomainConflictCodeException(
+                    "LESAO_REPORTADA_NAO_VISTA", "x")).when(injuryClearanceService).registrarLiberacaoPeloCadastro(any());
+
+            assertThatThrownBy(() -> service.updateAtleta(atletaId, payload(false, null)))
+                    .isInstanceOf(br.com.menthoros.backend.exception.DomainConflictCodeException.class);
+
+            verify(atletaRepository, never()).save(any());
+            assertThat(atletaEntity.getTemLesao()).isTrue();
+            assertThat(atletaEntity.getDescricaoLesao()).isEqualTo("lombalgia");
+        }
+
+        @Test
+        @DisplayName("edição sem a transição não registra liberação, mesmo lendo com trava")
+        void edicaoSemTransicaoNaoRegistra() {
+            stubAtleta();
+            comLesao(true, "lombalgia", null, null);
+
+            service.updateAtleta(atletaId, payload(true, "lombalgia"));
+            comLesao(false, null, null, null);
+            service.updateAtleta(atletaId, payload(false, null));
+
+            verifyNoInteractions(injuryClearanceService);
+            verify(atletaRepository, times(2)).findByIdAndTenantIdForUpdate(atletaId, tenantId);
         }
 
         @Test

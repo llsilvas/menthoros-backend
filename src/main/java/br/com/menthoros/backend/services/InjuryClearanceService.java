@@ -51,4 +51,14 @@ public interface InjuryClearanceService {
      * Tenant-aware: YES.
      */
     void acknowledge(UUID atletaId);
+
+    /**
+     * Liberação feita pelo cadastro (PUT do atleta, {@code temLesao true → false}): confere a ciência dos
+     * reportes, resolve o pedido {@code PENDING} como {@code CONFIRMED} e grava o {@code CLEARED} do treinador.
+     * Roda na transação do chamador, que já leu o atleta com a trava; não aplica a regra de liberação.
+     * Idempotent: NÃO. Side Effects: {@code tb_injury_event}. Tenant-aware: YES.
+     *
+     * @throws br.com.menthoros.backend.exception.DomainConflictCodeException {@code LESAO_REPORTADA_NAO_VISTA}
+     */
+    void registrarLiberacaoPeloCadastro(br.com.menthoros.backend.entity.Atleta atleta);
 }

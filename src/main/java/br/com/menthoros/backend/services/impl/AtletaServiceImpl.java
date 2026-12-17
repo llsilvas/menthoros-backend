@@ -18,6 +18,7 @@ import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.PlanoMetadadosRepository;
 import br.com.menthoros.backend.repository.specification.AtletaSpecification;
 import br.com.menthoros.backend.services.AthleteContractService;
+import br.com.menthoros.backend.services.InjuryClearanceService;
 import br.com.menthoros.backend.services.AtletaService;
 import br.com.menthoros.backend.services.AthleteInviteService;
 import br.com.menthoros.backend.services.TsbService;
@@ -53,6 +54,7 @@ public class AtletaServiceImpl implements AtletaService {
     private final LlmCallLedger llmCallLedger;
     private final AthleteContractService athleteContractService;
     private final Clock clock;
+    private final InjuryClearanceService injuryClearanceService;
 
     private static final String HAS_TENANT =
             "T(br.com.menthoros.backend.multitenancy.TenantContext).hasTenant()";
@@ -137,11 +139,15 @@ public class AtletaServiceImpl implements AtletaService {
         }
         UUID tenantId = TenantContext.getRequiredTenantId();
 
-        Atleta atleta = atletaRepository.findByIdAndTenantId(id, tenantId)
+        // o payload traz temLesao inteiro: toda edição lê com trava, senão sobrescreve um reporte commitado no meio (D7)
+        Atleta atleta = atletaRepository.findByIdAndTenantIdForUpdate(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Atleta não encontrado: " + id));
 
         boolean tinhaLesao = Boolean.TRUE.equals(atleta.getTemLesao());
         boolean tinhaDescricao = atleta.getDescricaoLesao() != null && !atleta.getDescricaoLesao().isBlank();
+        if (tinhaLesao && Boolean.FALSE.equals(atletaInputDto.temLesao())) {
+            injuryClearanceService.registrarLiberacaoPeloCadastro(atleta);
+        }
 
         atletaMapper.updateEntity(atletaInputDto, atleta);
         InjuryClearanceRule.apply(atleta, tinhaLesao, tinhaDescricao, LocalDate.now(clock));

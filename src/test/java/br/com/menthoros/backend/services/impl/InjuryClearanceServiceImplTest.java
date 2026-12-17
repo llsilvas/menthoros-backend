@@ -391,6 +391,56 @@ class InjuryClearanceServiceImplTest extends AbstractIntegrationTest {
         }
     }
 
+    @Nested
+    @DisplayName("registrarLiberacaoPeloCadastro")
+    class LiberacaoPeloCadastro {
+
+        @Test
+        @DisplayName("com reporte sem ciência responde LESAO_REPORTADA_NAO_VISTA e não grava (CA15)")
+        void bloqueiaSemCiencia() {
+            service.report(atleta, "dor no joelho");
+
+            assertThatThrownBy(() -> service.registrarLiberacaoPeloCadastro(atletaEntidade()))
+                    .isInstanceOf(DomainConflictCodeException.class)
+                    .extracting("code").isEqualTo("LESAO_REPORTADA_NAO_VISTA");
+            assertThat(eventos(InjuryEventKind.CLEARED)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("depois da ciência grava CLEARED do treinador e o pedido pendente vira CONFIRMED (CA16)")
+        void liberaEResolvePedido() {
+            service.report(atleta, "dor no joelho");
+            service.acknowledge(atleta);
+            service.requestClearance(atleta, ClearanceSignal.SEM_DOR);
+
+            service.registrarLiberacaoPeloCadastro(atletaEntidade());
+
+            InjuryEvent pedido = unico(InjuryEventKind.CLEARANCE_REQUESTED);
+            entityManager.refresh(pedido);
+            assertThat(pedido.getRequestStatus()).isEqualTo(ClearanceRequestStatus.CONFIRMED);
+            InjuryEvent cleared = unico(InjuryEventKind.CLEARED);
+            assertThat(cleared.getAuthorRole()).isEqualTo(InjuryAuthorRole.COACH);
+            assertThat(cleared.getAuthorUserId()).isEqualTo(sub);
+        }
+
+        @Test
+        @DisplayName("depois de uma recusa, o cadastro libera: é o caminho que o SEM_PEDIDO_PENDENTE indica (CA34)")
+        void depoisDeRecusaLibera() {
+            service.report(atleta, "dor no joelho");
+            service.acknowledge(atleta);
+            service.requestClearance(atleta, ClearanceSignal.SEM_DOR);
+            service.decline(atleta, null);
+
+            service.registrarLiberacaoPeloCadastro(atletaEntidade());
+
+            assertThat(eventos(InjuryEventKind.CLEARED)).hasSize(1);
+        }
+
+        private Atleta atletaEntidade() {
+            return atletaRepository.findById(atleta).orElseThrow();
+        }
+    }
+
     @Test
     @DisplayName("as cinco escritas fazem @CacheEvict de atletas, atletas-list e metadados-atleta (D5)")
     void cacheEvictNasCincoEscritas() {

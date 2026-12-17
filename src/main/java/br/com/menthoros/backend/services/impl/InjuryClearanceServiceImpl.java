@@ -159,6 +159,17 @@ public class InjuryClearanceServiceImpl implements InjuryClearanceService {
         gravar(atleta, InjuryEventKind.ACKNOWLEDGED, InjuryAuthorRole.COACH, autor, null, null, null);
     }
 
+    @Override
+    public void registrarLiberacaoPeloCadastro(Atleta atleta) {
+        UUID autor = subjectComoUuid();
+        if (eventRepository.existeReporteEmAberto(atleta.getAssessoria().getId(), atleta.getId())) {
+            throw new DomainConflictCodeException(LESAO_REPORTADA_NAO_VISTA,
+                    "O atleta reportou dor ou lesão e o treinador ainda não deu ciência.");
+        }
+        pedidoPendente(atleta).ifPresent(p -> resolver(p, ClearanceRequestStatus.CONFIRMED));
+        gravar(atleta, InjuryEventKind.CLEARED, InjuryAuthorRole.COACH, autor, null, null, null);
+    }
+
     // ---- helpers ----
 
     /** Primeira leitura do atleta na transação: a trava vale (D7). O 404 vem do tenant no filtro. */
