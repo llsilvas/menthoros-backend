@@ -44,6 +44,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.HashSet;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -503,6 +504,81 @@ class CoachAttentionQueueServiceImplTest {
 
             assertThat(service.getAttentionQueue()).isEmpty();
             verify(injuryEventRepository).findEventosDoEpisodioAbertoByTenant(tenantId);
+        }
+
+        @Test
+        @DisplayName("25 itens INATIVIDADE e um pedido: o pedido fica na fila fora do teto (CA38)")
+        void pedidoForaDoTeto() {
+            Atleta comPedido = atletaComLesaoEmRoster(inativos(25), "Zeca");
+            eventos(comPedido, evento(comPedido, InjuryEventKind.CLEARANCE_REQUESTED, InjuryAuthorRole.ATHLETE,
+                    ClearanceSignal.SEM_DOR, null, ClearanceRequestStatus.PENDING, 3));
+
+            List<CoachAttentionItemOutputDto> fila = service.getAttentionQueue();
+
+            assertThat(fila).hasSize(CoachAttentionQueueServiceImpl.MAX_ITENS + 1);
+            assertThat(fila).filteredOn(i -> i.atletaId().equals(comPedido.getId())).singleElement()
+                    .satisfies(i -> assertThat(i.motivos()).contains(MotivoAtencao.LIBERACAO_SOLICITADA));
+        }
+
+        @Test
+        @DisplayName("25 itens INATIVIDADE e um reporte: o reporte fica na fila e o teto conta só os demais (CA38)")
+        void reporteForaDoTeto() {
+            Atleta comReporte = atletaComLesaoEmRoster(inativos(25), "Zeca");
+            eventos(comReporte, evento(comReporte, InjuryEventKind.REPORTED, InjuryAuthorRole.ATHLETE, null,
+                    "dor", null, 1));
+
+            List<CoachAttentionItemOutputDto> fila = service.getAttentionQueue();
+
+            assertThat(fila).hasSize(CoachAttentionQueueServiceImpl.MAX_ITENS + 1);
+            assertThat(fila.get(0).primaryReason()).isEqualTo(MotivoAtencao.LESAO_REPORTADA);
+        }
+
+        @Test
+        @DisplayName("o perfil do atleta segue com o limite próprio e não passa pelo teto da fila (CA38)")
+        void perfilComLimiteProprio() {
+            Atleta atleta = atletaAtivo("Ana", true);
+            atleta.setTemLesao(true);
+            comPlanoSemAlertas(atleta);
+            semPerdidos(atleta);
+            semTsb(atleta);
+            when(treinoRealizadoRepository.findTopByAtletaIdOrderByDataTreinoDesc(atleta.getId()))
+                    .thenReturn(Optional.of(treinoEm(0)));
+            when(atletaRepository.findByIdAndTenantId(atleta.getId(), tenantId)).thenReturn(Optional.of(atleta));
+            when(provaRepository.findPendentesRevisaoByAtleta(eq(atleta.getId()), eq(tenantId), any()))
+                    .thenReturn(List.of());
+            when(injuryEventRepository.findEventosDoEpisodioAberto(tenantId, atleta.getId())).thenReturn(List.of(
+                    evento(atleta, InjuryEventKind.REPORTED, InjuryAuthorRole.ATHLETE, null, "dor", null, 1)));
+
+            assertThat(service.getSinaisParaAtleta(atleta.getId(), 0)).isEmpty();
+            assertThat(service.getSinaisParaAtleta(atleta.getId(), 1)).hasSize(1);
+        }
+
+        private List<Atleta> inativos(int n) {
+            List<Atleta> lista = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                Atleta a = atletaAtivo(String.format("Atleta %02d", i), true);
+                comPlanoSemAlertas(a);
+                semPerdidos(a);
+                semTsb(a);
+                when(treinoRealizadoRepository.findTopByAtletaIdOrderByDataTreinoDesc(a.getId()))
+                        .thenReturn(Optional.of(treinoEm(20)));
+                lista.add(a);
+            }
+            return lista;
+        }
+
+        private Atleta atletaComLesaoEmRoster(List<Atleta> outros, String nome) {
+            Atleta a = atletaAtivo(nome, true);
+            a.setTemLesao(true);
+            comPlanoSemAlertas(a);
+            semPerdidos(a);
+            semTsb(a);
+            when(treinoRealizadoRepository.findTopByAtletaIdOrderByDataTreinoDesc(a.getId()))
+                    .thenReturn(Optional.of(treinoEm(0)));
+            List<Atleta> todos = new ArrayList<>(outros);
+            todos.add(a);
+            roster(todos.toArray(new Atleta[0]));
+            return a;
         }
 
         private Atleta atletaComLesao() {

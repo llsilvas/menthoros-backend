@@ -50,6 +50,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Implementação read-only/on-demand da fila de atenção do treinador. Agrega no escopo do tenant
@@ -118,7 +119,7 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
                 .stream()
                 .collect(Collectors.groupingBy(InjuryEvent::getAthleteId));
 
-        List<CoachAttentionItemOutputDto> fila = atletaRepository.findAtivosByTenantIdOrderByNome(tenantId).stream()
+        List<CoachAttentionItemOutputDto> itens = atletaRepository.findAtivosByTenantIdOrderByNome(tenantId).stream()
                 .filter(atleta -> atleta.getAtivo() != AtletaStatus.INATIVO)
                 .map(atleta -> montarItem(atleta, hoje, inicioJanela, geradoEm,
                         provasPendentes.getOrDefault(atleta.getId(), List.of()),
@@ -126,7 +127,13 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
                 .flatMap(Optional::stream)
                 .filter(item -> item.severity().getPeso() >= CORTE_SEVERIDADE)
                 .sorted(ORDENACAO)
-                .limit(MAX_ITENS)
+                .toList();
+
+        // reporte e pedido de liberação nunca saem da fila pelo teto: ele conta só os demais itens (CA38)
+        List<CoachAttentionItemOutputDto> fila = Stream.concat(
+                        itens.stream().filter(CoachAttentionQueueServiceImpl::ehItemDeLesao),
+                        itens.stream().filter(i -> !ehItemDeLesao(i)).limit(MAX_ITENS))
+                .sorted(ORDENACAO)
                 .toList();
 
         log.info("Fila de atenção gerada: tenant={}, itens={}", tenantId, fila.size());
@@ -153,6 +160,11 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
                 .sorted(ORDENACAO)
                 .limit(limite)
                 .toList();
+    }
+
+    private static boolean ehItemDeLesao(CoachAttentionItemOutputDto item) {
+        return item.motivos().contains(MotivoAtencao.LESAO_REPORTADA)
+                || item.motivos().contains(MotivoAtencao.LIBERACAO_SOLICITADA);
     }
 
     /** Deriva todos os sinais do atleta e consolida em um único item (motivo principal = maior severidade). */
