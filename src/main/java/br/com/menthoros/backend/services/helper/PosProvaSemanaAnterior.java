@@ -36,6 +36,11 @@ public record PosProvaSemanaAnterior(DiaSemana diaDoPlano, String nomeProva, Loc
      * colapsa espaços e limita o tamanho — um nome não precisa de mais que isso para o LLM.
      */
     public static String literalDePrompt(String texto) {
+        return literalDePrompt(texto, NOME_MAX);
+    }
+
+    /** Mesma neutralização com limite próprio (a descrição de lesão cabe em 500, o nome da prova em 80). */
+    public static String literalDePrompt(String texto, int max) {
         if (texto == null) {
             return "";
         }
@@ -43,6 +48,6 @@ public record PosProvaSemanaAnterior(DiaSemana diaDoPlano, String nomeProva, Loc
                 .replaceAll("[\\p{Cntrl}\\u2028\\u2029\"]+", " ")
                 .replaceAll("\\s+", " ")
                 .trim();
-        return limpo.length() > NOME_MAX ? limpo.substring(0, NOME_MAX).trim() : limpo;
+        return limpo.length() > max ? limpo.substring(0, max).trim() : limpo;
     }
 }

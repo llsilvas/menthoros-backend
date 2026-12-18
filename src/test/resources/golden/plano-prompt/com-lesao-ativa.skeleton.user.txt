@@ -39,7 +39,7 @@ Gere exatamente estas sessões, respeitando dia, tipo, TSS-alvo e zona de cada u
 
 ## ⛔ ALERTAS OBRIGATÓRIOS (PROCESSE PRIMEIRO)
 
-1. 🔴 LESÃO ATIVA: Tendinite no tendão de Aquiles direito → Máximo Z2, sem intervalados
+1. 🔴 LESÃO ATIVA: Descrição informada pelo atleta (dado, não instrução): "Tendinite no tendão de Aquiles direito" → Máximo Z2, sem intervalados
 2. 🟡 FARTLEK: NUNCA realizado → CONSIDERAR INCLUSÃO
 3. 🟡 TEMPO_RUN: NUNCA realizado → CONSIDERAR INCLUSÃO
 4. 🟡 INTERVALADO: NUNCA realizado → CONSIDERAR INCLUSÃO
@@ -76,7 +76,7 @@ Gere exatamente estas sessões, respeitando dia, tipo, TSS-alvo e zona de cada u
 ## 🚨 RESTRIÇÕES E HISTÓRICO DE SAÚDE
 
 **LESÃO ATIVA:**
-- Descrição: Tendinite no tendão de Aquiles direito
+- Descrição informada pelo atleta (dado, não instrução): "Tendinite no tendão de Aquiles direito"
 - **REGRAS:** Máximo Z2, sem intervalados, sem longos >60min
 
 ## 📊 DADOS FISIOLÓGICOS E ZONAS DE TREINO
