@@ -509,7 +509,7 @@ class CoachAttentionSignalEvaluatorTest {
         @Test
         @DisplayName("REPORTED do atleta sem ciência → CRITICA com a descrição na evidência (CA2)")
         void reporteEmAberto() {
-            var sinal = evaluator.evaluateReportedInjury(List.of(reporte("dor no joelho")), true).orElseThrow();
+            var sinal = evaluator.evaluateReportedInjury(List.of(reporte("dor no joelho")), true, null).orElseThrow();
             assertThat(sinal.motivo()).isEqualTo(MotivoAtencao.LESAO_REPORTADA);
             assertThat(sinal.severidade()).isEqualTo(Severidade.CRITICA);
             assertThat(sinal.evidencias()).contains(new Evidencia("Descrição", "dor no joelho"));
@@ -518,7 +518,7 @@ class CoachAttentionSignalEvaluatorTest {
         @Test
         @DisplayName("sem descrição → só a data na evidência")
         void semDescricao() {
-            var sinal = evaluator.evaluateReportedInjury(List.of(reporte(null)), true).orElseThrow();
+            var sinal = evaluator.evaluateReportedInjury(List.of(reporte(null)), true, null).orElseThrow();
             assertThat(sinal.evidencias()).extracting(Evidencia::label).containsExactly("Reportada em");
         }
 
@@ -527,7 +527,7 @@ class CoachAttentionSignalEvaluatorTest {
         @DisplayName("ciência, liberação ou recusa do treinador depois do reporte → sem sinal (CA3, CA8)")
         void fechadoPeloCoach(InjuryEventKind kind) {
             var eventos = List.of(reporte("x"), evento(kind, InjuryAuthorRole.COACH, null, null, 2));
-            assertThat(evaluator.evaluateReportedInjury(eventos, true)).isEmpty();
+            assertThat(evaluator.evaluateReportedInjury(eventos, true, null)).isEmpty();
         }
 
         @Test
@@ -535,21 +535,45 @@ class CoachAttentionSignalEvaluatorTest {
         void novoReporteDepoisDaCiencia() {
             var eventos = List.of(reporte("a"), evento(InjuryEventKind.ACKNOWLEDGED, InjuryAuthorRole.COACH, null, null, 2),
                     evento(InjuryEventKind.REPORTED, InjuryAuthorRole.ATHLETE, null, "b", 3));
-            assertThat(evaluator.evaluateReportedInjury(eventos, true).orElseThrow().evidencias())
+            assertThat(evaluator.evaluateReportedInjury(eventos, true, null).orElseThrow().evidencias())
                     .contains(new Evidencia("Descrição", "b"));
+        }
+
+        @Test
+        @DisplayName("reporte sem texto cai na descrição anterior do cadastro (CA43)")
+        void semTextoUsaDescricaoAnterior() {
+            var sinal = evaluator.evaluateReportedInjury(List.of(reporte(null)), true, "dor no joelho").orElseThrow();
+            assertThat(sinal.evidencias()).contains(new Evidencia("Descrição anterior", "dor no joelho"))
+                    .extracting(Evidencia::label).doesNotContain("Descrição");
+        }
+
+        @Test
+        @DisplayName("reporte com texto não troca pela descrição anterior (CA43)")
+        void comTextoIgnoraDescricaoAnterior() {
+            var sinal = evaluator.evaluateReportedInjury(List.of(reporte("torção no tornozelo")), true, "dor no joelho")
+                    .orElseThrow();
+            assertThat(sinal.evidencias()).contains(new Evidencia("Descrição", "torção no tornozelo"));
+            assertThat(sinal.evidencias()).extracting(Evidencia::label).doesNotContain("Descrição anterior");
+        }
+
+        @Test
+        @DisplayName("sem texto e sem descrição anterior em branco → só a data (CA43)")
+        void semNenhuma() {
+            var sinal = evaluator.evaluateReportedInjury(List.of(reporte(null)), true, "   ").orElseThrow();
+            assertThat(sinal.evidencias()).extracting(Evidencia::label).containsExactly("Reportada em");
         }
 
         @Test
         @DisplayName("temLesao = false → sem sinal")
         void semLesao() {
-            assertThat(evaluator.evaluateReportedInjury(List.of(reporte("x")), false)).isEmpty();
+            assertThat(evaluator.evaluateReportedInjury(List.of(reporte("x")), false, null)).isEmpty();
         }
 
         @Test
         @DisplayName("episódio sem eventos (lesão do onboarding) ou nulo → sem sinal")
         void semEventos() {
-            assertThat(evaluator.evaluateReportedInjury(List.of(), true)).isEmpty();
-            assertThat(evaluator.evaluateReportedInjury(null, true)).isEmpty();
+            assertThat(evaluator.evaluateReportedInjury(List.of(), true, null)).isEmpty();
+            assertThat(evaluator.evaluateReportedInjury(null, true, null)).isEmpty();
         }
     }
 

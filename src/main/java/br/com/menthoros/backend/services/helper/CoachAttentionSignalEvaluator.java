@@ -272,8 +272,10 @@ public class CoachAttentionSignalEvaluator {
      * e {@code temLesao = true}. {@code CRITICA}. Lesão sem evento (onboarding/cadastro) não gera sinal.
      *
      * @param eventosDoEpisodio eventos do episódio aberto, do mais antigo ao mais novo
+     * @param descricaoLesao   texto da lesão ativa; aparece como "Descrição anterior" só quando o reporte veio sem texto
      */
-    public Optional<SinalAtencao> evaluateReportedInjury(List<InjuryEventSignal> eventosDoEpisodio, boolean temLesao) {
+    public Optional<SinalAtencao> evaluateReportedInjury(List<InjuryEventSignal> eventosDoEpisodio, boolean temLesao,
+                                                         String descricaoLesao) {
         if (!temLesao || eventosDoEpisodio == null) {
             return Optional.empty();
         }
@@ -292,6 +294,8 @@ public class CoachAttentionSignalEvaluator {
         evidencias.add(new Evidencia("Reportada em", reporte.createdAt().toLocalDate().format(FORMATO_DIA_MES)));
         if (reporte.text() != null && !reporte.text().isBlank()) {
             evidencias.add(new Evidencia("Descrição", reporte.text().strip()));
+        } else if (descricaoLesao != null && !descricaoLesao.isBlank()) {
+            evidencias.add(new Evidencia("Descrição anterior", descricaoLesao.strip()));
         }
         return Optional.of(new SinalAtencao(MotivoAtencao.LESAO_REPORTADA, Severidade.CRITICA,
                 List.copyOf(evidencias), "Atleta reportou lesão e o treinador ainda não deu ciência.",

@@ -446,6 +446,17 @@ class CoachAttentionQueueServiceImplTest {
         }
 
         @Test
+        @DisplayName("reporte sem texto mostra a descrição da lesão ativa como \"Descrição anterior\" (CA43)")
+        void reporteSemTextoUsaDescricaoAnterior() {
+            Atleta atleta = atletaComLesao();
+            atleta.setDescricaoLesao("dor no joelho");
+            eventos(atleta, evento(atleta, InjuryEventKind.REPORTED, InjuryAuthorRole.ATHLETE, null, null, null, 1));
+
+            assertThat(service.getAttentionQueue()).singleElement().satisfies(item ->
+                    assertThat(item.evidence()).contains(new Evidencia("Descrição anterior", "dor no joelho")));
+        }
+
+        @Test
         @DisplayName("pedido PENDING passa pelo corte da fila como ALTA (CA17)")
         void pedidoPassaPeloCorte() {
             Atleta atleta = atletaComLesao();

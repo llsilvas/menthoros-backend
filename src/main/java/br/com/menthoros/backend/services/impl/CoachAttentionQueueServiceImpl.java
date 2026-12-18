@@ -199,7 +199,8 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
                 .ifPresent(sinais::add);
         // Os dois sinais de lesão não dependem do flag da dor recorrente (design D2).
         List<InjuryEventSignal> episodio = eventosDeLesao.stream().map(InjuryEventSignal::from).toList();
-        evaluator.evaluateReportedInjury(episodio, Boolean.TRUE.equals(atleta.getTemLesao())).ifPresent(sinais::add);
+        evaluator.evaluateReportedInjury(episodio, Boolean.TRUE.equals(atleta.getTemLesao()), atleta.getDescricaoLesao())
+                .ifPresent(sinais::add);
         evaluator.evaluateClearanceRequest(episodio, () -> evidenciaDeDor(atletaId, hoje)).ifPresent(sinais::add);
         if (painSignalEnabled) {
             evaluator.evaluateRecurringPain(realizadosComSensacoes(atletaId, hoje), hoje, () -> diasAteProvaAlvo(atletaId, hoje))
