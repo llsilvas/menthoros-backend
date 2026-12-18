@@ -336,7 +336,7 @@ class AtletaServiceImplTest {
 
             service.updateAtleta(atletaId, payload(false, null));
 
-            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2025-03-01 — fascite\n2026-11-28 — liberada");
+            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2025-03-01 — fascite\n2026-11-28 — liberada (canelite)");
         }
 
         @Test

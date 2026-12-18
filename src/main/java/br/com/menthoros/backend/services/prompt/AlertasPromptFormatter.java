@@ -1,5 +1,6 @@
 package br.com.menthoros.backend.services.prompt;
 
+import br.com.menthoros.backend.domain.injury.TipoLesao;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.PlanoMetaDados;
 import br.com.menthoros.backend.entity.TreinoRealizado;
@@ -305,14 +306,14 @@ public class AlertasPromptFormatter {
             sb.append("**HISTÓRICO DE LESÕES:**\n");
             sb.append(atleta.getHistoricoLesoes()).append("\n\n");
 
-            String historicoLower = atleta.getHistoricoLesoes().toLowerCase();
-            if (historicoLower.contains("canelite") || historicoLower.contains("shin splint")) {
+            List<TipoLesao> tipos = TipoLesao.reconhecidos(atleta.getHistoricoLesoes());
+            if (tipos.contains(TipoLesao.CANELITE)) {
                 sb.append("- ⚠️ Histórico de canelite → evitar superfícies duras, limitar volume subitamente\n");
             }
-            if (historicoLower.contains("fascite") || historicoLower.contains("plantar")) {
+            if (tipos.contains(TipoLesao.FASCITE)) {
                 sb.append("- ⚠️ Histórico de fascite plantar → aquecimento estendido, evitar sprints\n");
             }
-            if (historicoLower.contains("tendinite") || historicoLower.contains("tendão")) {
+            if (tipos.contains(TipoLesao.TENDINITE)) {
                 sb.append("- ⚠️ Histórico de tendinite → progressão muito gradual, fortalecimento complementar\n");
             }
             sb.append("\n");

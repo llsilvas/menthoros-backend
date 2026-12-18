@@ -144,13 +144,13 @@ public class AtletaServiceImpl implements AtletaService {
                 .orElseThrow(() -> new ResourceNotFoundException("Atleta não encontrado: " + id));
 
         boolean tinhaLesao = Boolean.TRUE.equals(atleta.getTemLesao());
-        boolean tinhaDescricao = atleta.getDescricaoLesao() != null && !atleta.getDescricaoLesao().isBlank();
+        String descricaoAnterior = atleta.getDescricaoLesao();
         if (tinhaLesao && Boolean.FALSE.equals(atletaInputDto.temLesao())) {
             injuryClearanceService.registrarLiberacaoPeloCadastro(atleta);
         }
 
         atletaMapper.updateEntity(atletaInputDto, atleta);
-        InjuryClearanceRule.apply(atleta, tinhaLesao, tinhaDescricao, LocalDate.now(clock));
+        InjuryClearanceRule.apply(atleta, tinhaLesao, descricaoAnterior, LocalDate.now(clock));
         if (tinhaLesao && !Boolean.TRUE.equals(atleta.getTemLesao())) {
             log.info("Lesão liberada: atletaId={}, data={}", atleta.getId(), atleta.getDataUltimaLesao());
         }

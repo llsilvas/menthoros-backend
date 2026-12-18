@@ -3,6 +3,8 @@ package br.com.menthoros.backend.domain.injury;
 import br.com.menthoros.backend.entity.Atleta;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.time.LocalDate;
 
@@ -31,7 +33,7 @@ class InjuryClearanceRuleTest {
     void transicaoPeloPut() {
         Atleta atleta = atleta(false, "texto que o payload trouxe", null, null);
 
-        InjuryClearanceRule.apply(atleta, true, true, HOJE);
+        InjuryClearanceRule.apply(atleta, true, "dor no joelho", HOJE);
 
         assertThat(atleta.getDataUltimaLesao()).isEqualTo(HOJE);
         assertThat(atleta.getDescricaoLesao()).isNull();
@@ -44,7 +46,7 @@ class InjuryClearanceRuleTest {
         LocalDate antiga = LocalDate.of(2026, 1, 10);
         Atleta atleta = atleta(false, "dor antiga", antiga, null);
 
-        InjuryClearanceRule.apply(atleta, false, true, HOJE);
+        InjuryClearanceRule.apply(atleta, false, "dor antiga", HOJE);
 
         assertThat(atleta.getHistoricoLesoes()).isEqualTo("2026-11-28 — descrição sem lesão ativa");
         assertThat(atleta.getDescricaoLesao()).isNull();
@@ -56,7 +58,7 @@ class InjuryClearanceRuleTest {
     void semLesaoSemDescricao() {
         Atleta atleta = atleta(false, null, null, null);
 
-        InjuryClearanceRule.apply(atleta, false, false, HOJE);
+        InjuryClearanceRule.apply(atleta, false, null, HOJE);
 
         assertThat(atleta.getHistoricoLesoes()).isNull();
         assertThat(atleta.getDataUltimaLesao()).isNull();
@@ -67,10 +69,38 @@ class InjuryClearanceRuleTest {
     void lesaoAtivaNaoMexe() {
         Atleta atleta = atleta(true, "tendinite", null, null);
 
-        InjuryClearanceRule.apply(atleta, false, false, HOJE);
+        InjuryClearanceRule.apply(atleta, false, null, HOJE);
 
         assertThat(atleta.getDescricaoLesao()).isEqualTo("tendinite");
         assertThat(atleta.getHistoricoLesoes()).isNull();
+    }
+
+    @ParameterizedTest(name = "\"{0}\" → {1}")
+    @DisplayName("a linha da liberação traz o nome canônico do tipo e nunca o texto do atleta (CA40)")
+    @CsvSource(delimiter = '|', value = {
+            "fascite plantar no pé direito | 2026-11-28 — liberada (fascite)",
+            "Dor de SHIN SPLINT na perna | 2026-11-28 — liberada (canelite)",
+            "inflamação no tendão de aquiles | 2026-11-28 — liberada (tendinite)",
+            "canelite e fascite | 2026-11-28 — liberada (canelite, fascite)",
+            "tendinite e canelite | 2026-11-28 — liberada (canelite, tendinite)",
+            "dor no joelho | 2026-11-28 — liberada"
+    })
+    void tipoNaLinha(String descricao, String linha) {
+        Atleta atleta = atleta(false, null, null, null);
+
+        InjuryClearanceRule.apply(atleta, true, descricao.strip(), HOJE);
+
+        assertThat(atleta.getHistoricoLesoes()).isEqualTo(linha.strip());
+    }
+
+    @Test
+    @DisplayName("liberação sem texto livre na descrição: a linha é só 'liberada' (CA40)")
+    void semDescricaoNaLiberacaoDireta() {
+        Atleta atleta = atleta(true, null, null, null);
+
+        InjuryClearanceRule.apply(atleta, HOJE);
+
+        assertThat(atleta.getHistoricoLesoes()).isEqualTo("2026-11-28 — liberada");
     }
 
     private static Atleta atleta(Boolean temLesao, String descricao, LocalDate data, String historico) {

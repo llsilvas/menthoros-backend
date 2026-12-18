@@ -74,6 +74,31 @@ class AlertasPromptFormatterTest {
         assertEquals(Map.of("TEMPO_RUN", data), mapa);
     }
 
+    @Test
+    void formatarRestricoesLesoes_precaucaoContinuaDepoisDaLiberacao() {
+        // CA40: a linha do histórico traz só o nome canônico do tipo, e é ela que mantém a precaução no prompt
+        AlertasPromptFormatter formatter = new AlertasPromptFormatter(new MetricasAlertaService());
+        Atleta atleta = Atleta.builder().nome("Teste").temLesao(false)
+                .historicoLesoes("2026-11-28 — liberada (canelite, fascite)").build();
+
+        String texto = formatter.formatarRestricoesLesoes(atleta, LocalDate.of(2026, 12, 1));
+
+        assertTrue(texto.contains("Histórico de canelite"));
+        assertTrue(texto.contains("Histórico de fascite plantar"));
+        assertTrue(!texto.contains("Histórico de tendinite"));
+    }
+
+    @Test
+    void formatarRestricoesLesoes_historicoSemTipoNaoDisparaPrecaucao() {
+        AlertasPromptFormatter formatter = new AlertasPromptFormatter(new MetricasAlertaService());
+        Atleta atleta = Atleta.builder().nome("Teste").temLesao(false)
+                .historicoLesoes("2026-11-28 — liberada").build();
+
+        String texto = formatter.formatarRestricoesLesoes(atleta, LocalDate.of(2026, 12, 1));
+
+        assertTrue(!texto.contains("Histórico de "));
+    }
+
     private TreinoRealizado treino(LocalDate data, TipoTreino tipo) {
         TreinoRealizado tr = new TreinoRealizado();
         tr.setDataTreino(data);
