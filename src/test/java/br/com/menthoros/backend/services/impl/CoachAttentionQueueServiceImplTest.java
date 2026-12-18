@@ -11,7 +11,12 @@ import br.com.menthoros.backend.entity.Prova;
 import br.com.menthoros.backend.entity.MetricasDiarias;
 import br.com.menthoros.backend.entity.PlanoMetaDados;
 import br.com.menthoros.backend.entity.TreinoRealizado;
+import br.com.menthoros.backend.entity.InjuryEvent;
 import br.com.menthoros.backend.enums.AtletaStatus;
+import br.com.menthoros.backend.enums.ClearanceRequestStatus;
+import br.com.menthoros.backend.enums.ClearanceSignal;
+import br.com.menthoros.backend.enums.InjuryAuthorRole;
+import br.com.menthoros.backend.enums.InjuryEventKind;
 import br.com.menthoros.backend.enums.MotivoAtencao;
 import br.com.menthoros.backend.enums.Sensacao;
 import br.com.menthoros.backend.enums.Severidade;
@@ -36,6 +41,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.List;
@@ -59,6 +65,8 @@ class CoachAttentionQueueServiceImplTest {
     @Mock private TreinoPlanejadoRepository treinoPlanejadoRepository;
     @Mock private TreinoRealizadoRepository treinoRealizadoRepository;
     @Mock private br.com.menthoros.backend.repository.ProvaRepository provaRepository;
+    @Mock private br.com.menthoros.backend.repository.InjuryEventRepository injuryEventRepository;
+    @Mock private br.com.menthoros.backend.repository.CheckinProntidaoRepository checkinProntidaoRepository;
 
     private CoachAttentionQueueServiceImpl service;
     private UUID tenantId;
@@ -69,7 +77,7 @@ class CoachAttentionQueueServiceImplTest {
     void setUp() {
         service = new CoachAttentionQueueServiceImpl(
                 atletaRepository, metricasDiariasRepository, planoMetadadosRepository,
-                treinoPlanejadoRepository, treinoRealizadoRepository, provaRepository,
+                treinoPlanejadoRepository, treinoRealizadoRepository, provaRepository, injuryEventRepository, checkinProntidaoRepository,
                 new CoachAttentionSignalEvaluator(), CLOCK);
         tenantId = UUID.randomUUID();
         TenantContext.setTenantId(tenantId);
@@ -418,7 +426,116 @@ class CoachAttentionQueueServiceImplTest {
         }
     }
 
+    @Nested
+    @DisplayName("getAttentionQueue — lesão")
+    class Lesao {
+
+        @Test
+        @DisplayName("reporte sem ciência → LESAO_REPORTADA CRITICA com a descrição (CA2)")
+        void reporteSemCiencia() {
+            Atleta atleta = atletaComLesao();
+            eventos(atleta, evento(atleta, InjuryEventKind.REPORTED, InjuryAuthorRole.ATHLETE, null, "dor no joelho", null, 20));
+
+            assertThat(service.getAttentionQueue()).singleElement().satisfies(item -> {
+                assertThat(item.primaryReason()).isEqualTo(MotivoAtencao.LESAO_REPORTADA);
+                assertThat(item.severity()).isEqualTo(Severidade.CRITICA);
+                assertThat(item.evidence()).contains(new Evidencia("Descrição", "dor no joelho"));
+                assertThat(item.motivos()).containsExactly(MotivoAtencao.LESAO_REPORTADA);
+            });
+        }
+
+        @Test
+        @DisplayName("pedido PENDING passa pelo corte da fila como ALTA (CA17)")
+        void pedidoPassaPeloCorte() {
+            Atleta atleta = atletaComLesao();
+            eventos(atleta, evento(atleta, InjuryEventKind.CLEARANCE_REQUESTED, InjuryAuthorRole.ATHLETE,
+                    ClearanceSignal.SEM_DOR, null, ClearanceRequestStatus.PENDING, 120));
+
+            assertThat(service.getAttentionQueue()).singleElement().satisfies(item -> {
+                assertThat(item.primaryReason()).isEqualTo(MotivoAtencao.LIBERACAO_SOLICITADA);
+                assertThat(item.severity()).isEqualTo(Severidade.ALTA);
+                assertThat(item.evidence()).extracting(Evidencia::label)
+                        .contains("Dias seguidos sem dor", "Treinos sem dor", "Última dor");
+            });
+        }
+
+        @Test
+        @DisplayName("reporte e pedido no mesmo atleta → LESAO_REPORTADA principal e evidências dos dois")
+        void doisMotivosNoMesmoItem() {
+            Atleta atleta = atletaComLesao();
+            eventos(atleta,
+                    evento(atleta, InjuryEventKind.REPORTED, InjuryAuthorRole.ATHLETE, null, "dor", null, 5),
+                    evento(atleta, InjuryEventKind.CLEARANCE_REQUESTED, InjuryAuthorRole.ATHLETE,
+                            ClearanceSignal.SEM_DOR, null, ClearanceRequestStatus.PENDING, 2));
+
+            assertThat(service.getAttentionQueue()).singleElement().satisfies(item -> {
+                assertThat(item.primaryReason()).isEqualTo(MotivoAtencao.LESAO_REPORTADA);
+                assertThat(item.motivos()).containsExactly(MotivoAtencao.LESAO_REPORTADA, MotivoAtencao.LIBERACAO_SOLICITADA);
+                assertThat(item.evidence()).extracting(Evidencia::label).contains("Descrição", "Sinal");
+            });
+        }
+
+        @Test
+        @DisplayName("INATIVIDADE principal não esconde o pedido: motivos traz LIBERACAO_SOLICITADA (CA32)")
+        void inatividadeNaoEsconde() {
+            Atleta atleta = atletaAtivo("Ana", true);
+            atleta.setTemLesao(true);
+            roster(atleta);
+            comPlanoSemAlertas(atleta);
+            semPerdidos(atleta);
+            semTsb(atleta);
+            when(treinoRealizadoRepository.findTopByAtletaIdOrderByDataTreinoDesc(atleta.getId()))
+                    .thenReturn(Optional.of(treinoEm(20)));
+            eventos(atleta, evento(atleta, InjuryEventKind.CLEARANCE_REQUESTED, InjuryAuthorRole.ATHLETE,
+                    ClearanceSignal.SEM_DOR, null, ClearanceRequestStatus.PENDING, 3));
+
+            assertThat(service.getAttentionQueue()).singleElement().satisfies(item -> {
+                assertThat(item.primaryReason()).isEqualTo(MotivoAtencao.INATIVIDADE);
+                assertThat(item.motivos()).containsExactly(MotivoAtencao.INATIVIDADE, MotivoAtencao.LIBERACAO_SOLICITADA);
+            });
+        }
+
+        @Test
+        @DisplayName("atleta sem evento do episódio (lesão do cadastro) não entra por lesão")
+        void semEventos() {
+            Atleta atleta = atletaComLesao();
+            when(injuryEventRepository.findEventosDoEpisodioAbertoByTenant(tenantId)).thenReturn(List.of());
+
+            assertThat(service.getAttentionQueue()).isEmpty();
+            verify(injuryEventRepository).findEventosDoEpisodioAbertoByTenant(tenantId);
+        }
+
+        private Atleta atletaComLesao() {
+            Atleta atleta = atletaAtivo("Ana", true);
+            atleta.setTemLesao(true);
+            roster(atleta);
+            comPlanoSemAlertas(atleta);
+            semPerdidos(atleta);
+            semTsb(atleta);
+            when(treinoRealizadoRepository.findTopByAtletaIdOrderByDataTreinoDesc(atleta.getId()))
+                    .thenReturn(Optional.of(treinoEm(0)));
+            return atleta;
+        }
+
+        private void eventos(Atleta atleta, InjuryEvent... eventos) {
+            when(injuryEventRepository.findEventosDoEpisodioAbertoByTenant(tenantId)).thenReturn(List.of(eventos));
+        }
+
+        private InjuryEvent evento(Atleta atleta, InjuryEventKind kind, InjuryAuthorRole autor, ClearanceSignal sinal,
+                                   String texto, ClearanceRequestStatus status, int diasAtras) {
+            return InjuryEvent.builder().tenantId(tenantId).athleteId(atleta.getId()).kind(kind).authorRole(autor)
+                    .authorUserId(UUID.randomUUID()).signal(sinal).text(texto).requestStatus(status)
+                    .createdAt(OffsetDateTime.now(CLOCK).minusDays(diasAtras)).build();
+        }
+    }
+
     // ===== Helpers de montagem =====
+
+    private static TreinoRealizado treinoEm(int diasAtras) {
+        TreinoRealizado tr = new TreinoRealizado();
+        tr.setDataTreino(LocalDate.now(CLOCK).minusDays(diasAtras));
+        return tr;
+    }
 
     private void roster(Atleta... atletas) {
         when(atletaRepository.findAtivosByTenantIdOrderByNome(tenantId)).thenReturn(List.of(atletas));

@@ -1,7 +1,11 @@
 package br.com.menthoros.backend.services.helper;
 
 import br.com.menthoros.backend.dto.output.CoachAttentionItemOutputDto.Evidencia;
+import br.com.menthoros.backend.enums.ClearanceRequestStatus;
+import br.com.menthoros.backend.enums.ClearanceSignal;
 import br.com.menthoros.backend.enums.FaixaTsb;
+import br.com.menthoros.backend.enums.InjuryAuthorRole;
+import br.com.menthoros.backend.enums.InjuryEventKind;
 import br.com.menthoros.backend.enums.MotivoAtencao;
 import br.com.menthoros.backend.enums.MotivoRevisaoProva;
 import br.com.menthoros.backend.enums.Severidade;
@@ -14,6 +18,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -41,6 +46,8 @@ public class CoachAttentionSignalEvaluator {
     private static final String SOURCE_SEM_PLANO = "CoachAttentionSignalEvaluator.avaliarSemPlano";
     private static final String SOURCE_PROVA_ATLETA = "CoachAttentionSignalEvaluator.avaliarProvaPendente";
     private static final String SOURCE_DOR_RECORRENTE = "CoachAttentionSignalEvaluator.evaluateRecurringPain";
+    private static final String SOURCE_LESAO_REPORTADA = "CoachAttentionSignalEvaluator.evaluateReportedInjury";
+    private static final String SOURCE_LIBERACAO_SOLICITADA = "CoachAttentionSignalEvaluator.evaluateClearanceRequest";
     private static final DateTimeFormatter FORMATO_DATA_CURTA =
             DateTimeFormatter.ofPattern("dd MMM", Locale.forLanguageTag("pt-BR"));
     private static final DateTimeFormatter FORMATO_DIA_MES = DateTimeFormatter.ofPattern("dd/MM");
@@ -51,6 +58,8 @@ public class CoachAttentionSignalEvaluator {
     private static final int MAXIMO_DIAS_EVIDENCIA = 3;
     private static final int PROVA_PROXIMA_DIAS = 14;
     private static final int MAXIMO_COMENTARIO = 140;
+    private static final Set<InjuryEventKind> FECHA_REPORTE = Set.of(
+            InjuryEventKind.ACKNOWLEDGED, InjuryEventKind.CLEARED, InjuryEventKind.CLEARANCE_DECLINED);
 
     /** Fadiga/forma via classificação de TSB ({@link FaixaTsb}); INFO ou TSB nulo → sem sinal. */
     public Optional<SinalAtencao> avaliarFadiga(Double tsb) {
@@ -255,6 +264,69 @@ public class CoachAttentionSignalEvaluator {
                 + JANELA_DIAS_DOR + " dias" + (critica ? ", incluindo os dois últimos treinos com sensações informadas." : ".");
         return Optional.of(new SinalAtencao(MotivoAtencao.DOR_RECORRENTE, severidade,
                 List.copyOf(evidencias), rationale, List.of(SOURCE_DOR_RECORRENTE, "Sensacao.DOR")));
+    }
+
+    /**
+     * Lesão reportada pelo atleta e ainda sem ciência: existe {@code REPORTED} de autor {@code ATHLETE}
+     * sem {@code ACKNOWLEDGED}, {@code CLEARED} ou {@code CLEARANCE_DECLINED} do treinador depois dele,
+     * e {@code temLesao = true}. {@code CRITICA}. Lesão sem evento (onboarding/cadastro) não gera sinal.
+     *
+     * @param eventosDoEpisodio eventos do episódio aberto, do mais antigo ao mais novo
+     */
+    public Optional<SinalAtencao> evaluateReportedInjury(List<InjuryEventSignal> eventosDoEpisodio, boolean temLesao) {
+        if (!temLesao || eventosDoEpisodio == null) {
+            return Optional.empty();
+        }
+        InjuryEventSignal reporte = null;
+        for (InjuryEventSignal e : eventosDoEpisodio) {
+            if (e.kind() == InjuryEventKind.REPORTED && e.authorRole() == InjuryAuthorRole.ATHLETE) {
+                reporte = e;
+            } else if (reporte != null && e.authorRole() == InjuryAuthorRole.COACH && FECHA_REPORTE.contains(e.kind())) {
+                reporte = null;
+            }
+        }
+        if (reporte == null) {
+            return Optional.empty();
+        }
+        List<Evidencia> evidencias = new ArrayList<>();
+        evidencias.add(new Evidencia("Reportada em", reporte.createdAt().toLocalDate().format(FORMATO_DIA_MES)));
+        if (reporte.text() != null && !reporte.text().isBlank()) {
+            evidencias.add(new Evidencia("Descrição", reporte.text().strip()));
+        }
+        return Optional.of(new SinalAtencao(MotivoAtencao.LESAO_REPORTADA, Severidade.CRITICA,
+                List.copyOf(evidencias), "Atleta reportou lesão e o treinador ainda não deu ciência.",
+                List.of(SOURCE_LESAO_REPORTADA, "InjuryEventKind.REPORTED")));
+    }
+
+    /**
+     * Pedido de liberação pendente: o último {@code CLEARANCE_REQUESTED} do episódio está
+     * {@code PENDING}, sem limite de idade. {@code ALTA} porque o corte da fila é {@code >= ALTA}.
+     *
+     * @param evidenciaDor evidência de dor dos últimos 28 dias ({@link PainEvidence}); só consultada
+     *                     quando há pedido pendente, para não custar duas queries por atleta sem pedido
+     */
+    public Optional<SinalAtencao> evaluateClearanceRequest(List<InjuryEventSignal> eventosDoEpisodio,
+                                                           Supplier<List<Evidencia>> evidenciaDor) {
+        if (eventosDoEpisodio == null) {
+            return Optional.empty();
+        }
+        Optional<InjuryEventSignal> pedido = eventosDoEpisodio.stream()
+                .filter(e -> e.kind() == InjuryEventKind.CLEARANCE_REQUESTED)
+                .reduce((a, b) -> b)
+                .filter(e -> e.requestStatus() == ClearanceRequestStatus.PENDING);
+        if (pedido.isEmpty()) {
+            return Optional.empty();
+        }
+        InjuryEventSignal p = pedido.get();
+        List<Evidencia> evidencias = new ArrayList<>();
+        evidencias.add(new Evidencia("Pedido em", p.createdAt().toLocalDate().format(FORMATO_DIA_MES)));
+        if (p.signal() != null) {
+            evidencias.add(new Evidencia("Sinal", p.signal() == ClearanceSignal.SEM_DOR ? "sem dor" : "liberado pelo médico"));
+        }
+        evidencias.addAll(evidenciaDor.get());
+        return Optional.of(new SinalAtencao(MotivoAtencao.LIBERACAO_SOLICITADA, Severidade.ALTA,
+                List.copyOf(evidencias), "Atleta pediu liberação da lesão e o pedido segue pendente.",
+                List.of(SOURCE_LIBERACAO_SOLICITADA, "InjuryEventKind.CLEARANCE_REQUESTED")));
     }
 
     private static String descreverSessao(RecentWorkout w) {

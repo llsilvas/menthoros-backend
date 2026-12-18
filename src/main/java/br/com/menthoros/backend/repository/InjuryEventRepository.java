@@ -63,6 +63,26 @@ public interface InjuryEventRepository extends JpaRepository<InjuryEvent, UUID> 
     List<InjuryEvent> findEventosDoEpisodioAberto(@Param("tenantId") UUID tenantId,
                                                   @Param("athleteId") UUID athleteId);
 
+    /**
+     * Eventos do episódio aberto de todos os atletas do tenant, numa consulta só (a fila agrupa por
+     * {@code athleteId} fora do laço). Mesmo recorte de {@link #findEventosDoEpisodioAberto}.
+     * Idempotent: SIM — leitura. Side Effects: NONE. Tenant-aware: YES.
+     */
+    @Query("""
+        SELECT e FROM InjuryEvent e
+        WHERE e.tenantId = :tenantId
+          AND (NOT EXISTS (
+                   SELECT 1 FROM InjuryEvent c
+                   WHERE c.tenantId = :tenantId AND c.athleteId = e.athleteId
+                     AND c.kind = br.com.menthoros.backend.enums.InjuryEventKind.CLEARED)
+               OR e.createdAt > (
+                   SELECT MAX(c2.createdAt) FROM InjuryEvent c2
+                   WHERE c2.tenantId = :tenantId AND c2.athleteId = e.athleteId
+                     AND c2.kind = br.com.menthoros.backend.enums.InjuryEventKind.CLEARED))
+        ORDER BY e.createdAt ASC
+        """)
+    List<InjuryEvent> findEventosDoEpisodioAbertoByTenant(@Param("tenantId") UUID tenantId);
+
     /** Pedidos do episódio aberto, do mais novo ao mais antigo. Use {@link #ultimoPedidoDoEpisodio}. */
     @Query("""
         SELECT e FROM InjuryEvent e

@@ -4,6 +4,7 @@ import br.com.menthoros.backend.dto.output.CoachAttentionItemOutputDto;
 import br.com.menthoros.backend.dto.output.CoachAttentionItemOutputDto.Evidencia;
 import br.com.menthoros.backend.dto.output.RecommendationExplanation;
 import br.com.menthoros.backend.entity.Atleta;
+import br.com.menthoros.backend.entity.InjuryEvent;
 import br.com.menthoros.backend.entity.MetricasDiarias;
 import br.com.menthoros.backend.enums.ExplanationConfidence;
 import br.com.menthoros.backend.entity.PlanoMetaDados;
@@ -12,10 +13,13 @@ import br.com.menthoros.backend.domain.planner.RacePreparationRule;
 import br.com.menthoros.backend.enums.DistanciaProva;
 import br.com.menthoros.backend.entity.TreinoRealizado;
 import br.com.menthoros.backend.enums.AtletaStatus;
+import br.com.menthoros.backend.enums.MotivoAtencao;
 import br.com.menthoros.backend.enums.Severidade;
 import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
 import br.com.menthoros.backend.multitenancy.TenantContext;
 import br.com.menthoros.backend.repository.AtletaRepository;
+import br.com.menthoros.backend.repository.CheckinProntidaoRepository;
+import br.com.menthoros.backend.repository.InjuryEventRepository;
 import br.com.menthoros.backend.repository.MetricasDiariasRepository;
 import br.com.menthoros.backend.repository.PlanoMetadadosRepository;
 import br.com.menthoros.backend.repository.ProvaRepository;
@@ -23,6 +27,8 @@ import br.com.menthoros.backend.repository.TreinoPlanejadoRepository;
 import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
 import br.com.menthoros.backend.services.CoachAttentionQueueService;
 import br.com.menthoros.backend.services.helper.CoachAttentionSignalEvaluator;
+import br.com.menthoros.backend.services.helper.InjuryEventSignal;
+import br.com.menthoros.backend.services.helper.PainEvidence;
 import br.com.menthoros.backend.services.helper.ProvaPendenteSinal;
 import br.com.menthoros.backend.services.helper.RecentWorkout;
 import br.com.menthoros.backend.services.helper.SinalAtencao;
@@ -76,6 +82,8 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
     private final TreinoPlanejadoRepository treinoPlanejadoRepository;
     private final TreinoRealizadoRepository treinoRealizadoRepository;
     private final ProvaRepository provaRepository;
+    private final InjuryEventRepository injuryEventRepository;
+    private final CheckinProntidaoRepository checkinProntidaoRepository;
     private final CoachAttentionSignalEvaluator evaluator;
     private final Clock clock;
 
@@ -105,10 +113,16 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
                 .stream()
                 .collect(Collectors.groupingBy(p -> p.getAtleta().getId()));
 
+        // Eventos do episódio aberto, também em lote por tenant.
+        Map<UUID, List<InjuryEvent>> eventosDeLesao = injuryEventRepository.findEventosDoEpisodioAbertoByTenant(tenantId)
+                .stream()
+                .collect(Collectors.groupingBy(InjuryEvent::getAthleteId));
+
         List<CoachAttentionItemOutputDto> fila = atletaRepository.findAtivosByTenantIdOrderByNome(tenantId).stream()
                 .filter(atleta -> atleta.getAtivo() != AtletaStatus.INATIVO)
                 .map(atleta -> montarItem(atleta, hoje, inicioJanela, geradoEm,
-                        provasPendentes.getOrDefault(atleta.getId(), List.of())))
+                        provasPendentes.getOrDefault(atleta.getId(), List.of()),
+                        eventosDeLesao.getOrDefault(atleta.getId(), List.of())))
                 .flatMap(Optional::stream)
                 .filter(item -> item.severity().getPeso() >= CORTE_SEVERIDADE)
                 .sorted(ORDENACAO)
@@ -132,7 +146,8 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
 
         return atletaRepository.findByIdAndTenantId(atletaId, tenantId)
                 .flatMap(atleta -> montarItem(atleta, hoje, inicioJanela, geradoEm,
-                        provaRepository.findPendentesRevisaoByAtleta(atletaId, tenantId, hoje)))
+                        provaRepository.findPendentesRevisaoByAtleta(atletaId, tenantId, hoje),
+                        injuryEventRepository.findEventosDoEpisodioAberto(tenantId, atletaId)))
                 .stream()
                 .filter(item -> item.severity().getPeso() >= CORTE_SEVERIDADE)
                 .sorted(ORDENACAO)
@@ -143,7 +158,8 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
     /** Deriva todos os sinais do atleta e consolida em um único item (motivo principal = maior severidade). */
     private Optional<CoachAttentionItemOutputDto> montarItem(Atleta atleta, LocalDate hoje,
                                                             LocalDate inicioJanela, Instant geradoEm,
-                                                            List<Prova> provasPendentes) {
+                                                            List<Prova> provasPendentes,
+                                                            List<InjuryEvent> eventosDeLesao) {
         UUID atletaId = atleta.getId();
 
         Double tsb = metricasDiariasRepository.findLatestByAtletaId(atletaId)
@@ -169,6 +185,10 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
         evaluator.avaliarZonasVencidas(atleta.precisaAtualizarTestes()).ifPresent(sinais::add);
         evaluator.avaliarProvaPendente(provasPendentes.stream().map(p -> paraSinal(p, hoje)).toList())
                 .ifPresent(sinais::add);
+        // Os dois sinais de lesão não dependem do flag da dor recorrente (design D2).
+        List<InjuryEventSignal> episodio = eventosDeLesao.stream().map(InjuryEventSignal::from).toList();
+        evaluator.evaluateReportedInjury(episodio, Boolean.TRUE.equals(atleta.getTemLesao())).ifPresent(sinais::add);
+        evaluator.evaluateClearanceRequest(episodio, () -> evidenciaDeDor(atletaId, hoje)).ifPresent(sinais::add);
         if (painSignalEnabled) {
             evaluator.evaluateRecurringPain(realizadosComSensacoes(atletaId, hoje), hoje, () -> diasAteProvaAlvo(atletaId, hoje))
                     .ifPresent(sinais::add);
@@ -178,10 +198,11 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
             return Optional.empty();
         }
 
-        SinalAtencao principal = sinais.stream()
-                .max(Comparator.comparingInt((SinalAtencao s) -> s.severidade().getPeso())
-                        .thenComparingInt(s -> s.motivo().getPeso()))
-                .orElseThrow();
+        Comparator<SinalAtencao> porPrioridade = Comparator.comparingInt((SinalAtencao s) -> s.severidade().getPeso())
+                .thenComparingInt(s -> s.motivo().getPeso());
+        SinalAtencao principal = sinais.stream().max(porPrioridade).orElseThrow();
+        List<MotivoAtencao> motivos = sinais.stream().sorted(porPrioridade.reversed())
+                .map(SinalAtencao::motivo).toList();
 
         List<Evidencia> evidencias = consolidarEvidencias(sinais, principal);
         int priorityScore = principal.severidade().getPeso() * 100 + principal.motivo().getPeso();
@@ -197,7 +218,8 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
                 principal.motivo().getSuggestedAction(),
                 geradoEm,
                 evidencias,
-                explanation
+                explanation,
+                motivos
         ));
     }
 
@@ -222,6 +244,22 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
                 .map(tr -> new RecentWorkout(tr.getDataTreino(), tr.getTipoTreino(), tr.getPercepcaoEsforco(),
                         tr.getSensacoes().contains(Sensacao.DOR), tr.getFeedbackAtleta()))
                 .toList();
+    }
+
+    /** Check-ins e realizados dos últimos 28 dias; só roda com pedido pendente (ver o avaliador). */
+    private List<Evidencia> evidenciaDeDor(UUID atletaId, LocalDate hoje) {
+        UUID tenantId = TenantContext.getRequiredTenantId();
+        LocalDate inicio = hoje.minusDays(PainEvidence.JANELA_DIAS - 1L);
+        List<PainEvidence.CheckinDor> checkins = checkinProntidaoRepository
+                .findByAtletaIdAndDataBetween(atletaId, inicio, hoje, tenantId).stream()
+                .map(c -> new PainEvidence.CheckinDor(c.getData(), c.getDoresMusculares())).toList();
+        List<RecentWorkout> realizados = treinoRealizadoRepository
+                .findWithSensacoesForPainWindow(tenantId, atletaId, inicio, hoje).stream()
+                .filter(tr -> tr.getSensacoes() != null && !tr.getSensacoes().isEmpty())
+                .map(tr -> new RecentWorkout(tr.getDataTreino(), tr.getTipoTreino(), tr.getPercepcaoEsforco(),
+                        tr.getSensacoes().contains(Sensacao.DOR), null))
+                .toList();
+        return PainEvidence.calcular(checkins, realizados, hoje).paraEvidencias();
     }
 
     private Optional<Integer> diasAteProvaAlvo(UUID atletaId, LocalDate hoje) {
