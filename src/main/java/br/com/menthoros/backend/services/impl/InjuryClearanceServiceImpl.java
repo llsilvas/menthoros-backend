@@ -4,6 +4,7 @@ import br.com.menthoros.backend.domain.injury.InjuryClearanceRule;
 import br.com.menthoros.backend.dto.output.ReporteLesaoOutputDto;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.InjuryEvent;
+import br.com.menthoros.backend.enums.AtletaStatus;
 import br.com.menthoros.backend.enums.ClearanceRequestStatus;
 import br.com.menthoros.backend.enums.ClearanceSignal;
 import br.com.menthoros.backend.enums.InjuryAuthorRole;
@@ -62,7 +63,7 @@ public class InjuryClearanceServiceImpl implements InjuryClearanceService {
     public ReporteLesaoOutputDto report(UUID atletaId, String descricao) {
         UUID autor = subjectComoUuid();
         String texto = textoOuNulo(descricao);
-        Atleta atleta = atletaTravado(atletaId);
+        Atleta atleta = atletaAtivoTravado(atletaId);
         boolean lesaoAtiva = Boolean.TRUE.equals(atleta.getTemLesao());
 
         if (!lesaoAtiva) {
@@ -89,7 +90,7 @@ public class InjuryClearanceServiceImpl implements InjuryClearanceService {
     })
     public void requestClearance(UUID atletaId, ClearanceSignal tipo) {
         UUID autor = subjectComoUuid();
-        Atleta atleta = atletaTravado(atletaId);
+        Atleta atleta = atletaAtivoTravado(atletaId);
         exigirLesaoAtiva(atleta);
         if (pedidoPendente(atleta).isPresent()) {
             throw new DomainConflictCodeException(PEDIDO_JA_PENDENTE, "Já existe um pedido de liberação em aberto.");
@@ -192,6 +193,15 @@ public class InjuryClearanceServiceImpl implements InjuryClearanceService {
         UUID tenantId = TenantContext.getRequiredTenantId();
         return atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Atleta não encontrado: " + atletaId));
+    }
+
+    /** Ações do atleta: INATIVO é 404, checado no atleta lido com a trava (CA37). */
+    private Atleta atletaAtivoTravado(UUID atletaId) {
+        Atleta atleta = atletaTravado(atletaId);
+        if (atleta.getAtivo() == AtletaStatus.INATIVO) {
+            throw new ResourceNotFoundException("Atleta não encontrado: " + atletaId);
+        }
+        return atleta;
     }
 
     private static void exigirLesaoAtiva(Atleta atleta) {

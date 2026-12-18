@@ -497,6 +497,44 @@ class InjuryClearanceServiceImplTest extends AbstractIntegrationTest {
         return assessoriaRepository.save(t).getId();
     }
 
+    @Nested
+    @DisplayName("atleta INATIVO (CA37)")
+    class AtletaInativo {
+
+        private void inativar() {
+            Atleta a = recarregar();
+            a.setAtivo(AtletaStatus.INATIVO);
+            atletaRepository.save(a);
+            entityManager.flush();
+            entityManager.clear();
+        }
+
+        @Test
+        @DisplayName("report responde 404 e não grava evento nem lesão")
+        void reportNaoEncontra() {
+            inativar();
+
+            assertThatThrownBy(() -> service.report(atleta, "dor no joelho"))
+                    .isInstanceOf(ResourceNotFoundException.class);
+
+            assertThat(eventos()).isEmpty();
+            assertThat(recarregar().getTemLesao()).isFalse();
+            assertThat(recarregar().getDescricaoLesao()).isNull();
+        }
+
+        @Test
+        @DisplayName("requestClearance responde 404 mesmo com lesão ativa e não grava pedido")
+        void pedidoNaoEncontra() {
+            service.report(atleta, "dor no joelho");
+            inativar();
+
+            assertThatThrownBy(() -> service.requestClearance(atleta, ClearanceSignal.LIBERADO_MEDICO))
+                    .isInstanceOf(ResourceNotFoundException.class);
+
+            assertThat(eventos()).hasSize(1);
+        }
+    }
+
     private UUID novoAtleta(UUID tenantId, boolean temLesao, String descricao) {
         Atleta a = new Atleta();
         a.setNome("Atleta Clearance");

@@ -185,6 +185,21 @@ class InjuryClearanceControllerAuthTest {
     }
 
     @Test
+    @DisplayName("atleta INATIVO: reporte e pedido de liberação devolvem 404 (CA37)")
+    void atletaInativo() throws Exception {
+        doThrow(new ResourceNotFoundException("Atleta não encontrado: " + atleta)).when(service).report(any(), any());
+        doThrow(new ResourceNotFoundException("Atleta não encontrado: " + atleta)).when(service)
+                .requestClearance(any(), any());
+
+        mockMvc.perform(post(ME).with(atletaJwt()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"descricao\":\"dor\"}"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post(ME + "/sinal-liberacao").with(atletaJwt()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tipo\":\"SEM_DOR\"}"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     @DisplayName("sem autenticação devolve 401")
     void semAutenticacao() throws Exception {
         mockMvc.perform(post(ME).contentType(MediaType.APPLICATION_JSON).content("{}"))
