@@ -37,6 +37,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -53,6 +54,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
@@ -85,6 +87,13 @@ class InjuryClearanceConcurrencyIT extends AbstractIntegrationTest {
     @MockitoBean private AuthenticatedPrincipalResolver principalResolver;
     @MockitoBean private AtletaProgressService atletaProgressService;
     @MockitoBean private KeycloakOrganizationGateway keycloak;
+
+    @Test
+    @DisplayName("registrarLiberacaoPeloCadastro sem transação do chamador é recusado")
+    void liberacaoPeloCadastroExigeTransacao() {
+        assertThatThrownBy(() -> service.registrarLiberacaoPeloCadastro(new Atleta()))
+                .isInstanceOf(IllegalTransactionStateException.class);
+    }
 
     private final TransactionTemplate tx() {
         return new TransactionTemplate(txManager);

@@ -24,7 +24,9 @@ CREATE TABLE IF NOT EXISTS tb_injury_event (
     text VARCHAR(500),
     request_status VARCHAR(20) CHECK (request_status IN ('PENDING', 'CONFIRMED', 'DECLINED', 'CANCELLED')),
     resolved_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    CONSTRAINT ck_injury_event_request_status
+        CHECK ((kind = 'CLEARANCE_REQUESTED') = (request_status IS NOT NULL))
 );
 
 CREATE INDEX IF NOT EXISTS idx_injury_event_tenant_athlete

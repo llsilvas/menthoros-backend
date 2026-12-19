@@ -10,6 +10,8 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -76,6 +78,16 @@ class InjuryEventMigrationTest extends AbstractIntegrationTest {
         UUID tenant = tenantDe(atleta);
         assertThatThrownBy(() -> inserir(tenant, atleta, "INVENTADO", "ATHLETE", null))
                 .hasMessageContaining("violates check constraint");
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {"REPORTED, PENDING", "CLEARANCE_REQUESTED, NULL"}, nullValues = "NULL")
+    @DisplayName("request_status existe se, e só se, o evento é um pedido de liberação")
+    void statusSoNoPedido(String kind, String status) {
+        UUID atleta = atletaExistente();
+        UUID tenant = tenantDe(atleta);
+        assertThatThrownBy(() -> inserir(tenant, atleta, kind, "ATHLETE", status))
+                .hasMessageContaining("ck_injury_event_request_status");
     }
 
     private UUID atletaExistente() {
