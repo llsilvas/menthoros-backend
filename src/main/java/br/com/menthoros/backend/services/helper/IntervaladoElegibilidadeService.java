@@ -181,11 +181,11 @@ public class IntervaladoElegibilidadeService {
         // ── PORTÃO 1: Contraindicações absolutas ─────────────────────────────
 
         if (atleta != null && Boolean.TRUE.equals(atleta.getTemLesao())) {
-            String desc = sanitizarDescricaoLesao(atleta.getDescricaoLesao());
+            // sem a descrição: é texto do atleta, e aqui viraria regra obrigatória do prompt (CA39) e log
             return criarSubstituido(
                     TipoTreino.REGENERATIVO,
-                    "Lesao ativa: " + desc,
-                    "INTERVALADO PROIBIDO — atleta com lesao ativa (" + desc + "). "
+                    "Lesao ativa",
+                    "INTERVALADO PROIBIDO — atleta com lesao ativa. "
                     + "Prescrever apenas REGENERATIVO ou CONTINUO leve em Z1-Z2.");
         }
 
@@ -490,10 +490,5 @@ public class IntervaladoElegibilidadeService {
             CategoriaIntervalado categoria, String motivo, String instrucao) {
         log.warn("IntervaladoElegibilidade: DEGRADADO para Categoria {} — {}", categoria, motivo);
         return new RecomendacaoIntervalado.Degradado(categoria, motivo, instrucao);
-    }
-
-    private String sanitizarDescricaoLesao(String descricao) {
-        if (descricao == null || descricao.isBlank()) return "sem descricao";
-        return descricao.substring(0, Math.min(80, descricao.length()));
     }
 }

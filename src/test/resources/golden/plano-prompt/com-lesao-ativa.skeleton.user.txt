@@ -18,7 +18,7 @@
 **Dados:**
 ## ⛔ REGRAS QUE VOCÊ NÃO PODE VIOLAR
 
-- PROIBIDO qualquer treino intensivo (INTERVALADO/TIRO/SUBIDA/FARTLEK) esta semana. Tipo substituto obrigatório: Regenerativo. Fundamento: Lesao ativa: Tendinite no tendão de Aquiles direito. INTERVALADO PROIBIDO — atleta com lesao ativa (Tendinite no tendão de Aquiles direito). Prescrever apenas REGENERATIVO ou CONTINUO leve em Z1-Z2.
+- PROIBIDO qualquer treino intensivo (INTERVALADO/TIRO/SUBIDA/FARTLEK) esta semana. Tipo substituto obrigatório: Regenerativo. Fundamento: Lesao ativa. INTERVALADO PROIBIDO — atleta com lesao ativa. Prescrever apenas REGENERATIVO ou CONTINUO leve em Z1-Z2.
 - O `ritmoAlvo` (paceMin) de cada treino NÃO pode ser mais rápido que o teto do seu tipo:
 - REGENERATIVO: não mais rápido que 6:52/km
 - CONTINUO: não mais rápido que 5:48/km
