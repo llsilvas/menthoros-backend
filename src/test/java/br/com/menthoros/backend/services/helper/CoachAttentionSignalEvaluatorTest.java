@@ -621,6 +621,19 @@ class CoachAttentionSignalEvaluatorTest {
         }
 
         @Test
+        @DisplayName("as datas saem no dia de Brasília: 22h do dia 20 chega do banco como 01h UTC do dia 21")
+        void datasNoFusoDeBrasilia() {
+            var noite = OffsetDateTime.of(2026, 11, 21, 1, 0, 0, 0, ZoneOffset.UTC);
+            var reporte = new InjuryEventSignal(InjuryEventKind.REPORTED, InjuryAuthorRole.ATHLETE, null, "x", null, noite);
+            var pedido = new InjuryEventSignal(InjuryEventKind.CLEARANCE_REQUESTED, InjuryAuthorRole.ATHLETE,
+                    ClearanceSignal.SEM_DOR, null, ClearanceRequestStatus.PENDING, noite);
+            assertThat(evaluator.evaluateReportedInjury(List.of(reporte), true, null).orElseThrow().evidencias())
+                    .contains(new Evidencia("Reportada em", "20/11"));
+            assertThat(evaluator.evaluateClearanceRequest(List.of(reporte, pedido), null, List::of).orElseThrow().evidencias())
+                    .contains(new Evidencia("Pedido em", "20/11"), new Evidencia("Lesão desde", "20/11"));
+        }
+
+        @Test
         @DisplayName("LIBERADO_MEDICO aparece como 'liberado pelo médico'")
         void liberadoMedico() {
             var pedido = evento(InjuryEventKind.CLEARANCE_REQUESTED, InjuryAuthorRole.ATHLETE,

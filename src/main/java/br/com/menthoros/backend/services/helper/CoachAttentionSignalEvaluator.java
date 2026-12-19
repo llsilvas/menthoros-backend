@@ -1,5 +1,6 @@
 package br.com.menthoros.backend.services.helper;
 
+import br.com.menthoros.backend.domain.planner.SeasonWeekLock;
 import br.com.menthoros.backend.dto.output.CoachAttentionItemOutputDto.Evidencia;
 import br.com.menthoros.backend.enums.ClearanceRequestStatus;
 import br.com.menthoros.backend.enums.ClearanceSignal;
@@ -12,6 +13,7 @@ import br.com.menthoros.backend.enums.Severidade;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -291,7 +293,7 @@ public class CoachAttentionSignalEvaluator {
             return Optional.empty();
         }
         List<Evidencia> evidencias = new ArrayList<>();
-        evidencias.add(new Evidencia("Reportada em", reporte.createdAt().toLocalDate().format(FORMATO_DIA_MES)));
+        evidencias.add(new Evidencia("Reportada em", diaMes(reporte.createdAt())));
         if (reporte.text() != null && !reporte.text().isBlank()) {
             evidencias.add(new Evidencia("Descrição", reporte.text().strip()));
         } else if (descricaoLesao != null && !descricaoLesao.isBlank()) {
@@ -325,7 +327,7 @@ public class CoachAttentionSignalEvaluator {
         }
         InjuryEventSignal p = pedido.get();
         List<Evidencia> evidencias = new ArrayList<>();
-        evidencias.add(new Evidencia("Pedido em", p.createdAt().toLocalDate().format(FORMATO_DIA_MES)));
+        evidencias.add(new Evidencia("Pedido em", diaMes(p.createdAt())));
         if (p.signal() != null) {
             evidencias.add(new Evidencia("Sinal", p.signal() == ClearanceSignal.SEM_DOR ? "sem dor" : "liberado pelo médico"));
         }
@@ -336,10 +338,15 @@ public class CoachAttentionSignalEvaluator {
         // lesão marcada pelo treinador no cadastro não tem reporte: fica sem a data
         eventosDoEpisodio.stream().filter(e -> e.kind() == InjuryEventKind.REPORTED).findFirst()
                 .ifPresent(e -> evidencias.add(
-                        new Evidencia("Lesão desde", e.createdAt().toLocalDate().format(FORMATO_DIA_MES))));
+                        new Evidencia("Lesão desde", diaMes(e.createdAt()))));
         return Optional.of(new SinalAtencao(MotivoAtencao.LIBERACAO_SOLICITADA, Severidade.ALTA,
                 List.copyOf(evidencias), "Atleta pediu liberação da lesão e o pedido segue pendente.",
                 List.of(SOURCE_LIBERACAO_SOLICITADA, "InjuryEventKind.CLEARANCE_REQUESTED")));
+    }
+
+    /** O banco devolve o instante em UTC; o treinador lê o dia de Brasília. */
+    private static String diaMes(OffsetDateTime instante) {
+        return instante.atZoneSameInstant(SeasonWeekLock.FUSO).format(FORMATO_DIA_MES);
     }
 
     private static String descreverSessao(RecentWorkout w) {
