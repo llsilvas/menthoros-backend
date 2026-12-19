@@ -306,10 +306,12 @@ public class CoachAttentionSignalEvaluator {
      * Pedido de liberação pendente: o último {@code CLEARANCE_REQUESTED} do episódio está
      * {@code PENDING}, sem limite de idade. {@code ALTA} porque o corte da fila é {@code >= ALTA}.
      *
+     * @param descricaoLesao descrição vigente no atleta; em branco, a evidência não a traz
      * @param evidenciaDor evidência de dor dos últimos 28 dias ({@link PainEvidence}); só consultada
      *                     quando há pedido pendente, para não custar duas queries por atleta sem pedido
      */
     public Optional<SinalAtencao> evaluateClearanceRequest(List<InjuryEventSignal> eventosDoEpisodio,
+                                                           String descricaoLesao,
                                                            Supplier<List<Evidencia>> evidenciaDor) {
         if (eventosDoEpisodio == null) {
             return Optional.empty();
@@ -328,6 +330,13 @@ public class CoachAttentionSignalEvaluator {
             evidencias.add(new Evidencia("Sinal", p.signal() == ClearanceSignal.SEM_DOR ? "sem dor" : "liberado pelo médico"));
         }
         evidencias.addAll(evidenciaDor.get());
+        if (descricaoLesao != null && !descricaoLesao.isBlank()) {
+            evidencias.add(new Evidencia("Lesão registrada", descricaoLesao.strip()));
+        }
+        // lesão marcada pelo treinador no cadastro não tem reporte: fica sem a data
+        eventosDoEpisodio.stream().filter(e -> e.kind() == InjuryEventKind.REPORTED).findFirst()
+                .ifPresent(e -> evidencias.add(
+                        new Evidencia("Lesão desde", e.createdAt().toLocalDate().format(FORMATO_DIA_MES))));
         return Optional.of(new SinalAtencao(MotivoAtencao.LIBERACAO_SOLICITADA, Severidade.ALTA,
                 List.copyOf(evidencias), "Atleta pediu liberação da lesão e o pedido segue pendente.",
                 List.of(SOURCE_LIBERACAO_SOLICITADA, "InjuryEventKind.CLEARANCE_REQUESTED")));

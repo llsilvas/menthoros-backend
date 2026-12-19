@@ -201,7 +201,8 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
         List<InjuryEventSignal> episodio = eventosDeLesao.stream().map(InjuryEventSignal::from).toList();
         evaluator.evaluateReportedInjury(episodio, Boolean.TRUE.equals(atleta.getTemLesao()), atleta.getDescricaoLesao())
                 .ifPresent(sinais::add);
-        evaluator.evaluateClearanceRequest(episodio, () -> evidenciaDeDor(atletaId, hoje)).ifPresent(sinais::add);
+        evaluator.evaluateClearanceRequest(episodio, atleta.getDescricaoLesao(), () -> evidenciaDeDor(atletaId, hoje))
+                .ifPresent(sinais::add);
         if (painSignalEnabled) {
             evaluator.evaluateRecurringPain(realizadosComSensacoes(atletaId, hoje), hoje, () -> diasAteProvaAlvo(atletaId, hoje))
                     .ifPresent(sinais::add);
