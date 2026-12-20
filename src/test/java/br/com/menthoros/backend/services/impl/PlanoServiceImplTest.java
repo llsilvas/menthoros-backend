@@ -2160,6 +2160,202 @@ class PlanoServiceImplTest {
             verifyNoInteractions(integracaoExternaRepository);
         }
 
+        /** Plano reaberto com dois treinos: um em revisão (sexta), outro intacto. */
+        private PlanoSemanal planoReabertoComTreinoEmRevisao(TreinoPlanejado emRevisao, TreinoPlanejado intacto) {
+            PlanoSemanal plano = criarPlanoSemanalMock();
+            plano.setReviewStatus(PlanoReviewStatus.AGUARDANDO_REVISAO);
+            plano.setMotivoReabertura(br.com.menthoros.backend.enums.MotivoReaberturaRevisao.PROVA_INSERIDA);
+            emRevisao.setId(UUID.randomUUID());
+            emRevisao.setDataTreino(java.time.LocalDate.of(2026, 7, 3));
+            emRevisao.setRevisaoPendente(true);
+            intacto.setId(UUID.randomUUID());
+            intacto.setDataTreino(java.time.LocalDate.of(2026, 7, 1));
+            plano.setTreinosPlanejados(new java.util.ArrayList<>(List.of(emRevisao, intacto)));
+            return plano;
+        }
+
+        private void stubPlano(PlanoSemanal plano, TreinoPlanejado... treinos) {
+            when(treinoRealizadoRepository.findByAtletaIdAndTenantIdAndDataTreinoBetween(
+                    any(), any(), any(), any())).thenReturn(List.of());
+            when(planoSemanalMapper.toOutputDto(plano)).thenReturn(planoSemanalOutputDtoStub(0.0).toBuilder()
+                    .treinosPlanejados(java.util.Arrays.stream(treinos)
+                            .map(t -> br.com.menthoros.backend.dto.output.TreinoPlanejadoOutputDto.builder()
+                                    .id(t.getId()).build())
+                            .toList())
+                    .build());
+        }
+
+        @Test
+        @DisplayName("D5: atleta não recebe o treino em revisão e vê o plano e o dia marcados")
+        void atletaNaoRecebeTreinoEmRevisao() {
+            UUID atletaId = UUID.randomUUID();
+            TreinoPlanejado emRevisao = new TreinoPlanejado();
+            TreinoPlanejado intacto = new TreinoPlanejado();
+            PlanoSemanal plano = planoReabertoComTreinoEmRevisao(emRevisao, intacto);
+            when(planoSemanalRepository.findVisiveisParaAtletaOrderBySemanaInicioDesc(atletaId, tenantId))
+                    .thenReturn(List.of(plano));
+            stubPlano(plano, emRevisao, intacto);
+
+            PlanoSemanalOutputDto resultado = planoService.buscarPlanoPorAtleta(atletaId, true);
+
+            assertThat(resultado.treinosPlanejados())
+                    .extracting(br.com.menthoros.backend.dto.output.TreinoPlanejadoOutputDto::id)
+                    .containsExactly(intacto.getId());
+            assertThat(resultado.emRevisao()).isTrue();
+            assertThat(resultado.diasEmRevisao()).containsExactly(java.time.LocalDate.of(2026, 7, 3));
+        }
+
+        private void stubPlanoComVolume(PlanoSemanal plano, double volume, TreinoPlanejado... treinos) {
+            plano.setVolumePlanejadoKm(java.math.BigDecimal.valueOf(volume));
+            plano.setVolumeAlvoKm(java.math.BigDecimal.valueOf(volume));
+            when(treinoRealizadoRepository.findByAtletaIdAndTenantIdAndDataTreinoBetween(
+                    any(), any(), any(), any())).thenReturn(List.of());
+            when(planoSemanalMapper.toOutputDto(plano)).thenReturn(planoSemanalOutputDtoStub(0.0).toBuilder()
+                    .volumePlanejadoKm(volume)
+                    .volumeAlvoKm(volume)
+                    .treinosPlanejados(java.util.Arrays.stream(treinos)
+                            .map(t -> br.com.menthoros.backend.dto.output.TreinoPlanejadoOutputDto.builder()
+                                    .id(t.getId()).build())
+                            .toList())
+                    .build());
+        }
+
+        private PlanoSemanalOutputDto atletaVeOPlano(PlanoSemanal plano) {
+            UUID atletaId = UUID.randomUUID();
+            when(planoSemanalRepository.findVisiveisParaAtletaOrderBySemanaInicioDesc(atletaId, tenantId))
+                    .thenReturn(List.of(plano));
+            return planoService.buscarPlanoPorAtleta(atletaId, true);
+        }
+
+        @Test
+        @DisplayName("N7m: edição oculta de distância não aparece — o atleta vê o volume aprovado, planejado e alvo")
+        void volumeDoAtletaDescontaEdicaoOculta() {
+            TreinoPlanejado emRevisao = new TreinoPlanejado();
+            TreinoPlanejado intacto = new TreinoPlanejado();
+            PlanoSemanal plano = planoReabertoComTreinoEmRevisao(emRevisao, intacto);
+            emRevisao.setDistanciaKm(java.math.BigDecimal.valueOf(20));
+            emRevisao.setDataOrigemRevisao(java.time.LocalDate.of(2026, 7, 3));
+            emRevisao.setDistanciaAprovadaKm(java.math.BigDecimal.valueOf(10));
+            stubPlanoComVolume(plano, 30, emRevisao, intacto);
+
+            PlanoSemanalOutputDto resultado = atletaVeOPlano(plano);
+
+            assertThat(resultado.volumePlanejadoKm()).isEqualTo(20.0);
+            assertThat(resultado.volumeAlvoKm()).isEqualTo(20.0);
+        }
+
+        @Test
+        @DisplayName("N7c3: treino criado na reabertura (sem captura) sai inteiro do volume do atleta")
+        void treinoCriadoNaRevisaoSaiDoVolume() {
+            TreinoPlanejado emRevisao = new TreinoPlanejado();
+            TreinoPlanejado intacto = new TreinoPlanejado();
+            PlanoSemanal plano = planoReabertoComTreinoEmRevisao(emRevisao, intacto);
+            emRevisao.setDistanciaKm(java.math.BigDecimal.valueOf(12));
+            stubPlanoComVolume(plano, 30, emRevisao, intacto);
+
+            assertThat(atletaVeOPlano(plano).volumePlanejadoKm()).isEqualTo(18.0);
+        }
+
+        @Test
+        @DisplayName("N7m'': sem treino em revisão (prova substituiu o editado), o atleta vê o total atual")
+        void semTreinoEmRevisaoVeOTotalAtual() {
+            TreinoPlanejado intacto = new TreinoPlanejado();
+            intacto.setId(UUID.randomUUID());
+            PlanoSemanal plano = criarPlanoSemanalMock();
+            plano.setReviewStatus(PlanoReviewStatus.AGUARDANDO_REVISAO);
+            plano.setMotivoReabertura(br.com.menthoros.backend.enums.MotivoReaberturaRevisao.PROVA_INSERIDA);
+            plano.setTreinosPlanejados(new java.util.ArrayList<>(List.of(intacto)));
+            stubPlanoComVolume(plano, 5, intacto);
+
+            PlanoSemanalOutputDto resultado = atletaVeOPlano(plano);
+
+            assertThat(resultado.volumePlanejadoKm()).isEqualTo(5.0);
+            assertThat(resultado.volumeAlvoKm()).isEqualTo(5.0);
+        }
+
+        @Test
+        @DisplayName("D2: o volume do atleta nunca fica negativo")
+        void volumeDoAtletaNaoFicaNegativo() {
+            TreinoPlanejado emRevisao = new TreinoPlanejado();
+            TreinoPlanejado intacto = new TreinoPlanejado();
+            PlanoSemanal plano = planoReabertoComTreinoEmRevisao(emRevisao, intacto);
+            emRevisao.setDistanciaKm(java.math.BigDecimal.valueOf(40));
+            stubPlanoComVolume(plano, 30, emRevisao, intacto);
+
+            assertThat(atletaVeOPlano(plano).volumePlanejadoKm()).isEqualTo(0.0);
+        }
+
+        @Test
+        @DisplayName("D2: o treinador vê os volumes atuais, sem o desconto")
+        void treinadorVeOsVolumesAtuais() {
+            UUID atletaId = UUID.randomUUID();
+            TreinoPlanejado emRevisao = new TreinoPlanejado();
+            TreinoPlanejado intacto = new TreinoPlanejado();
+            PlanoSemanal plano = planoReabertoComTreinoEmRevisao(emRevisao, intacto);
+            emRevisao.setDistanciaKm(java.math.BigDecimal.valueOf(20));
+            stubPlanoComVolume(plano, 30, emRevisao, intacto);
+            when(planoSemanalRepository.findAtivosPorAtleta(atletaId, tenantId)).thenReturn(List.of(plano));
+
+            PlanoSemanalOutputDto resultado = planoService.buscarPlanoPorAtleta(atletaId, false);
+
+            assertThat(resultado.volumePlanejadoKm()).isEqualTo(30.0);
+        }
+
+        @Test
+        @DisplayName("D1: diasEmRevisao une o dia dos treinos omitidos e as origens guardadas no plano, sem repetir")
+        void diasEmRevisaoIncluiOrigens() {
+            UUID atletaId = UUID.randomUUID();
+            TreinoPlanejado emRevisao = new TreinoPlanejado();
+            TreinoPlanejado intacto = new TreinoPlanejado();
+            PlanoSemanal plano = planoReabertoComTreinoEmRevisao(emRevisao, intacto);
+            plano.setDiasOrigemRevisao("2026-07-01,2026-07-03");
+            when(planoSemanalRepository.findVisiveisParaAtletaOrderBySemanaInicioDesc(atletaId, tenantId))
+                    .thenReturn(List.of(plano));
+            stubPlano(plano, emRevisao, intacto);
+
+            PlanoSemanalOutputDto resultado = planoService.buscarPlanoPorAtleta(atletaId, true);
+
+            assertThat(resultado.diasEmRevisao()).containsExactly(
+                    java.time.LocalDate.of(2026, 7, 1), java.time.LocalDate.of(2026, 7, 3));
+        }
+
+        @Test
+        @DisplayName("D5: plano aprovado chega ao atleta sem selo de revisão")
+        void planoAprovadoSemSelo() {
+            UUID atletaId = UUID.randomUUID();
+            PlanoSemanal plano = criarPlanoSemanalMock();
+            plano.setReviewStatus(PlanoReviewStatus.APROVADO);
+            TreinoPlanejado treino = new TreinoPlanejado();
+            treino.setId(UUID.randomUUID());
+            plano.setTreinosPlanejados(new java.util.ArrayList<>(List.of(treino)));
+            when(planoSemanalRepository.findVisiveisParaAtletaOrderBySemanaInicioDesc(atletaId, tenantId))
+                    .thenReturn(List.of(plano));
+            stubPlano(plano, treino);
+
+            PlanoSemanalOutputDto resultado = planoService.buscarPlanoPorAtleta(atletaId, true);
+
+            assertThat(resultado.emRevisao()).isFalse();
+            assertThat(resultado.diasEmRevisao()).isEmpty();
+            assertThat(resultado.treinosPlanejados()).hasSize(1);
+        }
+
+        @Test
+        @DisplayName("D5: o treinador vê todos os treinos, sem os campos de revisão do atleta")
+        void treinadorVeTudo() {
+            UUID atletaId = UUID.randomUUID();
+            TreinoPlanejado emRevisao = new TreinoPlanejado();
+            TreinoPlanejado intacto = new TreinoPlanejado();
+            PlanoSemanal plano = planoReabertoComTreinoEmRevisao(emRevisao, intacto);
+            when(planoSemanalRepository.findAtivosPorAtleta(atletaId, tenantId)).thenReturn(List.of(plano));
+            stubPlano(plano, emRevisao, intacto);
+
+            PlanoSemanalOutputDto resultado = planoService.buscarPlanoPorAtleta(atletaId, false);
+
+            assertThat(resultado.treinosPlanejados()).hasSize(2);
+            assertThat(resultado.emRevisao()).isFalse();
+            assertThat(resultado.diasEmRevisao()).isEmpty();
+        }
+
         @Test
         @DisplayName("kill switch desligado: todos os treinos sem flag e nenhuma consulta às análises")
         void killSwitchDesligadoTodosFalse() {

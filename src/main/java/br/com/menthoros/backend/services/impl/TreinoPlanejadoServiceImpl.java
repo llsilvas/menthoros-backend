@@ -42,6 +42,10 @@ import java.util.UUID;
 public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
 
     private static final int LIMITE_TREINOS_POR_SEMANA = 14;
+    static final String METRICA_REVISAO_MARCADA = "plano_treino_revisao_marcado_total";
+    static final String MENSAGEM_EXCLUSAO_PLANO_REABERTO =
+            "Não dá para excluir treinos enquanto o plano está em revisão. Edite o treino (para tirar a carga, "
+                    + "troque por descanso); o atleta vê a mudança quando você aprovar.";
 
     private final PlanoSemanalRepository planoSemanalRepository;
     private final TreinoPlanejadoRepository treinoPlanejadoRepository;
@@ -74,6 +78,9 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
         log.info("coach-adicionou-treino: planoId={}, tenantId={}, tipoTreino={}, comEtapas={}",
                 planoId, tenantId, dto.tipoTreino(), etapasCount);
 
+        // Lock antes do fetch com dependências (D7): a consulta com joins não aceita FOR UPDATE, e a
+        // segunda leitura devolve a mesma instância, já travada.
+        travarPlano(planoId, tenantId);
         PlanoSemanal plano = planoSemanalRepository.findByIdWithDependenciesAndTenant(planoId, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Plano não encontrado: " + planoId));
 
@@ -85,9 +92,10 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
         Integer tssPlanejado = calcularTss(dto, duracaoMin);
 
         TreinoPlanejado treino = construirTreinoParaAdicao(dto, plano, tipoTreino, diaSemana, duracaoMin, tssPlanejado);
+        marcarRevisaoSePlanoReaberto(plano, treino);
 
         TreinoPlanejado salvo = treinoPlanejadoRepository.save(treino);
-        ajustarVolumePlano(plano, salvo.getDistanciaKm(), true);
+        ajustarVolumePlano(plano, salvo.distanciaEfetivaKm());
         removerDescansoDoDia(plano, diaSemana);
         planoSemanalRepository.save(plano);
         TreinoPlanejadoOutputDto output = treinoMapper.toOutputDto(salvo);
@@ -129,8 +137,7 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
 
         log.info("Editando treino: treinoId={}, planoId={}, tenantId={}", treinoId, planoId, tenantId);
 
-        PlanoSemanal plano = planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)
-                .orElseThrow(() -> new DomainNotFoundException("Plano não encontrado: " + planoId));
+        PlanoSemanal plano = travarPlano(planoId, tenantId);
 
         validarEstadoDoPlanoParaEdicao(plano);
         boolean planoAprovado = plano.getReviewStatus() == PlanoReviewStatus.APROVADO;
@@ -144,10 +151,15 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
         if (novaData != null) {
             validarDataDentroDoPlano(plano, novaData);
         }
+        // Antes de qualquer mutação (D1): o aprovado é o que o atleta vê até a aprovação.
+        if (plano.isReaberto() && !treino.isRevisaoPendente()) {
+            treino.capturarAprovado();
+        }
         String snapshotAntes = planoAprovado
                 ? postApprovalEditCoordinator.checkBeforePatch(plano, treino, novaData) : null;
 
         BigDecimal distanciaAnterior = treino.getDistanciaKm();
+        BigDecimal distanciaEfetivaAnterior = treino.distanciaEfetivaKm();
         Duration duracaoAnterior = treino.getDuracaoMin();
 
         if (novaData != null) {
@@ -163,17 +175,14 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
             postApprovalEditCoordinator.applyAfterPatch(plano, treino, snapshotAntes, patch.editReason());
         } else {
             treino.setEditadoPeloCoach(true);
+            marcarRevisaoSePlanoReaberto(plano, treino);
         }
 
         TreinoPlanejado salvo = treinoPlanejadoRepository.save(treino);
 
-        BigDecimal distanciaNova = treino.getDistanciaKm();
-        boolean distanciaMudou = distanciaAnterior == null
-                ? distanciaNova != null
-                : distanciaNova == null || distanciaAnterior.compareTo(distanciaNova) != 0;
-        if (distanciaMudou) {
-            ajustarVolumePlano(plano, distanciaAnterior, false);
-            ajustarVolumePlano(plano, distanciaNova, true);
+        BigDecimal distanciaEfetivaNova = treino.distanciaEfetivaKm();
+        if (distanciaEfetivaAnterior.compareTo(distanciaEfetivaNova) != 0) {
+            ajustarVolumePlano(plano, distanciaEfetivaNova.subtract(distanciaEfetivaAnterior));
             planoSemanalRepository.save(plano);
         }
 
@@ -194,12 +203,15 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
 
         UUID tenantId = TenantContext.getRequiredTenantId();
 
-        PlanoSemanal plano = planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)
-                .orElseThrow(() -> new DomainNotFoundException("Plano não encontrado: " + planoId));
+        PlanoSemanal plano = travarPlano(planoId, tenantId);
         // Em plano aprovado o treino já foi ao relógio, e a exclusão apagaria em cascata o registro da
         // edição pós-aprovação (coach-editar-treino-aprovado: excluir em plano aprovado é non-goal).
         if (plano.getReviewStatus() == PlanoReviewStatus.APROVADO) {
             throw new DomainRuleViolationException("Treino de plano aprovado não pode ser excluído.");
+        }
+        // Sem marcador para esconder uma ausência: o treino sumiria do atleta na hora (D9).
+        if (plano.isReaberto()) {
+            throw new DomainRuleViolationException(MENSAGEM_EXCLUSAO_PLANO_REABERTO);
         }
 
         log.info("Excluindo treino: planoId={}, treinoId={}", planoId, treinoId);
@@ -214,22 +226,42 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
         if (plano.getTreinosPlanejados() != null) {
             plano.getTreinosPlanejados().removeIf(t -> treinoId.equals(t.getId()));
         }
-        ajustarVolumePlano(plano, treinoPlanejado.getDistanciaKm(), false);
+        ajustarVolumePlano(plano, treinoPlanejado.distanciaEfetivaKm().negate());
         avisarSeDiaFicouSemPrescricao(plano, treinoPlanejado.getDiaSemana(), treinoPlanejado.getId(), tenantId);
         planoSemanalRepository.save(plano);
 
         log.info("Treino excluido com sucesso: planoId={}, treinoId={}", planoId, treinoId);
     }
 
-    private void ajustarVolumePlano(PlanoSemanal plano, BigDecimal distanciaKm, boolean adicionar) {
-        if (distanciaKm == null || distanciaKm.compareTo(BigDecimal.ZERO) == 0) {
+    private PlanoSemanal travarPlano(UUID planoId, UUID tenantId) {
+        return planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)
+                .orElseThrow(() -> new DomainNotFoundException("Plano não encontrado: " + planoId));
+    }
+
+    /**
+     * Escrita do treinador em plano reaberto deixa o treino em revisão até a aprovação (D2). O treino
+     * vinculado à prova fica de fora: o conteúdo vem da prova, que o atleta já vê (D8). Só a aprovação
+     * desliga — por isso nenhuma edição limpa o marcador.
+     */
+    private void marcarRevisaoSePlanoReaberto(PlanoSemanal plano, TreinoPlanejado treino) {
+        if (!plano.isReaberto() || treino.isVinculadoAProva() || treino.isRevisaoPendente()) {
+            return;
+        }
+        treino.setRevisaoPendente(true);
+        if (treino.getDataOrigemRevisao() != null) {
+            plano.registrarDiaOrigemRevisao(treino.getDataOrigemRevisao());
+        }
+        meterRegistry.counter(METRICA_REVISAO_MARCADA).increment();
+    }
+
+    /** Variação líquida em uma chamada só: o clamp em zero vale uma vez sobre o resultado (D2). */
+    private void ajustarVolumePlano(PlanoSemanal plano, BigDecimal variacaoKm) {
+        if (variacaoKm.signum() == 0) {
             return;
         }
         BigDecimal volumeAtual = plano.getVolumePlanejadoKm() != null
                 ? plano.getVolumePlanejadoKm() : BigDecimal.ZERO;
-        BigDecimal novoVolume = adicionar
-                ? volumeAtual.add(distanciaKm)
-                : volumeAtual.subtract(distanciaKm).max(BigDecimal.ZERO);
+        BigDecimal novoVolume = volumeAtual.add(variacaoKm).max(BigDecimal.ZERO);
         plano.setVolumePlanejadoKm(novoVolume);
         plano.setVolumeAlvoKm(novoVolume);
     }

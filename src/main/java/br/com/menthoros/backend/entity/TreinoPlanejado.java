@@ -10,6 +10,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.Duration;
 import java.time.Instant;
@@ -81,6 +82,17 @@ public class TreinoPlanejado extends TreinoBase{
     @Column(name = "edited_after_approval_at")
     private Instant editedAfterApprovalAt;
 
+    // Escrita do treinador em plano reaberto liga; só a aprovação desliga (add-reopened-plan-workout-freeze, D1-D3).
+    @Column(name = "revisao_pendente", nullable = false)
+    private boolean revisaoPendente = false;
+
+    // Aprovado capturado antes da primeira escrita oculta na reabertura; a aprovação zera (add-reopened-plan-derived-views, D1).
+    @Column(name = "data_origem_revisao")
+    private LocalDate dataOrigemRevisao;
+
+    @Column(name = "distancia_aprovada_km", precision = 10, scale = 3)
+    private BigDecimal distanciaAprovadaKm;
+
     @OneToMany(mappedBy = "treinoPlanejado", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @OrderBy("ordem ASC")
     private List<EtapaTreino> etapas;
@@ -95,6 +107,42 @@ public class TreinoPlanejado extends TreinoBase{
     public void limparPulo() {
         this.motivoPulo = null;
         this.puladoEm = null;
+    }
+
+    /** Guarda o que o atleta vê aprovado, antes da primeira escrita oculta (add-reopened-plan-derived-views, D1). */
+    public void capturarAprovado() {
+        this.dataOrigemRevisao = dataTreino;
+        this.distanciaAprovadaKm = distanciaEfetivaKm();
+    }
+
+    public void limparCaptura() {
+        this.dataOrigemRevisao = null;
+        this.distanciaAprovadaKm = null;
+    }
+
+    /**
+     * Distância usada em toda escrita e leitura de volume: {@code distanciaKm} ou, se nula, a soma das etapas.
+     * Treino com distância só nas etapas entra no total e no desvio da revisão pelo mesmo valor.
+     */
+    public BigDecimal distanciaEfetivaKm() {
+        if (distanciaKm != null) {
+            return distanciaKm;
+        }
+        if (etapas == null) {
+            return BigDecimal.ZERO;
+        }
+        return etapas.stream()
+                .map(e -> e.getDistanciaKm() == null ? BigDecimal.ZERO : e.getDistanciaKm())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /**
+     * Treino derivado da prova (prova-no-plano-semanal, D1): vínculo preenchido <b>e</b> tipo PROVA.
+     * O tipo sozinho não basta — o treinador pode trocá-lo, e um PROVA manual não tem vínculo
+     * (add-reopened-plan-workout-freeze, D8).
+     */
+    public boolean isVinculadoAProva() {
+        return prova != null && getTipoTreino() == br.com.menthoros.backend.enums.TipoTreino.PROVA;
     }
 
     // ===== INTEGRAÇÃO EXTERNA (PARA FUTURO) =====

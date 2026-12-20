@@ -32,6 +32,7 @@ class UsuarioSyncServiceImplLinkTest {
     @Mock private UsuarioRepository usuarioRepository;
     @Mock private AssessoriaRepository assessoriaRepository;
     @Mock private AtletaRepository atletaRepository;
+    @Mock private jakarta.persistence.EntityManager entityManager;
 
     @InjectMocks private UsuarioSyncServiceImpl service;
 
@@ -96,6 +97,58 @@ class UsuarioSyncServiceImplLinkTest {
         atletaComVinculo.setUsuario(usuarioExistente);
         when(atletaRepository.findByEmailAndAssessoria_Id("ana@teste.com", tenantId))
                 .thenReturn(Optional.of(atletaComVinculo));
+
+        service.syncUsuarioFromJwt(jwtAtleta(), tenantId);
+
+        verify(atletaRepository, never()).save(any(Atleta.class));
+    }
+
+    @Test
+    void vinculoRelêComTravaSoQuandoVaiGravar() throws Exception {
+        UUID tenantId = UUID.randomUUID();
+        mockTenantECriacao(tenantId);
+        Atleta orfao = new Atleta();
+        orfao.setId(UUID.randomUUID());
+        orfao.setEmail("ana@teste.com");
+        when(atletaRepository.findByEmailAndAssessoria_Id("ana@teste.com", tenantId)).thenReturn(Optional.of(orfao));
+
+        service.syncUsuarioFromJwt(jwtAtleta(), tenantId);
+
+        org.mockito.InOrder ordem = org.mockito.Mockito.inOrder(atletaRepository, entityManager);
+        ordem.verify(atletaRepository).lockRow(orfao.getId(), tenantId);
+        ordem.verify(entityManager).refresh(orfao);
+        ordem.verify(atletaRepository).save(orfao);
+    }
+
+    @Test
+    void atletaJaVinculadoNaoTomaTrava() {
+        UUID tenantId = UUID.randomUUID();
+        mockTenantECriacao(tenantId);
+        Atleta vinculado = new Atleta();
+        vinculado.setId(UUID.randomUUID());
+        vinculado.setEmail("ana@teste.com");
+        vinculado.setUsuario(new Usuario());
+        when(atletaRepository.findByEmailAndAssessoria_Id("ana@teste.com", tenantId)).thenReturn(Optional.of(vinculado));
+
+        service.syncUsuarioFromJwt(jwtAtleta(), tenantId);
+
+        verify(atletaRepository, never()).lockRow(any(), any());
+        verify(entityManager, never()).refresh(any());
+    }
+
+    @Test
+    void vinculoFeitoPorOutraTransacaoDepoisDaLeituraNaoGrava() {
+        UUID tenantId = UUID.randomUUID();
+        mockTenantECriacao(tenantId);
+        Atleta orfao = new Atleta();
+        orfao.setId(UUID.randomUUID());
+        orfao.setEmail("ana@teste.com");
+        when(atletaRepository.findByEmailAndAssessoria_Id("ana@teste.com", tenantId)).thenReturn(Optional.of(orfao));
+        // o refresh traz do banco um usuário que outra transação vinculou entre a leitura e a trava
+        org.mockito.Mockito.doAnswer(inv -> {
+            ((Atleta) inv.getArgument(0)).setUsuario(new Usuario());
+            return null;
+        }).when(entityManager).refresh(orfao);
 
         service.syncUsuarioFromJwt(jwtAtleta(), tenantId);
 

@@ -43,7 +43,10 @@ public record AthleteWorkoutAnalysisOutputDto(
         Planejado planejado,
 
         @Schema(description = "Veredito determinístico de aderência ao plano, sem LLM; ausente sem planejado vinculado ou sem dimensão comparável", nullable = true)
-        WorkoutPlanVerdict veredito
+        WorkoutPlanVerdict veredito,
+
+        @Schema(description = "true quando o treino planejado vinculado está em revisão do treinador: a comparação e o veredito são omitidos até a aprovação; ausente caso contrário", nullable = true)
+        Boolean prescricaoEmRevisao
 ) {
 
     @Schema(description = "Números do treino realizado")

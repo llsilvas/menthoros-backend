@@ -104,6 +104,23 @@ class ProvaNoPlanoServiceRemoverTest {
         }
 
         @Test
+        @DisplayName("D2: a remoção grava o alvo igual ao planejado recalculado")
+        void remocaoGravaAlvoIgualAoPlanejado() {
+            Atleta atleta = atletaComAssessoria();
+            Prova prova = provaCom(atleta);
+            LocalDate dataAntiga = LocalDate.now().plusDays(3);
+            TreinoPlanejado vinculado = treinoVinculado(prova, dataAntiga, TreinoExecucaoStatus.PENDENTE);
+            PlanoSemanal plano = planoCom(atleta, PlanoReviewStatus.APROVADO, vinculado);
+            plano.setVolumeAlvoKm(BigDecimal.valueOf(99));
+            when(planoSemanalRepository.findSemanaAbertaParaProva(atleta.getId(), tenantId, dataAntiga))
+                    .thenReturn(Optional.of(plano));
+
+            service.removerProvaDeSemanaExistente(prova, dataAntiga);
+
+            assertThat(plano.getVolumeAlvoKm()).isEqualByComparingTo(plano.getVolumePlanejadoKm());
+        }
+
+        @Test
         @DisplayName("treino REALIZADO não é removido e o plano não muda")
         void naoRemoveRealizado() {
             Atleta atleta = atletaComAssessoria();

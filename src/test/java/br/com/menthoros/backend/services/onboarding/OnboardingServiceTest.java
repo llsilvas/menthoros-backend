@@ -807,6 +807,74 @@ class OnboardingServiceTest {
             });
         }
 
+        @Test
+        @DisplayName("trava a linha e só então relê o atleta, antes de copiar o rascunho (D7, D8)")
+        void releComTrava() {
+            PerfilOnboardingAtleta perfil = rascunhoPreenchido(Instant.now().minusSeconds(3600));
+            stubFluxoDeConclusaoSemProva(perfil);
+
+            service.concluirOnboarding(atletaId, tenantId, true, null, null, null, null, null);
+
+            org.mockito.InOrder ordem = org.mockito.Mockito.inOrder(atletaRepository, entityManager);
+            ordem.verify(atletaRepository).lockRow(atletaId, tenantId);
+            ordem.verify(entityManager).refresh(atleta);
+            ordem.verify(atletaRepository).save(atleta);
+        }
+
+        @Test
+        @DisplayName("CA14: atleta com lesão ativa não tem a lesão sobrescrita pelo rascunho antigo, mesmo na primeira conclusão")
+        void naoSobrescreveLesaoAtiva() {
+            atleta.setTemLesao(true);
+            atleta.setDescricaoLesao("dor no joelho");
+            atleta.setHistoricoLesoes("2025-03-01 — liberada");
+            PerfilOnboardingAtleta perfil = rascunhoPreenchido(Instant.now().minusSeconds(3600));
+            perfil.setTemLesao(false);
+            perfil.setDescricaoLesao(null);
+            perfil.setHistoricoLesoes(null);
+            stubFluxoDeConclusaoSemProva(perfil);
+            when(atletaProgressService.resolverAtletaIdAtual()).thenReturn(atletaId);
+
+            service.concluirOnboarding(atletaId, tenantId, false, null, null, null, null, null);
+
+            assertThat(atleta.getTemLesao()).isTrue();
+            assertThat(atleta.getDescricaoLesao()).isEqualTo("dor no joelho");
+            assertThat(atleta.getHistoricoLesoes()).isEqualTo("2025-03-01 — liberada");
+            assertThat(atleta.getObjetivo()).isEqualTo("Correr uma maratona");
+        }
+
+        @Test
+        @DisplayName("CA14: perfil já COMPLETO não copia os campos de lesão, e os demais campos continuam sendo copiados")
+        void perfilCompletoNaoCopiaLesao() {
+            atleta.setTemLesao(false);
+            atleta.setDescricaoLesao(null);
+            PerfilOnboardingAtleta perfil = rascunhoPreenchido(Instant.now().minusSeconds(3600));
+            perfil.setStatus("COMPLETO");
+            perfil.setTemLesao(true);
+            perfil.setDescricaoLesao("lombalgia do rascunho antigo");
+            stubFluxoDeConclusaoSemProva(perfil);
+
+            service.concluirOnboarding(atletaId, tenantId, true, null, null, null, null, null);
+
+            assertThat(atleta.getTemLesao()).isFalse();
+            assertThat(atleta.getDescricaoLesao()).isNull();
+            assertThat(atleta.getVolumeSemanalMax()).isEqualTo(40);
+        }
+
+        @Test
+        @DisplayName("primeira conclusão sem lesão ativa copia a lesão do rascunho")
+        void primeiraConclusaoCopiaLesao() {
+            atleta.setTemLesao(false);
+            PerfilOnboardingAtleta perfil = rascunhoPreenchido(Instant.now().minusSeconds(3600));
+            perfil.setTemLesao(true);
+            perfil.setDescricaoLesao("canelite");
+            stubFluxoDeConclusaoSemProva(perfil);
+
+            service.concluirOnboarding(atletaId, tenantId, true, null, null, null, null, null);
+
+            assertThat(atleta.getTemLesao()).isTrue();
+            assertThat(atleta.getDescricaoLesao()).isEqualTo("canelite");
+        }
+
         /** Stubs do fluxo sem prova alvo — strict stubbing acusaria os stubs de Prova como mortos. */
         private void stubFluxoDeConclusaoSemProva(PerfilOnboardingAtleta perfil) {
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));

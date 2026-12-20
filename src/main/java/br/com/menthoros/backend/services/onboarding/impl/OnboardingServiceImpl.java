@@ -54,6 +54,8 @@ import org.hibernate.Hibernate;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.springframework.stereotype.Component;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -78,6 +80,11 @@ public class OnboardingServiceImpl implements OnboardingService {
 
     private static final int JANELA_PROVA_RECENTE_DIAS = 90;
     private static final String EVENTO_RECALCULO_ONBOARDING_CONTEXT = "RECALCULO_ONBOARDING_CONTEXT";
+
+    private static final String HAS_TENANT =
+            "T(br.com.menthoros.backend.multitenancy.TenantContext).hasTenant()";
+    private static final String TENANT_KEY =
+            "T(br.com.menthoros.backend.multitenancy.TenantContext).getTenantId()";
 
     private final AtletaRepository atletaRepository;
     private final TreinoRealizadoRepository treinoRealizadoRepository;
@@ -258,6 +265,11 @@ public class OnboardingServiceImpl implements OnboardingService {
 
     @Override
     @Transactional
+    @Caching(evict = {
+            @CacheEvict(value = "atletas", key = "#atletaId + '_' + " + TENANT_KEY, condition = HAS_TENANT),
+            @CacheEvict(value = "atletas-list", key = TENANT_KEY, condition = HAS_TENANT),
+            @CacheEvict(value = "metadados-atleta", key = "#atletaId + '_' + " + TENANT_KEY, condition = HAS_TENANT)
+    })
     public OnboardingConclusionResult concluirOnboarding(UUID atletaId, UUID tenantId, boolean chamadorEhCoach,
             LocalDate dataProva, TipoProva tipoProva, DistanciaProva distancia, BigDecimal distanciaKm, String nomeProva) {
         if (atletaId == null || tenantId == null) {
@@ -266,6 +278,12 @@ public class OnboardingServiceImpl implements OnboardingService {
         validarPosseOuCoach(atletaId, chamadorEhCoach);
         Atleta atleta = atletaRepository.findByIdAndTenantId(atletaId, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Atleta nao encontrado: " + atletaId));
+        // Para o chamador atleta o validarPosseOuCoach já carregou o Atleta no contexto (o resolver junta a
+        // transação), então uma consulta com FOR UPDATE devolveria a instância velha. Trava a linha e só então
+        // faz o refresh: refresh(.., PESSIMISTIC_WRITE) leria os dados antes da trava (follow-on locking do
+        // Hibernate, HHH000444). Vale também para o coach, sem custo relevante. Ver ADR-0016.
+        atletaRepository.lockRow(atletaId, tenantId);
+        entityManager.refresh(atleta);
         PerfilOnboardingAtleta perfil = perfilOnboardingAtletaRepository
                 .findByAtletaIdAndTenantId(atletaId, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Rascunho de onboarding nao encontrado para atleta: " + atletaId));
@@ -292,10 +310,15 @@ public class OnboardingServiceImpl implements OnboardingService {
         // conclusao do onboarding, task 9.1)
         atleta.setDiasDisponiveis(perfil.getDiasDisponiveis() == null ? null : new ArrayList<>(perfil.getDiasDisponiveis()));
         atleta.setVolumeSemanalMax(perfil.getVolumeSemanalMax());
-        atleta.setTemLesao(perfil.getTemLesao());
-        atleta.setDescricaoLesao(perfil.getDescricaoLesao());
-        atleta.setDataUltimaLesao(perfil.getDataUltimaLesao());
-        atleta.setHistoricoLesoes(perfil.getHistoricoLesoes());
+        // A lesão do rascunho só entra na primeira conclusão e nunca por cima de uma lesão ativa: o atleta
+        // pode ter reportado depois de preencher o rascunho, e o rascunho antigo viraria true → false (D8).
+        boolean primeiraConclusao = !"COMPLETO".equals(perfil.getStatus());
+        if (primeiraConclusao && !Boolean.TRUE.equals(atleta.getTemLesao())) {
+            atleta.setTemLesao(perfil.getTemLesao());
+            atleta.setDescricaoLesao(perfil.getDescricaoLesao());
+            atleta.setDataUltimaLesao(perfil.getDataUltimaLesao());
+            atleta.setHistoricoLesoes(perfil.getHistoricoLesoes());
+        }
         atletaRepository.save(atleta);
 
         perfil.setStatus("COMPLETO");

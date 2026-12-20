@@ -104,7 +104,7 @@ class TreinoPlanejadoServiceTest {
             TreinoPlanejado treino = criarTreino(plano);
             treino.setDiaSemana(DiaSemana.SEXTA);
             plano.getTreinosPlanejados().add(treino);
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treino.getId(), planoId, tenantId))
                     .thenReturn(Optional.of(treino));
 
@@ -122,7 +122,7 @@ class TreinoPlanejadoServiceTest {
             plano.getTreinosPlanejados().add(treino);
             plano.setRestDays(new ArrayList<>(List.of(
                     new br.com.menthoros.backend.domain.plano.RestDay("SEXTA", "check-in de hoje: DESCANSAR"))));
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treino.getId(), planoId, tenantId))
                     .thenReturn(Optional.of(treino));
 
@@ -135,7 +135,7 @@ class TreinoPlanejadoServiceTest {
         @DisplayName("plano APROVADO recusa a exclusão: o treino já está no relógio e o registro da edição não pode sumir")
         void planoAprovadoRecusaExclusao() {
             PlanoSemanal plano = planoStub(PlanoReviewStatus.APROVADO, new ArrayList<>());
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
 
             assertThatThrownBy(() -> service.excluirTreino(planoId, treinoId))
                     .isInstanceOf(DomainRuleViolationException.class)
@@ -318,7 +318,7 @@ class TreinoPlanejadoServiceTest {
         @Test
         @DisplayName("plano não encontrado lança DomainNotFoundException")
         void planoNaoEncontradoLancaNotFoundException() {
-            when(planoSemanalRepository.findByIdWithDependenciesAndTenant(planoId, tenantId))
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId))
                     .thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> service.adicionarTreino(planoId, dtoSimples(DATA_SEXTA)))
@@ -385,7 +385,7 @@ class TreinoPlanejadoServiceTest {
         @Test
         @DisplayName("plano de outro tenant lança DomainNotFoundException (cross-tenant)")
         void crossTenantLancaNotFoundException() {
-            when(planoSemanalRepository.findByIdWithDependenciesAndTenant(planoId, tenantId))
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId))
                     .thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> service.adicionarTreino(planoId, dtoSimples(DATA_SEXTA)))
@@ -570,7 +570,7 @@ class TreinoPlanejadoServiceTest {
             TreinoPlanejado treino = criarTreino(plano);
             treino.setEtapas(new ArrayList<>());
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any())).thenReturn(treino);
@@ -609,7 +609,7 @@ class TreinoPlanejadoServiceTest {
             TreinoPlanejado treino = criarTreino(plano);
             treino.setEtapas(new ArrayList<>());
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any())).thenReturn(treino);
@@ -654,7 +654,7 @@ class TreinoPlanejadoServiceTest {
             TreinoPlanejado treino = criarTreino(plano);
             treino.setEtapas(new ArrayList<>());
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any(TreinoPlanejado.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -679,7 +679,7 @@ class TreinoPlanejadoServiceTest {
             PlanoSemanal plano = criarPlano(PlanoReviewStatus.AGUARDANDO_REVISAO);
             TreinoPlanejado treino = criarTreino(plano);
             treino.setEtapas(new ArrayList<>());
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any(TreinoPlanejado.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -706,7 +706,7 @@ class TreinoPlanejadoServiceTest {
             TreinoPlanejado treino = criarTreino(plano);
             treino.setEtapas(new ArrayList<>());
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any(TreinoPlanejado.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -735,7 +735,7 @@ class TreinoPlanejadoServiceTest {
             TreinoPlanejado treino = criarTreino(plano);
             treino.setZonaAlvo("Z2");
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any(TreinoPlanejado.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -756,7 +756,7 @@ class TreinoPlanejadoServiceTest {
             TreinoPlanejado treino = criarTreino(plano);
             treino.setEtapas(new ArrayList<>());
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any(TreinoPlanejado.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -786,7 +786,7 @@ class TreinoPlanejadoServiceTest {
             TreinoPlanejado treino = criarTreino(plano);
             treino.setEtapas(new ArrayList<>());
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
 
@@ -808,7 +808,7 @@ class TreinoPlanejadoServiceTest {
             TreinoPlanejado treino = criarTreino(plano);
             treino.setEtapas(new ArrayList<>());
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
 
@@ -831,7 +831,7 @@ class TreinoPlanejadoServiceTest {
             TreinoPlanejado treino = criarTreino(plano);
             treino.setEtapas(new ArrayList<>());
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
 
@@ -855,7 +855,7 @@ class TreinoPlanejadoServiceTest {
             TreinoPlanejado treino = criarTreino(plano);
             treino.setEtapas(new ArrayList<>());
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any())).thenReturn(treino);
@@ -889,7 +889,7 @@ class TreinoPlanejadoServiceTest {
             TreinoPlanejado treino = criarTreino(plano);
             TreinoPlanejadoOutputDto outputEsperado = outputStub(treinoId, true);
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId)).thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any())).thenReturn(treino);
             when(treinoMapper.toOutputDto(treino)).thenReturn(outputEsperado);
@@ -921,7 +921,7 @@ class TreinoPlanejadoServiceTest {
             plano.setVolumeAlvoKm(BigDecimal.valueOf(20.0));
             TreinoPlanejado treino = criarTreino(plano); // distanciaKm = 10.0
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any())).thenReturn(treino);
@@ -945,7 +945,7 @@ class TreinoPlanejadoServiceTest {
             plano.setVolumeAlvoKm(BigDecimal.valueOf(20.0));
             TreinoPlanejado treino = criarTreino(plano); // distanciaKm = 10.0
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any())).thenReturn(treino);
@@ -968,7 +968,7 @@ class TreinoPlanejadoServiceTest {
             plano.setVolumeAlvoKm(BigDecimal.valueOf(20.0));
             TreinoPlanejado treino = criarTreino(plano); // distanciaKm = 10.0
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any())).thenReturn(treino);
@@ -992,7 +992,7 @@ class TreinoPlanejadoServiceTest {
             TreinoPlanejado treino = criarTreino(plano);
             treino.setDistanciaKm(null);
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any())).thenReturn(treino);
@@ -1015,7 +1015,7 @@ class TreinoPlanejadoServiceTest {
             treino.setTipoTreino(TipoTreino.LONGO);
             treino.setZonaAlvo("z2");
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId)).thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any())).thenReturn(treino);
             when(treinoMapper.toOutputDto(treino)).thenReturn(outputStub(treinoId, true));
@@ -1044,7 +1044,7 @@ class TreinoPlanejadoServiceTest {
             treino.setPercepcaoEsforcoEsperada(7);
             treino.setTssPlanejado(55);
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId)).thenReturn(Optional.of(treino));
             // 122 = o que o calculador real devolve para 90min RPE 7. Este teste é de wiring, então
             // o valor é stub — mas usar 49 aqui (o resultado da fórmula ANTIGA) plantava a escala
@@ -1079,7 +1079,7 @@ class TreinoPlanejadoServiceTest {
             treino.setPercepcaoEsforcoEsperada(7);
             treino.setTssPlanejado(81); // veio do gerador de plano, já na escala certa
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId)).thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any())).thenReturn(treino);
             when(treinoMapper.toOutputDto(treino)).thenReturn(outputStub(treinoId, true));
@@ -1115,7 +1115,7 @@ class TreinoPlanejadoServiceTest {
             TreinoPlanejado treino = criarTreino(plano);
             treino.setDuracaoMin(Duration.ofMinutes(60));
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId)).thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any())).thenReturn(treino);
             when(treinoMapper.toOutputDto(treino)).thenReturn(outputStub(treinoId, true));
@@ -1139,7 +1139,7 @@ class TreinoPlanejadoServiceTest {
             TreinoPlanejado treino = criarTreino(plano);
             treino.setTssPlanejado(55);
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId)).thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any())).thenReturn(treino);
             when(treinoMapper.toOutputDto(treino)).thenReturn(outputStub(treinoId, true));
@@ -1161,7 +1161,7 @@ class TreinoPlanejadoServiceTest {
         void lancaExcecaoSePlanoRejeitado() {
             PlanoSemanal plano = criarPlano(PlanoReviewStatus.REJEITADO);
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
 
             TreinoPlanejadoPatchDto patch = new TreinoPlanejadoPatchDto(
                     null, null, null, null, null, null, null, null, null, null
@@ -1180,7 +1180,7 @@ class TreinoPlanejadoServiceTest {
         void planoAprovadoDelegaAoCoordinator() {
             PlanoSemanal plano = criarPlano(PlanoReviewStatus.APROVADO);
             TreinoPlanejado treino = criarTreino(plano);
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(treino)).thenReturn(treino);
@@ -1204,7 +1204,7 @@ class TreinoPlanejadoServiceTest {
         void planoAprovadoRecusadoNaoSalva() {
             PlanoSemanal plano = criarPlano(PlanoReviewStatus.APROVADO);
             TreinoPlanejado treino = criarTreino(plano);
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             doThrow(new DomainRuleViolationException("Treino já realizado"))
@@ -1225,7 +1225,7 @@ class TreinoPlanejadoServiceTest {
         void revisaoNaoUsaCoordinator() {
             PlanoSemanal plano = criarPlano(PlanoReviewStatus.AGUARDANDO_REVISAO);
             TreinoPlanejado treino = criarTreino(plano);
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(treino)).thenReturn(treino);
@@ -1242,7 +1242,7 @@ class TreinoPlanejadoServiceTest {
         @Test
         @DisplayName("lança DomainNotFoundException se plano pertence a outro tenant")
         void lancaExcecaoSePlanoDeOutroTenant() {
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.empty());
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.empty());
 
             TreinoPlanejadoPatchDto patch = new TreinoPlanejadoPatchDto(
                     null, null, null, null, null, null, null, null, null, null
@@ -1259,7 +1259,7 @@ class TreinoPlanejadoServiceTest {
         void lancaExcecaoSeTreinoNaoEncontrado() {
             PlanoSemanal plano = criarPlano(PlanoReviewStatus.AGUARDANDO_REVISAO);
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.empty());
 
@@ -1309,7 +1309,7 @@ class TreinoPlanejadoServiceTest {
             treino.setPercepcaoEsforcoEsperada(6);
             treino.setTssPlanejado(45);
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId)).thenReturn(Optional.of(treino));
             when(tssCalculatorService.calcularTssEstimado(any(), any())).thenReturn(38);
             when(treinoPlanejadoRepository.save(any())).thenReturn(treino);
@@ -1344,7 +1344,7 @@ class TreinoPlanejadoServiceTest {
             );
 
             treino.setEtapas(new ArrayList<>());
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(etapaMapper.toEntity(any(EtapaInputDto.class)))
@@ -1386,7 +1386,7 @@ class TreinoPlanejadoServiceTest {
                     null, null, null, null, null, null, null, null, List.of(bloco), null
             );
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(etapaMapper.toEntity(any(EtapaInputDto.class))).thenAnswer(inv -> new EtapaTreino());
@@ -1412,7 +1412,7 @@ class TreinoPlanejadoServiceTest {
                     null, null, null, null, null, null, null, null, List.of(intervalado, recuperacao), null
             );
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(etapaMapper.toEntity(any(EtapaInputDto.class))).thenAnswer(inv -> new EtapaTreino());
@@ -1446,7 +1446,7 @@ class TreinoPlanejadoServiceTest {
                     null, null, null, null, null, null, null, null, List.of(intervalado), null
             );
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(etapaMapper.toEntity(any(EtapaInputDto.class))).thenAnswer(inv -> new EtapaTreino());
@@ -1476,7 +1476,7 @@ class TreinoPlanejadoServiceTest {
                     null, null, null, null, null, null, null, null, List.of(intervalado), null
             );
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(etapaMapper.toEntity(any(EtapaInputDto.class))).thenAnswer(inv -> new EtapaTreino());
@@ -1500,7 +1500,7 @@ class TreinoPlanejadoServiceTest {
                     null, null, null, null, null, null, null, null, List.of(), null
             );
 
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
             when(treinoPlanejadoRepository.save(any())).thenReturn(treino);
@@ -1515,6 +1515,8 @@ class TreinoPlanejadoServiceTest {
     }
 
     private void stubPlanoFound(PlanoSemanal plano) {
+        when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId))
+                .thenReturn(Optional.of(plano));
         when(planoSemanalRepository.findByIdWithDependenciesAndTenant(planoId, tenantId))
                 .thenReturn(Optional.of(plano));
     }
@@ -1534,7 +1536,7 @@ class TreinoPlanejadoServiceTest {
             treino.setDataTreino(DATA_QUINTA);
             treino.setDiaSemana(DiaSemana.QUINTA);
             plano.getTreinosPlanejados().add(treino);
-            when(planoSemanalRepository.findByIdAndTenantId(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
             when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
                     .thenReturn(Optional.of(treino));
         }
@@ -1652,6 +1654,260 @@ class TreinoPlanejadoServiceTest {
         }
     }
 
+    @Nested
+    @DisplayName("add-reopened-plan-workout-freeze — treino em revisão (D2, D8, D9)")
+    class RevisaoEmPlanoReaberto {
+
+        private PlanoSemanal plano;
+        private TreinoPlanejado treino;
+
+        @BeforeEach
+        void prepara() {
+            plano = planoStub(PlanoReviewStatus.AGUARDANDO_REVISAO, new ArrayList<>());
+            plano.setId(planoId);
+            plano.setMotivoReabertura(br.com.menthoros.backend.enums.MotivoReaberturaRevisao.PROVA_INSERIDA);
+            treino = criarTreino(plano);
+            treino.setDataTreino(DATA_QUINTA);
+            treino.setDiaSemana(DiaSemana.QUINTA);
+            plano.getTreinosPlanejados().add(treino);
+        }
+
+        private void stubEdicao() {
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
+                    .thenReturn(Optional.of(treino));
+            when(treinoPlanejadoRepository.save(any())).thenReturn(treino);
+            when(treinoMapper.toOutputDto(treino)).thenReturn(outputStub(treinoId, true));
+        }
+
+        private TreinoPlanejadoPatchDto patchDescricao() {
+            return new TreinoPlanejadoPatchDto(null, "nova descrição", null, null, null, null, null, null, null, null);
+        }
+
+        private TreinoPlanejadoPatchDto patchTipo(TipoTreino tipo) {
+            return new TreinoPlanejadoPatchDto(tipo, null, null, null, null, null, null, null, null, null);
+        }
+
+        private double contadorRevisao() {
+            var c = meterRegistry.find(TreinoPlanejadoServiceImpl.METRICA_REVISAO_MARCADA).counter();
+            return c == null ? 0.0 : c.count();
+        }
+
+        @Test
+        @DisplayName("N7: editar treino de plano reaberto liga o marcador e conta a transição")
+        void editarEmPlanoReabertoLiga() {
+            stubEdicao();
+
+            service.editarTreino(planoId, treinoId, patchDescricao());
+
+            assertThat(treino.isRevisaoPendente()).isTrue();
+            assertThat(contadorRevisao()).isEqualTo(1.0);
+        }
+
+        @Test
+        @DisplayName("N7c: mover o treino de data em plano reaberto liga o marcador")
+        void moverEmPlanoReabertoLiga() {
+            stubEdicao();
+
+            service.editarTreino(planoId, treinoId,
+                    new TreinoPlanejadoPatchDto(null, null, null, null, null, null, null, null, null, null, DATA_SEXTA));
+
+            assertThat(treino.isRevisaoPendente()).isTrue();
+        }
+
+        @Test
+        @DisplayName("segunda edição do treino já em revisão não conta de novo")
+        void segundaEdicaoNaoContaDeNovo() {
+            stubEdicao();
+
+            service.editarTreino(planoId, treinoId, patchDescricao());
+            service.editarTreino(planoId, treinoId, patchDescricao());
+
+            assertThat(contadorRevisao()).isEqualTo(1.0);
+        }
+
+        @Test
+        @DisplayName("plano AGUARDANDO_REVISAO nunca aprovado não liga: o plano inteiro já é invisível")
+        void planoNuncaAprovadoNaoLiga() {
+            plano.setMotivoReabertura(null);
+            stubEdicao();
+
+            service.editarTreino(planoId, treinoId, patchDescricao());
+
+            assertThat(treino.isRevisaoPendente()).isFalse();
+        }
+
+        @Test
+        @DisplayName("N7d: plano APROVADO não liga — a edição publica na hora")
+        void planoAprovadoNaoLiga() {
+            plano.setReviewStatus(PlanoReviewStatus.APROVADO);
+            plano.setMotivoReabertura(null);
+            stubEdicao();
+
+            service.editarTreino(planoId, treinoId, patchDescricao());
+
+            assertThat(treino.isRevisaoPendente()).isFalse();
+        }
+
+        @Test
+        @DisplayName("N7c: treino criado em plano reaberto nasce em revisão")
+        void adicionarEmPlanoReabertoLiga() {
+            stubPlanoFound(plano);
+            when(treinoPlanejadoRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            when(treinoMapper.toOutputDto(any(TreinoPlanejado.class))).thenReturn(outputStub());
+
+            service.adicionarTreino(planoId, dtoSimples(DATA_SEXTA));
+
+            ArgumentCaptor<TreinoPlanejado> captor = ArgumentCaptor.forClass(TreinoPlanejado.class);
+            verify(treinoPlanejadoRepository).save(captor.capture());
+            assertThat(captor.getValue().isRevisaoPendente()).isTrue();
+        }
+
+        private TreinoPlanejadoPatchDto patchDistanciaEData(double km, LocalDate data) {
+            return new TreinoPlanejadoPatchDto(null, null, BigDecimal.valueOf(km), null, null, null, null, null, null, null, data);
+        }
+
+        @Test
+        @DisplayName("N7c', D1: a primeira edição em plano reaberto captura data e distância aprovadas, antes de mover e do patch")
+        void primeiraEdicaoCapturaOAprovado() {
+            stubEdicao();
+
+            service.editarTreino(planoId, treinoId, patchDistanciaEData(20, DATA_SEXTA));
+
+            assertThat(treino.getDataOrigemRevisao()).isEqualTo(DATA_QUINTA);
+            assertThat(treino.getDistanciaAprovadaKm()).isEqualByComparingTo("10");
+            assertThat(treino.getDistanciaKm()).isEqualByComparingTo("20");
+            assertThat(treino.getDataTreino()).isEqualTo(DATA_SEXTA);
+            assertThat(plano.getDiasOrigemRevisao()).isEqualTo(DATA_QUINTA.toString());
+        }
+
+        @Test
+        @DisplayName("N7c': a captura congela quando o marcador liga — segunda edição e novo movimento não a alteram")
+        void capturaCongelaDepoisDoMarcador() {
+            stubEdicao();
+
+            service.editarTreino(planoId, treinoId, patchDistanciaEData(20, DATA_SEXTA));
+            service.editarTreino(planoId, treinoId, patchDistanciaEData(30, DATA_QUINTA));
+
+            assertThat(treino.getDataOrigemRevisao()).isEqualTo(DATA_QUINTA);
+            assertThat(treino.getDistanciaAprovadaKm()).isEqualByComparingTo("10");
+            assertThat(plano.getDiasOrigemRevisao()).isEqualTo(DATA_QUINTA.toString());
+        }
+
+        @Test
+        @DisplayName("N7c3: treino criado na reabertura nasce em revisão e sem captura nem origem")
+        void treinoCriadoNaReaberturaNaoCaptura() {
+            stubPlanoFound(plano);
+            when(treinoPlanejadoRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            when(treinoMapper.toOutputDto(any(TreinoPlanejado.class))).thenReturn(outputStub());
+
+            service.adicionarTreino(planoId, dtoSimples(DATA_SEXTA));
+
+            ArgumentCaptor<TreinoPlanejado> captor = ArgumentCaptor.forClass(TreinoPlanejado.class);
+            verify(treinoPlanejadoRepository).save(captor.capture());
+            assertThat(captor.getValue().getDataOrigemRevisao()).isNull();
+            assertThat(captor.getValue().getDistanciaAprovadaKm()).isNull();
+            assertThat(plano.getDiasOrigemRevisao()).isNull();
+        }
+
+        @Test
+        @DisplayName("D1: treino de prova vinculado captura e recaptura a cada edição enquanto o marcador está desligado")
+        void treinoDeProvaRecaptura() {
+            treino.setTipoTreino(TipoTreino.PROVA);
+            treino.setProva(new br.com.menthoros.backend.entity.Prova());
+            stubEdicao();
+
+            service.editarTreino(planoId, treinoId, patchDistanciaEData(20, DATA_SEXTA));
+            assertThat(treino.getDataOrigemRevisao()).isEqualTo(DATA_QUINTA);
+            assertThat(treino.getDistanciaAprovadaKm()).isEqualByComparingTo("10");
+
+            service.editarTreino(planoId, treinoId, patchDistanciaEData(25, DATA_SEXTA));
+            assertThat(treino.getDataOrigemRevisao()).isEqualTo(DATA_SEXTA);
+            assertThat(treino.getDistanciaAprovadaKm()).isEqualByComparingTo("20");
+            assertThat(treino.isRevisaoPendente()).isFalse();
+            assertThat(plano.getDiasOrigemRevisao()).isNull();
+        }
+
+        @Test
+        @DisplayName("D1: plano APROVADO não reaberto não captura — a edição publica na hora")
+        void planoAprovadoNaoCaptura() {
+            plano.setReviewStatus(PlanoReviewStatus.APROVADO);
+            plano.setMotivoReabertura(null);
+            stubEdicao();
+
+            service.editarTreino(planoId, treinoId, patchDistanciaEData(20, DATA_QUINTA));
+
+            assertThat(treino.getDataOrigemRevisao()).isNull();
+            assertThat(treino.getDistanciaAprovadaKm()).isNull();
+        }
+
+        @Test
+        @DisplayName("D1: dois treinos movidos de dias diferentes acumulam as duas origens, sem repetir")
+        void origensAcumulamSemRepetir() {
+            TreinoPlanejado outro = criarTreino(plano);
+            outro.setId(UUID.randomUUID());
+            outro.setDataTreino(DATA_SEXTA);
+            outro.setDiaSemana(DiaSemana.SEXTA);
+            plano.getTreinosPlanejados().add(outro);
+            stubEdicao();
+            when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(outro.getId(), planoId, tenantId))
+                    .thenReturn(Optional.of(outro));
+            when(treinoPlanejadoRepository.save(outro)).thenReturn(outro);
+            when(treinoMapper.toOutputDto(outro)).thenReturn(outputStub(outro.getId(), true));
+
+            service.editarTreino(planoId, treinoId, patchDescricao());
+            service.editarTreino(planoId, outro.getId(), patchDescricao());
+            service.editarTreino(planoId, treinoId, patchDescricao());
+
+            assertThat(plano.getDiasOrigemRevisao()).isEqualTo(DATA_QUINTA + "," + DATA_SEXTA);
+        }
+
+        @Test
+        @DisplayName("N7f: excluir treino de plano reaberto é recusado e o treino permanece")
+        void excluirEmPlanoReabertoRecusa() {
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
+
+            assertThatThrownBy(() -> service.excluirTreino(planoId, treinoId))
+                    .isInstanceOf(DomainRuleViolationException.class)
+                    .hasMessage(TreinoPlanejadoServiceImpl.MENSAGEM_EXCLUSAO_PLANO_REABERTO);
+            verify(treinoPlanejadoRepository, never()).delete(any());
+        }
+
+        @Test
+        @DisplayName("N7i': treino vinculado à prova editado pelo treinador não entra em revisão")
+        void vinculadoAProvaNaoLiga() {
+            treino.setTipoTreino(TipoTreino.PROVA);
+            treino.setProva(new br.com.menthoros.backend.entity.Prova());
+            stubEdicao();
+
+            service.editarTreino(planoId, treinoId, patchDescricao());
+
+            assertThat(treino.isRevisaoPendente()).isFalse();
+        }
+
+        @Test
+        @DisplayName("N7i'': treino comum convertido em PROVA (sem vínculo) entra em revisão")
+        void convertidoEmProvaSemVinculoLiga() {
+            stubEdicao();
+
+            service.editarTreino(planoId, treinoId, patchTipo(TipoTreino.PROVA));
+
+            assertThat(treino.isRevisaoPendente()).isTrue();
+        }
+
+        @Test
+        @DisplayName("N7i'': treino vinculado convertido em outro tipo entra em revisão")
+        void vinculadoConvertidoEmOutroTipoLiga() {
+            treino.setTipoTreino(TipoTreino.PROVA);
+            treino.setProva(new br.com.menthoros.backend.entity.Prova());
+            stubEdicao();
+
+            service.editarTreino(planoId, treinoId, patchTipo(TipoTreino.CONTINUO));
+
+            assertThat(treino.isRevisaoPendente()).isTrue();
+        }
+    }
+
     private PlanoSemanal planoStub(PlanoReviewStatus reviewStatus, List<TreinoPlanejado> treinos) {
         return PlanoSemanal.builder()
                 .id(UUID.randomUUID())
@@ -1660,6 +1916,115 @@ class TreinoPlanejadoServiceTest {
                 .reviewStatus(reviewStatus)
                 .treinosPlanejados(treinos)
                 .build();
+    }
+
+    @Nested
+    @DisplayName("add-reopened-plan-derived-views — distância efetiva em toda escrita de volume (D1, D2)")
+    class DistanciaEfetivaNoVolume {
+
+        private PlanoSemanal plano;
+
+        @BeforeEach
+        void prepara() {
+            plano = planoStub(PlanoReviewStatus.AGUARDANDO_REVISAO, new ArrayList<>());
+            plano.setId(planoId);
+            plano.setVolumePlanejadoKm(BigDecimal.valueOf(20));
+        }
+
+        private TreinoPlanejado treinoSoComEtapas(double... distancias) {
+            TreinoPlanejado treino = criarTreino(plano);
+            treino.setDistanciaKm(null);
+            List<EtapaTreino> etapas = new ArrayList<>();
+            for (double d : distancias) {
+                EtapaTreino etapa = new EtapaTreino();
+                etapa.setDistanciaKm(BigDecimal.valueOf(d));
+                etapas.add(etapa);
+            }
+            treino.setEtapas(etapas);
+            plano.getTreinosPlanejados().add(treino);
+            return treino;
+        }
+
+        private void stubEdicao(TreinoPlanejado treino) {
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
+                    .thenReturn(Optional.of(treino));
+            when(treinoPlanejadoRepository.save(any())).thenReturn(treino);
+            when(treinoMapper.toOutputDto(treino)).thenReturn(outputStub(treinoId, true));
+        }
+
+        private TreinoPlanejadoPatchDto patchDistancia(double km) {
+            return new TreinoPlanejadoPatchDto(null, null, BigDecimal.valueOf(km), null, null, null, null, null, null, null);
+        }
+
+        @Test
+        @DisplayName("3.2: edição que reduz a distância usa a variação líquida e um clamp só (planejado 5, 20 → 10 dá zero)")
+        void variacaoLiquidaComClampUnico() {
+            plano.setVolumePlanejadoKm(BigDecimal.valueOf(5));
+            TreinoPlanejado treino = criarTreino(plano);
+            treino.setDistanciaKm(BigDecimal.valueOf(20));
+            plano.getTreinosPlanejados().add(treino);
+            stubEdicao(treino);
+
+            service.editarTreino(planoId, treinoId, patchDistancia(10));
+
+            assertThat(plano.getVolumePlanejadoKm()).isEqualByComparingTo("0");
+            assertThat(plano.getVolumeAlvoKm()).isEqualByComparingTo("0");
+        }
+
+        @Test
+        @DisplayName("adicionar treino com distância só nas etapas soma as etapas ao volume")
+        void adicionarSomaEtapas() {
+            stubPlanoFound(plano);
+            when(treinoPlanejadoRepository.save(any())).thenAnswer(inv -> {
+                TreinoPlanejado salvo = inv.getArgument(0);
+                salvo.setDistanciaKm(null);
+                EtapaTreino etapa = new EtapaTreino();
+                etapa.setDistanciaKm(BigDecimal.valueOf(8));
+                salvo.setEtapas(new ArrayList<>(List.of(etapa)));
+                return salvo;
+            });
+            when(treinoMapper.toOutputDto(any(TreinoPlanejado.class))).thenReturn(outputStub());
+
+            service.adicionarTreino(planoId, dtoSimples(DATA_SEXTA));
+
+            assertThat(plano.getVolumePlanejadoKm()).isEqualByComparingTo("28");
+        }
+
+        @Test
+        @DisplayName("editar a distância de treino que só tinha etapas troca o total das etapas pela nova distância")
+        void editarTrocaEtapasPelaDistancia() {
+            TreinoPlanejado treino = treinoSoComEtapas(4, 6);
+            stubEdicao(treino);
+
+            service.editarTreino(planoId, treinoId, patchDistancia(12));
+
+            assertThat(plano.getVolumePlanejadoKm()).isEqualByComparingTo("22");
+        }
+
+        @Test
+        @DisplayName("patch com distância igual ao total das etapas não muda o volume")
+        void editarComMesmaDistanciaEfetivaNaoMuda() {
+            TreinoPlanejado treino = treinoSoComEtapas(4, 6);
+            stubEdicao(treino);
+
+            service.editarTreino(planoId, treinoId, patchDistancia(10));
+
+            assertThat(plano.getVolumePlanejadoKm()).isEqualByComparingTo("20");
+        }
+
+        @Test
+        @DisplayName("excluir treino que só tinha etapas subtrai o total das etapas")
+        void excluirSubtraiEtapas() {
+            TreinoPlanejado treino = treinoSoComEtapas(4, 6);
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
+                    .thenReturn(Optional.of(treino));
+
+            service.excluirTreino(planoId, treinoId);
+
+            assertThat(plano.getVolumePlanejadoKm()).isEqualByComparingTo("10");
+        }
     }
 
     private TreinoPlanejadoAddDto dtoSimples(LocalDate dataTreino) {

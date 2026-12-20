@@ -12,6 +12,13 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface TreinoPlanejadoRepository extends BaseRepository<TreinoPlanejado, UUID>{
+
+    /**
+     * Treino em revisão não chega ao atleta (add-reopened-plan-workout-freeze, D4). Complementa
+     * {@link PlanoSemanalRepository#VISIVEL_AO_ATLETA}, que decide pelo plano; esta decide pelo treino.
+     * Alias obrigatório: {@code tp}.
+     */
+    String TREINO_VISIVEL_AO_ATLETA = " tp.revisaoPendente = false ";
     List<TreinoPlanejado> findByAtletaId(UUID atletaId);
 
     @Query("SELECT COUNT(tp) FROM TreinoPlanejado tp WHERE tp.planoSemanal.id = :planoId AND tp.tenantId = :tenantId")
@@ -72,6 +79,7 @@ public interface TreinoPlanejadoRepository extends BaseRepository<TreinoPlanejad
          and ps.assessoria.id = :tenantId
          and tp.dataTreino between :dataInicio and :dataFim
          and """ + PlanoSemanalRepository.VISIVEL_AO_ATLETA + """
+         and """ + TREINO_VISIVEL_AO_ATLETA + """
        order by tp.dataTreino ASC, tp.criadoEm ASC, tp.id ASC
        """)
     List<TreinoPlanejado> findVisiveisParaAtletaNoPeriodo(@Param("atletaId") UUID atletaId,
@@ -94,6 +102,7 @@ public interface TreinoPlanejadoRepository extends BaseRepository<TreinoPlanejad
        where tp.id = :treinoId
          and ps.assessoria.id = :tenantId
          and """ + PlanoSemanalRepository.VISIVEL_AO_ATLETA + """
+         and """ + TREINO_VISIVEL_AO_ATLETA + """
        """)
     boolean existsVisivelParaAtleta(@Param("treinoId") UUID treinoId, @Param("tenantId") UUID tenantId);
 
@@ -142,6 +151,7 @@ public interface TreinoPlanejadoRepository extends BaseRepository<TreinoPlanejad
          AND tp.treinoRealizado IS NULL
          AND tp.statusTreino IN :statuses
          AND """ + PlanoSemanalRepository.VISIVEL_AO_ATLETA + """
+         AND """ + TREINO_VISIVEL_AO_ATLETA + """
        ORDER BY (CASE WHEN tp.prova IS NOT NULL THEN 0 ELSE 1 END) ASC, tp.criadoEm ASC
        LIMIT 1
        """)
@@ -222,9 +232,11 @@ public interface TreinoPlanejadoRepository extends BaseRepository<TreinoPlanejad
         SELECT t FROM TreinoPlanejado t
         JOIN FETCH t.atleta a
         JOIN FETCH a.assessoria
+        JOIN FETCH t.planoSemanal
         WHERE t.statusSincronizacao IN (br.com.menthoros.backend.enums.StatusSincronizacao.AGUARDANDO_RETRY,
                                         br.com.menthoros.backend.enums.StatusSincronizacao.ERRO_TEMPORARIO,
                                         br.com.menthoros.backend.enums.StatusSincronizacao.ERRO_LIMITE_RATE)
+          AND t.revisaoPendente = false
         """)
     List<TreinoPlanejado> findAllAguardandoRetryIntervalsIcu();
 

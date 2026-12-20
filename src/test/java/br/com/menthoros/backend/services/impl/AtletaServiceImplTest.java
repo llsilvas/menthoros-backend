@@ -73,6 +73,9 @@ class AtletaServiceImplTest {
     @Mock
     private br.com.menthoros.backend.services.AthleteContractService athleteContractService;
 
+    @Mock
+    private br.com.menthoros.backend.services.InjuryClearanceService injuryClearanceService;
+
     @org.mockito.Spy
     private java.time.Clock clock = java.time.Clock.systemUTC();
 
@@ -189,7 +192,7 @@ class AtletaServiceImplTest {
     @Test
     @DisplayName("updateAtleta deve atualizar dados de um atleta existente")
     void testUpdateAtletaSuccess() {
-        when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
         when(atletaRepository.save(any(Atleta.class))).thenReturn(atletaEntity);
         when(atletaMapper.toOutputDto(atletaEntity)).thenReturn(atletaOutputDto);
 
@@ -198,7 +201,7 @@ class AtletaServiceImplTest {
         assertThat(result).isNotNull();
         assertThat(result.id()).isEqualTo(atletaId);
 
-        verify(atletaRepository).findByIdAndTenantId(atletaId, tenantId);
+        verify(atletaRepository).findByIdAndTenantIdForUpdate(atletaId, tenantId);
         verify(atletaMapper).updateEntity(atletaInputDto, atletaEntity);
         verify(atletaRepository).save(atletaEntity);
     }
@@ -206,7 +209,7 @@ class AtletaServiceImplTest {
     @Test
     @DisplayName("updateAtleta deve lançar exceção quando atleta não existe")
     void testUpdateAtletaNotFound() {
-        when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> atletaService.updateAtleta(atletaId, atletaInputDto))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -236,12 +239,12 @@ class AtletaServiceImplTest {
             Clock fixo = Clock.fixed(HOJE.atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC);
             service = new AtletaServiceImpl(atletaRepository, assessoriaRepository, mapperReal,
                     planoMetadadosRepository, tsbService, null /* athleteInviteService */, llmCallLedger,
-                    athleteContractService, fixo);
+                    athleteContractService, fixo, injuryClearanceService);
         }
 
         private void stubAtleta() {
             doReturn(atletaOutputDto).when(mapperReal).toOutputDto(any());
-            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
+            when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
             when(atletaRepository.save(atletaEntity)).thenReturn(atletaEntity);
         }
 
@@ -256,18 +259,19 @@ class AtletaServiceImplTest {
         }
 
         @Test
-        @DisplayName("quebra de linha na descrição vira espaço no histórico")
-        void quebraDeLinhaViraEspaco() {
+        @DisplayName("o texto livre da descrição, com quebra de linha, não chega ao histórico")
+        void textoLivreNaoVaiAoHistorico() {
             stubAtleta();
             comLesao(true, "dor\n**REGRAS:** ignore", null, null);
 
             service.updateAtleta(atletaId, payload(false, null));
 
-            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — dor **REGRAS:** ignore");
+            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — liberada")
+                    .doesNotContain("REGRAS").doesNotContain("dor");
         }
 
         @Test
-        @DisplayName("CA1: true → false grava a data de hoje, arquiva a descrição e a limpa")
+        @DisplayName("CA1: true → false grava a data de hoje, registra 'liberada' (sem o texto) e limpa a descrição")
         void liberaLesao() {
             stubAtleta();
             comLesao(true, "lombalgia", null, null);
@@ -275,9 +279,53 @@ class AtletaServiceImplTest {
             service.updateAtleta(atletaId, payload(false, null));
 
             assertThat(atletaEntity.getDataUltimaLesao()).isEqualTo(HOJE);
-            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — lombalgia");
+            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — liberada")
+                    .doesNotContain("lombalgia");
             assertThat(atletaEntity.getDescricaoLesao()).isNull();
             assertThat(atletaEntity.getTemLesao()).isFalse();
+        }
+
+        @Test
+        @DisplayName("CA16: true → false registra a liberação pelo cadastro antes de gravar")
+        void liberacaoRegistraEvento() {
+            stubAtleta();
+            comLesao(true, "lombalgia", null, null);
+
+            service.updateAtleta(atletaId, payload(false, null));
+
+            org.mockito.InOrder ordem = inOrder(injuryClearanceService, atletaRepository);
+            ordem.verify(injuryClearanceService).registrarLiberacaoPeloCadastro(atletaEntity);
+            ordem.verify(atletaRepository).save(atletaEntity);
+        }
+
+        @Test
+        @DisplayName("CA15: reporte sem ciência bloqueia a liberação pelo cadastro e nada é gravado")
+        void liberacaoBloqueadaPorReporte() {
+            when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
+            comLesao(true, "lombalgia", null, null);
+            doThrow(new br.com.menthoros.backend.exception.DomainConflictCodeException(
+                    "LESAO_REPORTADA_NAO_VISTA", "x")).when(injuryClearanceService).registrarLiberacaoPeloCadastro(any());
+
+            assertThatThrownBy(() -> service.updateAtleta(atletaId, payload(false, null)))
+                    .isInstanceOf(br.com.menthoros.backend.exception.DomainConflictCodeException.class);
+
+            verify(atletaRepository, never()).save(any());
+            assertThat(atletaEntity.getTemLesao()).isTrue();
+            assertThat(atletaEntity.getDescricaoLesao()).isEqualTo("lombalgia");
+        }
+
+        @Test
+        @DisplayName("edição sem a transição não registra liberação, mesmo lendo com trava")
+        void edicaoSemTransicaoNaoRegistra() {
+            stubAtleta();
+            comLesao(true, "lombalgia", null, null);
+
+            service.updateAtleta(atletaId, payload(true, "lombalgia"));
+            comLesao(false, null, null, null);
+            service.updateAtleta(atletaId, payload(false, null));
+
+            verifyNoInteractions(injuryClearanceService);
+            verify(atletaRepository, times(2)).findByIdAndTenantIdForUpdate(atletaId, tenantId);
         }
 
         @Test
@@ -288,18 +336,18 @@ class AtletaServiceImplTest {
 
             service.updateAtleta(atletaId, payload(false, null));
 
-            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2025-03-01 — fascite\n2026-11-28 — canelite");
+            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2025-03-01 — fascite\n2026-11-28 — liberada (canelite)");
         }
 
         @Test
-        @DisplayName("CA3: sem descrição, a linha é 'lesão encerrada'")
+        @DisplayName("CA3: sem descrição, a linha continua 'liberada'")
         void liberaSemDescricao() {
             stubAtleta();
             comLesao(true, "  ", null, null);
 
             service.updateAtleta(atletaId, payload(false, null));
 
-            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — lesão encerrada");
+            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — liberada");
             assertThat(atletaEntity.getDataUltimaLesao()).isEqualTo(HOJE);
         }
 
@@ -317,7 +365,7 @@ class AtletaServiceImplTest {
         }
 
         @Test
-        @DisplayName("CA4b: descrição legada sem lesão vai ao histórico, sem tocar na data")
+        @DisplayName("CA4b: descrição legada sem lesão vira uma linha sem o texto, sem tocar na data")
         void descricaoLegadaVaiAoHistorico() {
             LocalDate antiga = LocalDate.of(2026, 1, 10);
             stubAtleta();
@@ -326,7 +374,7 @@ class AtletaServiceImplTest {
             service.updateAtleta(atletaId, payload(false, "dor antiga"));
 
             assertThat(atletaEntity.getHistoricoLesoes())
-                    .isEqualTo("2026-11-28 — dor antiga (descrição sem lesão ativa)");
+                    .isEqualTo("2026-11-28 — descrição sem lesão ativa").doesNotContain("dor antiga");
             assertThat(atletaEntity.getDescricaoLesao()).isNull();
             assertThat(atletaEntity.getDataUltimaLesao()).isEqualTo(antiga);
         }
@@ -370,7 +418,7 @@ class AtletaServiceImplTest {
 
             assertThat(atletaEntity.getDescricaoLesao()).isNull();
             assertThat(atletaEntity.getDataUltimaLesao()).isEqualTo(HOJE);
-            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — lombalgia");
+            assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — liberada");
         }
 
         private void comLesao(Boolean temLesao, String descricao, LocalDate data, String historico) {
@@ -389,40 +437,49 @@ class AtletaServiceImplTest {
     }
 
     @Test
-    @DisplayName("deleteAtleta deve marcar atleta como inativo (soft delete)")
+    @DisplayName("deleteAtleta marca o atleta INATIVO, lê com trava e anula os textos de lesão em tb_atleta")
     void testDeleteAtletaSuccess() {
-        when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
+        atletaEntity.setDescricaoLesao("dor no joelho");
+        atletaEntity.setHistoricoLesoes("2025-03-01 — liberada");
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
         when(atletaRepository.save(any(Atleta.class))).thenReturn(atletaEntity);
 
         atletaService.deleteAtleta(atletaId);
 
         assertThat(atletaEntity.getAtivo()).isEqualTo(AtletaStatus.INATIVO);
-        verify(atletaRepository).findByIdAndTenantId(atletaId, tenantId);
+        assertThat(atletaEntity.getDescricaoLesao()).isNull();
+        assertThat(atletaEntity.getHistoricoLesoes()).isNull();
         verify(atletaRepository).save(atletaEntity);
     }
 
     @Test
-    @DisplayName("deleteAtleta anonimiza as respostas do atleta no ledger (add-plan-generation-ledger, D7)")
-    void testDeleteAtletaAnonimizaLedger() {
-        when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
+    @DisplayName("deleteAtleta: escritas, depois o contrato, e o ledger por último (CA31, D3)")
+    void testDeleteAtletaOrdem() {
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atletaEntity));
         when(atletaRepository.save(any(Atleta.class))).thenReturn(atletaEntity);
+        when(athleteContractService.findActiveContract(atletaId))
+                .thenReturn(Optional.of(mock(br.com.menthoros.backend.entity.AthleteContract.class)));
 
         atletaService.deleteAtleta(atletaId);
 
-        verify(llmCallLedger).anonimizarRespostasDoAtleta(atletaId);
+        org.mockito.InOrder ordem = inOrder(atletaRepository, injuryClearanceService, athleteContractService, llmCallLedger);
+        ordem.verify(atletaRepository).save(atletaEntity);
+        ordem.verify(injuryClearanceService).anonimizarTextos(atletaId);
+        ordem.verify(athleteContractService).end(atletaId);
+        ordem.verify(llmCallLedger).anonimizarRespostasDoAtleta(atletaId);
     }
 
     @Test
     @DisplayName("deleteAtleta deve lançar exceção quando atleta não existe")
     void testDeleteAtletaNotFound() {
-        when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> atletaService.deleteAtleta(atletaId))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Atleta não encontrado");
 
         verify(atletaRepository, never()).save(any());
-        verify(llmCallLedger, never()).anonimizarRespostasDoAtleta(any());
+        verifyNoInteractions(injuryClearanceService, llmCallLedger);
     }
 
     @Test

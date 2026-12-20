@@ -240,7 +240,9 @@ public class AthleteInviteServiceImpl implements AthleteInviteService {
                         .ativo(true)
                         .emailVerificado(emailVerificado)
                         .build());
-                Atleta gerenciado = atletaRepository.findByIdAndTenantId(
+                // Releitura com trava dentro desta transação (a primeira leitura do Atleta nela): o save grava a
+                // linha inteira e apagaria um reporte de lesão commitado durante as chamadas ao Keycloak (D7).
+                Atleta gerenciado = atletaRepository.findByIdAndTenantIdForUpdate(
                                 convite.getAtletaId(), convite.getTenantId())
                         .orElseThrow(() -> new DomainNotFoundException("Convite inválido ou expirado"));
                 gerenciado.setUsuario(usuario);

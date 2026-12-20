@@ -120,6 +120,40 @@ class TreinoPlanejadoVisibilidadeAtletaTest extends AbstractIntegrationTest {
         }
 
         @Test
+        @DisplayName("N7: treino em revisão no plano reaberto não chega ao atleta; o resto da semana sim")
+        void treinoEmRevisaoOculto() {
+            Atleta atleta = seedAtleta();
+            LocalDate hoje = LocalDate.now();
+            PlanoSemanal plano = salvarPlano(atleta, PlanoReviewStatus.AGUARDANDO_REVISAO, hoje,
+                    MotivoReaberturaRevisao.PROVA_INSERIDA);
+            TreinoPlanejado emRevisao = salvarTreino(plano, hoje, LocalDateTime.now());
+            emRevisao.setRevisaoPendente(true);
+            treinoPlanejadoRepository.save(emRevisao);
+            TreinoPlanejado intacto = salvarTreino(plano, hoje, LocalDateTime.now().minusMinutes(1));
+            flushClear();
+
+            assertThat(buscar(atleta, hoje, hoje)).extracting(TreinoPlanejado::getId)
+                    .containsExactly(intacto.getId());
+            assertThat(treinoPlanejadoRepository.existsVisivelParaAtleta(
+                    emRevisao.getId(), atleta.getAssessoria().getId())).isFalse();
+        }
+
+        @Test
+        @DisplayName("N7e: depois da aprovação o treino volta a aparecer")
+        void treinoPublicadoReaparece() {
+            Atleta atleta = seedAtleta();
+            LocalDate hoje = LocalDate.now();
+            PlanoSemanal plano = salvarPlano(atleta, PlanoReviewStatus.APROVADO, hoje, null);
+            TreinoPlanejado treino = salvarTreino(plano, hoje, LocalDateTime.now());
+            flushClear();
+
+            assertThat(buscar(atleta, hoje, hoje)).extracting(TreinoPlanejado::getId)
+                    .containsExactly(treino.getId());
+            assertThat(treinoPlanejadoRepository.existsVisivelParaAtleta(
+                    treino.getId(), atleta.getAssessoria().getId())).isTrue();
+        }
+
+        @Test
         @DisplayName("N8: plano mais novo não aprovado cede ao treino do plano aprovado anterior no mesmo dia")
         void planoNovoNaoAprovadoCedeAoAprovado() {
             Atleta atleta = seedAtleta();
@@ -197,6 +231,21 @@ class TreinoPlanejadoVisibilidadeAtletaTest extends AbstractIntegrationTest {
 
             assertThat(manualMatch(atleta, hoje)).get().extracting(TreinoPlanejado::getId)
                     .isEqualTo(visivel.getId());
+        }
+
+        @Test
+        @DisplayName("N7j: treino em revisão não é candidato ao vínculo do registro manual")
+        void emRevisaoNaoCasa() {
+            Atleta atleta = seedAtleta();
+            LocalDate hoje = LocalDate.now();
+            PlanoSemanal plano = salvarPlano(atleta, PlanoReviewStatus.AGUARDANDO_REVISAO, hoje,
+                    MotivoReaberturaRevisao.PROVA_INSERIDA);
+            TreinoPlanejado treino = salvarTreino(plano, hoje, LocalDateTime.now());
+            treino.setRevisaoPendente(true);
+            treinoPlanejadoRepository.save(treino);
+            flushClear();
+
+            assertThat(manualMatch(atleta, hoje)).isEmpty();
         }
 
         private java.util.Optional<TreinoPlanejado> manualMatch(Atleta atleta, LocalDate data) {

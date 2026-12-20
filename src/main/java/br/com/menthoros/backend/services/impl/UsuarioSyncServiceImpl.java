@@ -7,6 +7,7 @@ import br.com.menthoros.backend.enums.UserRole;
 import br.com.menthoros.backend.repository.AssessoriaRepository;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.UsuarioRepository;
+import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -37,6 +38,7 @@ public class UsuarioSyncServiceImpl implements UsuarioSyncService {
     private final UsuarioRepository usuarioRepository;
     private final AssessoriaRepository assessoriaRepository;
     private final AtletaRepository atletaRepository;
+    private final EntityManager entityManager;
 
     /**
      * Janela mínima entre registros de "último acesso". O sync roda a cada requisição; sem o
@@ -151,6 +153,15 @@ public class UsuarioSyncServiceImpl implements UsuarioSyncService {
         atletaRepository.findByEmailAndAssessoria_Id(usuario.getEmail(), tenantId)
                 .filter(atleta -> atleta.getUsuario() == null)
                 .ifPresent(atleta -> {
+                    // A leitura acima roda em toda requisição de ATLETA e não trava (incidente de pool de
+                    // 2026-09-04). Só quem vai gravar trava e relê: o save escreve a linha inteira e apagaria
+                    // um reporte de lesão commitado no meio. Trava primeiro e refresh depois, nessa ordem:
+                    // refresh(.., PESSIMISTIC_WRITE) leria os dados ANTES da trava (follow-on locking do Hibernate).
+                    atletaRepository.lockRow(atleta.getId(), tenantId);
+                    entityManager.refresh(atleta);
+                    if (atleta.getUsuario() != null) {
+                        return;
+                    }
                     atleta.setUsuario(usuario);
                     atletaRepository.save(atleta);
                     log.info("Atleta vinculado ao usuário: atletaId={}, usuarioId={}, tenant={}",

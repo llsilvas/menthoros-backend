@@ -1,6 +1,7 @@
 package br.com.menthoros.backend.services.impl;
 
 import br.com.menthoros.backend.domain.billing.AthleteBilling;
+import br.com.menthoros.backend.domain.injury.InjuryClearanceRule;
 import br.com.menthoros.backend.dto.input.AtletaInputDto;
 import br.com.menthoros.backend.dto.output.AtletaOutputDto;
 import br.com.menthoros.backend.entity.Assessoria;
@@ -17,6 +18,7 @@ import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.PlanoMetadadosRepository;
 import br.com.menthoros.backend.repository.specification.AtletaSpecification;
 import br.com.menthoros.backend.services.AthleteContractService;
+import br.com.menthoros.backend.services.InjuryClearanceService;
 import br.com.menthoros.backend.services.AtletaService;
 import br.com.menthoros.backend.services.AthleteInviteService;
 import br.com.menthoros.backend.services.TsbService;
@@ -52,6 +54,7 @@ public class AtletaServiceImpl implements AtletaService {
     private final LlmCallLedger llmCallLedger;
     private final AthleteContractService athleteContractService;
     private final Clock clock;
+    private final InjuryClearanceService injuryClearanceService;
 
     private static final String HAS_TENANT =
             "T(br.com.menthoros.backend.multitenancy.TenantContext).hasTenant()";
@@ -136,53 +139,32 @@ public class AtletaServiceImpl implements AtletaService {
         }
         UUID tenantId = TenantContext.getRequiredTenantId();
 
-        Atleta atleta = atletaRepository.findByIdAndTenantId(id, tenantId)
+        // o payload traz temLesao inteiro: toda edição lê com trava, senão sobrescreve um reporte commitado no meio (D7)
+        Atleta atleta = atletaRepository.findByIdAndTenantIdForUpdate(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Atleta não encontrado: " + id));
 
         boolean tinhaLesao = Boolean.TRUE.equals(atleta.getTemLesao());
         String descricaoAnterior = atleta.getDescricaoLesao();
+        if (tinhaLesao && Boolean.FALSE.equals(atletaInputDto.temLesao())) {
+            injuryClearanceService.registrarLiberacaoPeloCadastro(atleta);
+        }
 
         atletaMapper.updateEntity(atletaInputDto, atleta);
-        aplicarRegraDaLesao(atleta, tinhaLesao, descricaoAnterior);
+        InjuryClearanceRule.apply(atleta, tinhaLesao, descricaoAnterior, LocalDate.now(clock));
+        if (tinhaLesao && !Boolean.TRUE.equals(atleta.getTemLesao())) {
+            log.info("Lesão liberada: atletaId={}, data={}", atleta.getId(), atleta.getDataUltimaLesao());
+        }
         Atleta saved = atletaRepository.save(atleta);
         return comCobranca(atletaMapper.toOutputDto(saved));
-    }
-
-    /**
-     * Atleta sem lesão nunca guarda descrição: a gravada vai para o histórico. Na liberação
-     * ({@code true → false}) a data de hoje vira {@code dataUltimaLesao}, o que abre a janela de
-     * {@code RETURN_TO_TRAINING} no {@code InjuryPolicyResolver}. Ignorar a descrição do payload é
-     * o que mantém o PUT idempotente (o front manda a descrição com o checkbox desmarcado).
-     */
-    private void aplicarRegraDaLesao(Atleta atleta, boolean tinhaLesao, String descricaoAnterior) {
-        if (Boolean.TRUE.equals(atleta.getTemLesao())) {
-            return;
-        }
-        LocalDate hoje = LocalDate.now(clock);
-        boolean temDescricao = descricaoAnterior != null && !descricaoAnterior.isBlank();
-        if (tinhaLesao) {
-            atleta.setDataUltimaLesao(hoje);
-            acrescentarAoHistorico(atleta, hoje + " — " + (temDescricao ? descricaoAnterior.strip() : "lesão encerrada"));
-            log.info("Lesão liberada: atletaId={}, data={}", atleta.getId(), hoje);
-        } else if (temDescricao) {
-            acrescentarAoHistorico(atleta, hoje + " — " + descricaoAnterior.strip() + " (descrição sem lesão ativa)");
-        }
-        atleta.setDescricaoLesao(null);
-    }
-
-    private static void acrescentarAoHistorico(Atleta atleta, String linha) {
-        // uma linha por evento: quebra de linha no texto livre forjaria linhas no histórico e no prompt
-        String linhaUnica = linha.replaceAll("[\\r\\n]+", " ");
-        String historico = atleta.getHistoricoLesoes();
-        atleta.setHistoricoLesoes(historico == null || historico.isBlank() ? linhaUnica : historico + "\n" + linhaUnica);
     }
 
     /**
      * Remove (soft delete) um atleta do tenant da requisição atual.
      *
      * Idempotent: YES — Deletar duas vezes é seguro (já está inativo).
-     * Side Effects: Database update (Atleta marcado como INATIVO); anula response_json das
-     *   Chamadas LLM do atleta no ledger (add-plan-generation-ledger, D7) — best-effort, nunca lança.
+     * Side Effects: Database update (Atleta INATIVO; textos de lesão anulados em tb_atleta, tb_injury_event e
+     *   no rascunho de onboarding, na mesma transação); encerra o contrato ativo; anula response_json das
+     *   Chamadas LLM do atleta no ledger (add-plan-generation-ledger, D7) — best-effort, nunca lança, fora da garantia.
      * Tenant-aware: YES — usa TenantContext.getRequiredTenantId()
      *
      * <p>Este é hoje o único "exclusão" que existe em {@code Atleta} — soft delete, a linha
@@ -194,6 +176,7 @@ public class AtletaServiceImpl implements AtletaService {
      * @throws ResourceNotFoundException se o atleta não for encontrado no tenant
      */
     @Override
+    @Transactional
     @Caching(evict = {
             @CacheEvict(value = "atletas", key = "#id + '_' + " + TENANT_KEY, condition = HAS_TENANT),
             @CacheEvict(value = "atletas-list", key = TENANT_KEY, condition = HAS_TENANT),
@@ -202,14 +185,19 @@ public class AtletaServiceImpl implements AtletaService {
     public void deleteAtleta(UUID id) {
         UUID tenantId = TenantContext.getRequiredTenantId();
 
-        Atleta atleta = atletaRepository.findByIdAndTenantId(id, tenantId)
+        // trava: um reporte concorrente regravaria o texto depois da anonimização (D7)
+        Atleta atleta = atletaRepository.findByIdAndTenantIdForUpdate(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Atleta não encontrado: " + id));
 
         atleta.setAtivo(AtletaStatus.INATIVO);
+        atleta.setDescricaoLesao(null);
+        atleta.setHistoricoLesoes(null);
         atletaRepository.save(atleta);
-        llmCallLedger.anonimizarRespostasDoAtleta(id);
+        injuryClearanceService.anonimizarTextos(id);
         // sem atleta não há a quem cobrar: o contrato ativo encerra junto, senão o scheduler gera mensalidade para ninguém
         athleteContractService.findActiveContract(id).ifPresent(c -> athleteContractService.end(id));
+        // por último e fora da garantia: o writer do ledger roda em REQUIRES_NEW e nunca lança (log-only)
+        llmCallLedger.anonimizarRespostasDoAtleta(id);
     }
 
     /**

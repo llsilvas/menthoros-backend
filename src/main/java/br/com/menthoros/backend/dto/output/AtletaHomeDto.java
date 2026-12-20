@@ -28,7 +28,13 @@ public record AtletaHomeDto(
         RealizadoHoje realizadoHoje,
 
         @Schema(description = "Métricas-chave atuais do atleta")
-        MetricasChave metricasChave
+        MetricasChave metricasChave,
+
+        @Schema(description = "Atleta com lesão ativa; sempre presente (CA27)", example = "true")
+        boolean temLesao,
+
+        @Schema(description = "Descrição da lesão ativa; omitida quando não há lesão ativa", example = "dor no joelho direito")
+        String descricaoLesao
 ) {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

@@ -128,7 +128,7 @@ public class AtletaWorkoutAnalysisServiceImpl implements AtletaWorkoutAnalysisSe
         AthleteWorkoutAnalysisOutputDto.Planejado planejado = planejado(treino);
         return new AthleteWorkoutAnalysisOutputDto(AnaliseStatus.PENDING, null,
                 null, null, null, null, executado, planejado,
-                verdictCalculator.calcular(executado, planejado));
+                verdictCalculator.calcular(executado, planejado), avisoDePrescricao(treino));
     }
 
     private AthleteWorkoutAnalysisOutputDto dtoCompleto(TreinoRealizado treino, AnaliseWorkout analise) {
@@ -143,7 +143,18 @@ public class AtletaWorkoutAnalysisServiceImpl implements AtletaWorkoutAnalysisSe
                 analise.getAtletaProximoTreino(),
                 executado,
                 planejado,
-                verdictCalculator.calcular(executado, planejado));
+                verdictCalculator.calcular(executado, planejado),
+                avisoDePrescricao(treino));
+    }
+
+    /** Ausente (nulo) quando não há revisão: o contrato do atleta não muda fora dela. */
+    private static Boolean avisoDePrescricao(TreinoRealizado treino) {
+        return emRevisao(treino) ? Boolean.TRUE : null;
+    }
+
+    private static boolean emRevisao(TreinoRealizado treino) {
+        TreinoPlanejado planejado = treino.getTreinoPlanejado();
+        return planejado != null && planejado.isRevisaoPendente();
     }
 
     private static AthleteWorkoutAnalysisOutputDto.Executado executado(TreinoRealizado treino) {
@@ -154,7 +165,8 @@ public class AtletaWorkoutAnalysisServiceImpl implements AtletaWorkoutAnalysisSe
 
     private static AthleteWorkoutAnalysisOutputDto.Planejado planejado(TreinoRealizado treino) {
         TreinoPlanejado planejado = treino.getTreinoPlanejado();
-        if (planejado == null) {
+        // Prescrição em revisão não chega ao atleta, nem como comparação nem como veredito (D3).
+        if (planejado == null || planejado.isRevisaoPendente()) {
             return null;
         }
         return new AthleteWorkoutAnalysisOutputDto.Planejado(

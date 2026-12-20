@@ -96,7 +96,15 @@ public record PlanoSemanalOutputDto(
 
         @Schema(description = "Canal do relógio do atleta (mesma resolução do perfil, revogada com ativo=false); "
                 + "só na listagem de semanas do coach, ausente quando o atleta nunca conectou")
-        AtletaPerfilCoachOutputDto.ConexaoCanalDto conexaoCanal
+        AtletaPerfilCoachOutputDto.ConexaoCanalDto conexaoCanal,
+
+        @Schema(description = "Plano do atleta em revisão: o treinador está ajustando a semana reaberta. "
+                + "Sempre false fora da visão do atleta", example = "false")
+        boolean emRevisao,
+
+        @Schema(description = "Datas dos treinos em revisão, omitidos do plano do atleta até a aprovação; "
+                + "vazio quando não há e sempre vazio fora da visão do atleta")
+        List<LocalDate> diasEmRevisao
 ) {
 
     /**

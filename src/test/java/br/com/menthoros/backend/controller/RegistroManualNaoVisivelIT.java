@@ -137,6 +137,24 @@ class RegistroManualNaoVisivelIT extends AbstractIntegrationTest {
     }
 
     @Test
+    @DisplayName("N7j: planejado em revisão de plano reaberto → realizado sem vínculo, planejado intacto")
+    void emRevisaoNaoVincula() throws Exception {
+        UUID planejadoId = salvarPlanoComTreinoHoje(PlanoReviewStatus.AGUARDANDO_REVISAO, null);
+        TreinoPlanejado planejado = treinoPlanejadoRepository.findById(planejadoId).orElseThrow();
+        PlanoSemanal plano = planoSemanalRepository.findById(planejado.getPlanoSemanal().getId()).orElseThrow();
+        plano.setMotivoReabertura(br.com.menthoros.backend.enums.MotivoReaberturaRevisao.PROVA_INSERIDA);
+        planoSemanalRepository.save(plano);
+        planejado.setRevisaoPendente(true);
+        treinoPlanejadoRepository.save(planejado);
+
+        UUID realizadoId = registrarManual();
+
+        assertThat(planejadoDoRealizado(realizadoId)).isNull();
+        assertThat(treinoPlanejadoRepository.findById(planejadoId).orElseThrow().getStatusTreino())
+                .isEqualTo(TreinoExecucaoStatus.PENDENTE);
+    }
+
+    @Test
     @DisplayName("N3d: planejado PERDIDO com pulo, de plano não visível → pulo preservado")
     void perdidoComPuloNaoVisivel() throws Exception {
         LocalDateTime puladoEm = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS);

@@ -42,8 +42,19 @@ public record CoachAttentionItemOutputDto(
         List<Evidencia> evidence,
 
         @Schema(description = "Explicabilidade estruturada do sinal principal (rationale, sourceRules, confidence)")
-        RecommendationExplanation explanation
+        RecommendationExplanation explanation,
+
+        @Schema(description = "Todos os motivos que dispararam para o atleta, o principal primeiro")
+        List<MotivoAtencao> motivos
 ) {
+
+    /** Item com um único motivo: {@code motivos = [primaryReason]}. */
+    public CoachAttentionItemOutputDto(UUID atletaId, String athleteName, Severidade severity, int priorityScore,
+                                       MotivoAtencao primaryReason, String suggestedAction, Instant generatedAt,
+                                       List<Evidencia> evidence, RecommendationExplanation explanation) {
+        this(atletaId, athleteName, severity, priorityScore, primaryReason, suggestedAction, generatedAt,
+                evidence, explanation, List.of(primaryReason));
+    }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @Schema(description = "Evidência de um sinal de atenção")

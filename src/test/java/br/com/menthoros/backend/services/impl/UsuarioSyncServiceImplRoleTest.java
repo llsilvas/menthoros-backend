@@ -37,6 +37,7 @@ class UsuarioSyncServiceImplRoleTest {
     @Mock private UsuarioRepository usuarioRepository;
     @Mock private AssessoriaRepository assessoriaRepository;
     @Mock private AtletaRepository atletaRepository;
+    @Mock private jakarta.persistence.EntityManager entityManager;
 
     @InjectMocks private UsuarioSyncServiceImpl service;
 

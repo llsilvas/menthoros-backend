@@ -87,6 +87,44 @@ class ProvaNoPlanoServiceAtualizarVinculadoTest {
         }
 
         @Test
+        @DisplayName("D2: a atualização do treino vinculado grava o alvo igual ao planejado")
+        void atualizacaoGravaAlvoIgualAoPlanejado() {
+            Atleta atleta = atletaComAssessoria();
+            LocalDate dataProva = LocalDate.now().plusDays(3);
+            Prova prova = provaCom(atleta, dataProva, "Prova", Duration.ofHours(2));
+            TreinoPlanejado vinculado = treinoVinculado(prova, dataProva, TreinoExecucaoStatus.PENDENTE);
+            PlanoSemanal plano = planoCom(atleta, PlanoReviewStatus.APROVADO, vinculado);
+            plano.setVolumeAlvoKm(BigDecimal.valueOf(99));
+            when(planoSemanalRepository.findSemanaAbertaParaProva(atleta.getId(), tenantId, dataProva))
+                    .thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.save(plano)).thenReturn(plano);
+
+            service.atualizarTreinoVinculado(prova);
+
+            assertThat(plano.getVolumeAlvoKm()).isEqualByComparingTo(plano.getVolumePlanejadoKm());
+        }
+
+        @Test
+        @DisplayName("N7i: em plano reaberto, o treino vinculado atualizado pela prova não entra em revisão")
+        void planoReabertoNaoMarca() {
+            Atleta atleta = atletaComAssessoria();
+            LocalDate dataProva = LocalDate.now().plusDays(3);
+            Prova prova = provaCom(atleta, dataProva, "Novo Nome", Duration.ofHours(2));
+            TreinoPlanejado vinculado = treinoVinculado(prova, dataProva, TreinoExecucaoStatus.PENDENTE);
+            PlanoSemanal plano = planoCom(atleta, PlanoReviewStatus.AGUARDANDO_REVISAO, vinculado);
+            plano.setMotivoReabertura(br.com.menthoros.backend.enums.MotivoReaberturaRevisao.PROVA_INSERIDA);
+
+            when(planoSemanalRepository.findSemanaAbertaParaProva(atleta.getId(), tenantId, dataProva))
+                    .thenReturn(Optional.of(plano));
+            when(planoSemanalRepository.save(plano)).thenReturn(plano);
+
+            service.atualizarTreinoVinculado(prova);
+
+            assertThat(vinculado.getDescricao()).isEqualTo("Novo Nome");
+            assertThat(vinculado.isRevisaoPendente()).isFalse();
+        }
+
+        @Test
         @DisplayName("treino REALIZADO não é tocado")
         void naoTocaRealizado() {
             Atleta atleta = atletaComAssessoria();
@@ -118,6 +156,39 @@ class ProvaNoPlanoServiceAtualizarVinculadoTest {
             service.atualizarTreinoVinculado(prova);
 
             verify(planoSemanalRepository, never()).save(any());
+        }
+    }
+
+    @Nested
+    @DisplayName("travarSemanasEmOrdem")
+    class TravarSemanasEmOrdem {
+
+        @Test
+        @DisplayName("D7: trava as semanas em ordem crescente de data, qualquer que seja a ordem recebida")
+        void travaEmOrdemCrescente() {
+            Atleta atleta = atletaComAssessoria();
+            LocalDate depois = LocalDate.now().plusDays(10);
+            LocalDate antes = LocalDate.now().plusDays(2);
+            Prova prova = provaCom(atleta, depois, "Prova", Duration.ofHours(1));
+
+            service.travarSemanasEmOrdem(prova, depois, antes);
+
+            org.mockito.InOrder ordem = org.mockito.Mockito.inOrder(planoSemanalRepository);
+            ordem.verify(planoSemanalRepository).findSemanaAbertaParaProva(atleta.getId(), tenantId, antes);
+            ordem.verify(planoSemanalRepository).findSemanaAbertaParaProva(atleta.getId(), tenantId, depois);
+        }
+
+        @Test
+        @DisplayName("data nula (prova sem data anterior) é ignorada")
+        void ignoraDataNula() {
+            Atleta atleta = atletaComAssessoria();
+            LocalDate data = LocalDate.now().plusDays(2);
+            Prova prova = provaCom(atleta, data, "Prova", Duration.ofHours(1));
+
+            service.travarSemanasEmOrdem(prova, null, data);
+
+            verify(planoSemanalRepository).findSemanaAbertaParaProva(atleta.getId(), tenantId, data);
+            org.mockito.Mockito.verifyNoMoreInteractions(planoSemanalRepository);
         }
     }
 

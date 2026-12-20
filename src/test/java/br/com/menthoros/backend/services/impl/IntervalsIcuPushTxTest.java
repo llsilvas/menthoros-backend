@@ -16,7 +16,6 @@ import br.com.menthoros.backend.enums.PlanoReviewStatus;
 import br.com.menthoros.backend.enums.PlanoStatus;
 import br.com.menthoros.backend.enums.StatusSincronizacao;
 import br.com.menthoros.backend.enums.TipoTreino;
-import br.com.menthoros.backend.events.PlanoAprovadoEvent;
 import br.com.menthoros.backend.repository.AssessoriaRepository;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.PlanoMetadadosRepository;
@@ -39,8 +38,6 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -75,10 +72,8 @@ import static org.mockito.Mockito.when;
  * transação), garantindo que o que se lê é o que ficou de fato persistido — não um snapshot dentro
  * da transação do próprio teste.
  *
- * <p>{@code onPlanoAprovado} é {@code @Async} contra um executor real (o bean autowired é o proxy
- * do Spring) — chamar o método diretamente não o torna síncrono. O teste aguarda o término do lote
- * via um {@link CountDownLatch} disparado pelo mock de {@code removerOrfaos}, a ÚLTIMA chamada do
- * corpo do listener (garante que os dois treinos já foram processados antes das asserções).
+ * <p>{@code onPlanoAprovado} é {@code @Async}; o teste chama {@code reprocessarPlano}, o mesmo corpo
+ * sem a thread async (add-reopened-plan-push-gate, D6d), e as asserções rodam com o lote terminado.
  */
 class IntervalsIcuPushTxTest extends AbstractIntegrationTest {
 
@@ -115,7 +110,7 @@ class IntervalsIcuPushTxTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("lote de 2 treinos: claim perdido REAL (OptimisticLockingFailureException) no 1o "
             + "nao impede o 2o de terminar SINCRONIZADO persistido, e o 1o permanece intacto (CA1)")
-    void claimPerdidoDeUmTreinoNaoArrastaMarcacaoJaPersistidaDoOutro() throws InterruptedException {
+    void claimPerdidoDeUmTreinoNaoArrastaMarcacaoJaPersistidaDoOutro() {
         Atleta atleta = seedAtleta();
         UUID tenantId = atleta.getAssessoria().getId();
         PlanoSemanal plano = seedPlano(atleta);
@@ -140,19 +135,10 @@ class IntervalsIcuPushTxTest extends AbstractIntegrationTest {
 
         when(workoutChannel.push(eq(conexao), any(), any())).thenReturn(PushResult.okCriado(222L));
 
-        // removerOrfaos é a ÚLTIMA chamada do corpo do listener — dispara o latch quando o lote
-        // (os dois treinos) já foi totalmente processado na thread async.
-        CountDownLatch loteProcessado = new CountDownLatch(1);
-        doAnswer(invocation -> {
-            loteProcessado.countDown();
-            return null;
-        }).when(workoutChannel).removerOrfaos(any(), any(), any(), any(), any());
+        listener.reprocessarPlano(plano.getId(), atleta.getId(), tenantId);
 
-        listener.onPlanoAprovado(new PlanoAprovadoEvent(plano.getId(), atleta.getId(), tenantId));
-
-        assertThat(loteProcessado.await(10, TimeUnit.SECONDS))
-                .as("lote não terminou de processar (async) dentro do timeout")
-                .isTrue();
+        // D6e: lote com claim perdido não reconcilia órfãos.
+        verify(workoutChannel, never()).removerOrfaos(any(), any(), any(), any(), any());
 
         // O treino1 nunca chega à rede (o claim falha ANTES do push) — só o treino2 chama push.
         verify(workoutChannel, times(1)).push(eq(conexao), any(), any());

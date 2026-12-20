@@ -1,6 +1,10 @@
 package br.com.menthoros.backend.services.helper;
 
 import br.com.menthoros.backend.dto.output.CoachAttentionItemOutputDto.Evidencia;
+import br.com.menthoros.backend.enums.ClearanceRequestStatus;
+import br.com.menthoros.backend.enums.ClearanceSignal;
+import br.com.menthoros.backend.enums.InjuryAuthorRole;
+import br.com.menthoros.backend.enums.InjuryEventKind;
 import br.com.menthoros.backend.enums.MotivoAtencao;
 import br.com.menthoros.backend.enums.MotivoRevisaoProva;
 import br.com.menthoros.backend.enums.Severidade;
@@ -8,8 +12,12 @@ import br.com.menthoros.backend.enums.TipoTreino;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
@@ -492,5 +500,205 @@ class CoachAttentionSignalEvaluatorTest {
         private RecentWorkout semDor(int dia, Integer rpe) {
             return new RecentWorkout(HOJE.withDayOfMonth(dia), TipoTreino.CONTINUO, rpe, false, null);
         }
+    }
+
+    @Nested
+    @DisplayName("evaluateReportedInjury")
+    class EvaluateReportedInjury {
+
+        @Test
+        @DisplayName("REPORTED do atleta sem ciência → CRITICA com a descrição na evidência (CA2)")
+        void reporteEmAberto() {
+            var sinal = evaluator.evaluateReportedInjury(List.of(reporte("dor no joelho")), true, null).orElseThrow();
+            assertThat(sinal.motivo()).isEqualTo(MotivoAtencao.LESAO_REPORTADA);
+            assertThat(sinal.severidade()).isEqualTo(Severidade.CRITICA);
+            assertThat(sinal.evidencias()).contains(new Evidencia("Descrição", "dor no joelho"));
+        }
+
+        @Test
+        @DisplayName("sem descrição → só a data na evidência")
+        void semDescricao() {
+            var sinal = evaluator.evaluateReportedInjury(List.of(reporte(null)), true, null).orElseThrow();
+            assertThat(sinal.evidencias()).extracting(Evidencia::label).containsExactly("Reportada em");
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = InjuryEventKind.class, names = {"ACKNOWLEDGED", "CLEARED", "CLEARANCE_DECLINED"})
+        @DisplayName("ciência, liberação ou recusa do treinador depois do reporte → sem sinal (CA3, CA8)")
+        void fechadoPeloCoach(InjuryEventKind kind) {
+            var eventos = List.of(reporte("x"), evento(kind, InjuryAuthorRole.COACH, null, null, 2));
+            assertThat(evaluator.evaluateReportedInjury(eventos, true, null)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("novo reporte depois da ciência volta a gerar sinal")
+        void novoReporteDepoisDaCiencia() {
+            var eventos = List.of(reporte("a"), evento(InjuryEventKind.ACKNOWLEDGED, InjuryAuthorRole.COACH, null, null, 2),
+                    evento(InjuryEventKind.REPORTED, InjuryAuthorRole.ATHLETE, null, "b", 3));
+            assertThat(evaluator.evaluateReportedInjury(eventos, true, null).orElseThrow().evidencias())
+                    .contains(new Evidencia("Descrição", "b"));
+        }
+
+        @Test
+        @DisplayName("reporte sem texto cai na descrição anterior do cadastro (CA43)")
+        void semTextoUsaDescricaoAnterior() {
+            var sinal = evaluator.evaluateReportedInjury(List.of(reporte(null)), true, "dor no joelho").orElseThrow();
+            assertThat(sinal.evidencias()).contains(new Evidencia("Descrição anterior", "dor no joelho"))
+                    .extracting(Evidencia::label).doesNotContain("Descrição");
+        }
+
+        @Test
+        @DisplayName("reporte com texto não troca pela descrição anterior (CA43)")
+        void comTextoIgnoraDescricaoAnterior() {
+            var sinal = evaluator.evaluateReportedInjury(List.of(reporte("torção no tornozelo")), true, "dor no joelho")
+                    .orElseThrow();
+            assertThat(sinal.evidencias()).contains(new Evidencia("Descrição", "torção no tornozelo"));
+            assertThat(sinal.evidencias()).extracting(Evidencia::label).doesNotContain("Descrição anterior");
+        }
+
+        @Test
+        @DisplayName("sem texto e sem descrição anterior em branco → só a data (CA43)")
+        void semNenhuma() {
+            var sinal = evaluator.evaluateReportedInjury(List.of(reporte(null)), true, "   ").orElseThrow();
+            assertThat(sinal.evidencias()).extracting(Evidencia::label).containsExactly("Reportada em");
+        }
+
+        @Test
+        @DisplayName("temLesao = false → sem sinal")
+        void semLesao() {
+            assertThat(evaluator.evaluateReportedInjury(List.of(reporte("x")), false, null)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("episódio sem eventos (lesão do onboarding) ou nulo → sem sinal")
+        void semEventos() {
+            assertThat(evaluator.evaluateReportedInjury(List.of(), true, null)).isEmpty();
+            assertThat(evaluator.evaluateReportedInjury(null, true, null)).isEmpty();
+        }
+    }
+
+    @Nested
+    @DisplayName("evaluateClearanceRequest")
+    class EvaluateClearanceRequest {
+
+        @Test
+        @DisplayName("pedido PENDING → ALTA, mesmo com 120 dias (CA17)")
+        void pedidoPendente() {
+            var antigo = new InjuryEventSignal(InjuryEventKind.CLEARANCE_REQUESTED, InjuryAuthorRole.ATHLETE,
+                    ClearanceSignal.SEM_DOR, null, ClearanceRequestStatus.PENDING,
+                    OffsetDateTime.now(ZoneOffset.UTC).minusDays(120));
+            var sinal = evaluator.evaluateClearanceRequest(List.of(antigo), null, List::of).orElseThrow();
+            assertThat(sinal.motivo()).isEqualTo(MotivoAtencao.LIBERACAO_SOLICITADA);
+            assertThat(sinal.severidade()).isEqualTo(Severidade.ALTA);
+            assertThat(sinal.evidencias()).contains(new Evidencia("Sinal", "sem dor"));
+        }
+
+        @Test
+        @DisplayName("a descrição vigente da lesão entra na evidência; em branco, não")
+        void descricaoDaLesao() {
+            var pedido = evento(InjuryEventKind.CLEARANCE_REQUESTED, InjuryAuthorRole.ATHLETE,
+                    ClearanceSignal.SEM_DOR, null, 1, ClearanceRequestStatus.PENDING);
+            assertThat(evaluator.evaluateClearanceRequest(List.of(pedido), " dor no joelho ", List::of).orElseThrow().evidencias())
+                    .contains(new Evidencia("Lesão registrada", "dor no joelho"));
+            assertThat(evaluator.evaluateClearanceRequest(List.of(pedido), "  ", List::of).orElseThrow().evidencias())
+                    .noneMatch(e -> e.label().equals("Lesão registrada"));
+        }
+
+        @Test
+        @DisplayName("'Lesão desde' é a data do primeiro reporte do episódio; sem reporte, não aparece")
+        void lesaoDesde() {
+            var primeiro = new InjuryEventSignal(InjuryEventKind.REPORTED, InjuryAuthorRole.ATHLETE, null, "x", null,
+                    OffsetDateTime.of(2026, 11, 20, 12, 0, 0, 0, ZoneOffset.UTC));
+            var segundo = new InjuryEventSignal(InjuryEventKind.REPORTED, InjuryAuthorRole.ATHLETE, null, "y", null,
+                    OffsetDateTime.of(2026, 11, 25, 12, 0, 0, 0, ZoneOffset.UTC));
+            var pedido = new InjuryEventSignal(InjuryEventKind.CLEARANCE_REQUESTED, InjuryAuthorRole.ATHLETE,
+                    ClearanceSignal.SEM_DOR, null, ClearanceRequestStatus.PENDING,
+                    OffsetDateTime.of(2026, 11, 28, 12, 0, 0, 0, ZoneOffset.UTC));
+            assertThat(evaluator.evaluateClearanceRequest(List.of(primeiro, segundo, pedido), null, List::of).orElseThrow()
+                    .evidencias()).contains(new Evidencia("Lesão desde", "20/11"));
+            assertThat(evaluator.evaluateClearanceRequest(List.of(pedido), null, List::of).orElseThrow().evidencias())
+                    .noneMatch(e -> e.label().equals("Lesão desde"));
+        }
+
+        @Test
+        @DisplayName("as datas saem no dia de Brasília: 22h do dia 20 chega do banco como 01h UTC do dia 21")
+        void datasNoFusoDeBrasilia() {
+            var noite = OffsetDateTime.of(2026, 11, 21, 1, 0, 0, 0, ZoneOffset.UTC);
+            var reporte = new InjuryEventSignal(InjuryEventKind.REPORTED, InjuryAuthorRole.ATHLETE, null, "x", null, noite);
+            var pedido = new InjuryEventSignal(InjuryEventKind.CLEARANCE_REQUESTED, InjuryAuthorRole.ATHLETE,
+                    ClearanceSignal.SEM_DOR, null, ClearanceRequestStatus.PENDING, noite);
+            assertThat(evaluator.evaluateReportedInjury(List.of(reporte), true, null).orElseThrow().evidencias())
+                    .contains(new Evidencia("Reportada em", "20/11"));
+            assertThat(evaluator.evaluateClearanceRequest(List.of(reporte, pedido), null, List::of).orElseThrow().evidencias())
+                    .contains(new Evidencia("Pedido em", "20/11"), new Evidencia("Lesão desde", "20/11"));
+        }
+
+        @Test
+        @DisplayName("LIBERADO_MEDICO aparece como 'liberado pelo médico'")
+        void liberadoMedico() {
+            var pedido = evento(InjuryEventKind.CLEARANCE_REQUESTED, InjuryAuthorRole.ATHLETE,
+                    ClearanceSignal.LIBERADO_MEDICO, null, 1, ClearanceRequestStatus.PENDING);
+            assertThat(evaluator.evaluateClearanceRequest(List.of(pedido), null, List::of).orElseThrow().evidencias())
+                    .contains(new Evidencia("Sinal", "liberado pelo médico"));
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = ClearanceRequestStatus.class, names = {"CONFIRMED", "DECLINED", "CANCELLED"})
+        @DisplayName("pedido já resolvido → sem sinal")
+        void pedidoResolvido(ClearanceRequestStatus status) {
+            var pedido = evento(InjuryEventKind.CLEARANCE_REQUESTED, InjuryAuthorRole.ATHLETE,
+                    ClearanceSignal.SEM_DOR, null, 1, status);
+            assertThat(evaluator.evaluateClearanceRequest(List.of(pedido), null, List::of)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("vale o último pedido: recusado e depois um novo PENDING → sinal")
+        void ultimoPedidoPendente() {
+            var recusado = evento(InjuryEventKind.CLEARANCE_REQUESTED, InjuryAuthorRole.ATHLETE,
+                    ClearanceSignal.SEM_DOR, null, 1, ClearanceRequestStatus.DECLINED);
+            var novo = evento(InjuryEventKind.CLEARANCE_REQUESTED, InjuryAuthorRole.ATHLETE,
+                    ClearanceSignal.SEM_DOR, null, 3, ClearanceRequestStatus.PENDING);
+            assertThat(evaluator.evaluateClearanceRequest(List.of(recusado, novo), null, List::of)).isPresent();
+        }
+
+        @Test
+        @DisplayName("a evidência de dor entra no item e só é calculada com pedido pendente")
+        void evidenciaDorLazy() {
+            var chamadas = new java.util.concurrent.atomic.AtomicInteger();
+            java.util.function.Supplier<List<Evidencia>> dor = () -> {
+                chamadas.incrementAndGet();
+                return List.of(new Evidencia("Dias seguidos sem dor", "9"));
+            };
+            assertThat(evaluator.evaluateClearanceRequest(List.of(reporte("x")), null, dor)).isEmpty();
+            assertThat(chamadas).hasValue(0);
+
+            var pedido = evento(InjuryEventKind.CLEARANCE_REQUESTED, InjuryAuthorRole.ATHLETE,
+                    ClearanceSignal.SEM_DOR, null, 1, ClearanceRequestStatus.PENDING);
+            assertThat(evaluator.evaluateClearanceRequest(List.of(pedido), null, dor).orElseThrow().evidencias())
+                    .contains(new Evidencia("Dias seguidos sem dor", "9"));
+            assertThat(chamadas).hasValue(1);
+        }
+
+        @Test
+        @DisplayName("sem pedido ou lista nula → sem sinal")
+        void semPedido() {
+            assertThat(evaluator.evaluateClearanceRequest(List.of(reporte("x")), null, List::of)).isEmpty();
+            assertThat(evaluator.evaluateClearanceRequest(null, null, List::of)).isEmpty();
+        }
+    }
+
+    private static InjuryEventSignal reporte(String texto) {
+        return evento(InjuryEventKind.REPORTED, InjuryAuthorRole.ATHLETE, null, texto, 1);
+    }
+
+    private static InjuryEventSignal evento(InjuryEventKind kind, InjuryAuthorRole autor, ClearanceSignal sinal,
+                                            String texto, int dia) {
+        return evento(kind, autor, sinal, texto, dia, null);
+    }
+
+    private static InjuryEventSignal evento(InjuryEventKind kind, InjuryAuthorRole autor, ClearanceSignal sinal,
+                                            String texto, int dia, ClearanceRequestStatus status) {
+        return new InjuryEventSignal(kind, autor, sinal, texto, status,
+                OffsetDateTime.of(2026, 11, dia, 10, 0, 0, 0, ZoneOffset.UTC));
     }
 }

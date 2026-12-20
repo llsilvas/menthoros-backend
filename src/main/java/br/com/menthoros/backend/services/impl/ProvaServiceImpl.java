@@ -257,6 +257,7 @@ public class ProvaServiceImpl implements ProvaService {
             arquivarTemporadas(provaId, atleta, PlanoTreinoRepository.REASON_RACE_CANCELLED);
             provaNoPlanoService.removerProvaDeSemanaExistente(salva, antes.dataProva());
         } else if (!Objects.equals(antes.dataProva(), salva.getDataProva())) {
+            provaNoPlanoService.travarSemanasEmOrdem(salva, antes.dataProva(), salva.getDataProva());
             provaNoPlanoService.removerProvaDeSemanaExistente(salva, antes.dataProva());
             provaNoPlanoService.aplicarProvaEmSemanaExistente(salva);
         } else {

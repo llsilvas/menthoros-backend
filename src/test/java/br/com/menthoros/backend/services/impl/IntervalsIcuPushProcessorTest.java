@@ -34,6 +34,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -448,6 +449,244 @@ class IntervalsIcuPushProcessorTest {
 
             assertThat(resultado.tipo()).isEqualTo(IntervalsIcuPushProcessor.ProcessamentoResultado.PROCESSADO_SUCESSO);
             verify(workoutChannel).push(eq(conexao), eq(workout), isNull());
+        }
+
+        @Test
+        @DisplayName("N7g: treino em revisão retorna EM_REVISAO sem mutação, sem tentativa e sem push")
+        void emRevisaoNaoMutaNemEnvia() {
+            TreinoPlanejado t = treino("123", StatusSincronizacao.AGUARDANDO_RETRY);
+            t.setTentativasSincronizacao(2);
+            t.setRevisaoPendente(true);
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(t));
+
+            IntervalsIcuPushProcessor.ResultadoPush resultado = processor.processar(treinoId, tenantId, conexao);
+
+            assertThat(resultado.tipo()).isEqualTo(IntervalsIcuPushProcessor.ProcessamentoResultado.EM_REVISAO);
+            assertThat(t.getStatusSincronizacao()).isEqualTo(StatusSincronizacao.AGUARDANDO_RETRY);
+            assertThat(t.getTentativasSincronizacao()).isEqualTo(2);
+            verify(treinoPlanejadoRepository, never()).save(any());
+            verify(treinoPlanejadoRepository, never()).saveAndFlush(any());
+            verifyNoInteractions(converter, workoutChannel);
+        }
+
+        @Test
+        @DisplayName("D6: treino em revisão que virou DESCANSO sai EM_REVISAO sem resetar o vínculo")
+        void emRevisaoNaoExportavelPreservaVinculo() {
+            TreinoPlanejado t = treino("123", StatusSincronizacao.SINCRONIZADO);
+            t.setRevisaoPendente(true);
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(t));
+
+            IntervalsIcuPushProcessor.ResultadoPush resultado = processor.processar(treinoId, tenantId, conexao);
+
+            assertThat(resultado.tipo()).isEqualTo(IntervalsIcuPushProcessor.ProcessamentoResultado.EM_REVISAO);
+            assertThat(t.getExternalId()).isEqualTo("123");
+            assertThat(t.getStatusSincronizacao()).isEqualTo(StatusSincronizacao.SINCRONIZADO);
+            verifyNoInteractions(converter);
+        }
+
+        @Test
+        @DisplayName("D6/D6e: treino em revisão com envio no ar sai CLAIM_PERDIDO, não EM_REVISAO")
+        void emRevisaoComEnvioNoArSaiClaimPerdido() {
+            TreinoPlanejado t = treino(null, StatusSincronizacao.SINCRONIZANDO);
+            t.setUltimaTentativaSincronizacao(java.time.LocalDateTime.now().minusMinutes(1));
+            t.setRevisaoPendente(true);
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(t));
+
+            IntervalsIcuPushProcessor.ResultadoPush resultado = processor.processar(treinoId, tenantId, conexao);
+
+            assertThat(resultado.tipo()).isEqualTo(IntervalsIcuPushProcessor.ProcessamentoResultado.CLAIM_PERDIDO);
+            verifyNoInteractions(converter, workoutChannel);
+        }
+
+        @Test
+        @DisplayName("N7k: versão mudou durante o envio e o push teve sucesso — AGUARDANDO_RETRY com o externalId gravado")
+        void versaoDivergenteComSucessoAguardaRetry() {
+            TreinoPlanejado noClaim = treino(null, StatusSincronizacao.PENDENTE);
+            noClaim.setVersao(1L);
+            TreinoPlanejado editado = treino(null, StatusSincronizacao.SINCRONIZANDO);
+            editado.setVersao(3L);
+            StructuredWorkout workout = workout();
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId))
+                    .thenReturn(Optional.of(noClaim), Optional.of(editado));
+            when(converter.converter(noClaim)).thenReturn(Optional.of(conversao(workout)));
+            when(treinoPlanejadoRepository.saveAndFlush(noClaim)).thenAnswer(inv -> {
+                noClaim.setVersao(2L);
+                return noClaim;
+            });
+            when(workoutChannel.push(eq(conexao), eq(workout), isNull())).thenReturn(PushResult.okCriado(111L));
+
+            IntervalsIcuPushProcessor.ResultadoPush resultado = processor.processar(treinoId, tenantId, conexao);
+
+            assertThat(resultado.tipo()).isEqualTo(IntervalsIcuPushProcessor.ProcessamentoResultado.PROCESSADO_SUCESSO);
+            assertThat(editado.getStatusSincronizacao()).isEqualTo(StatusSincronizacao.AGUARDANDO_RETRY);
+            assertThat(editado.getExternalId()).isEqualTo("111");
+            assertThat(editado.getTentativasSincronizacao()).isZero();
+            verify(treinoPlanejadoRepository).save(editado);
+        }
+
+        @Test
+        @DisplayName("N7n: versão mudou e o envio antigo falhou na última tentativa — AGUARDANDO_RETRY zerado, não ERRO_PERMANENTE")
+        void versaoDivergenteComErroNaUltimaTentativaNaoEsgota() {
+            TreinoPlanejado noClaim = treino("500", StatusSincronizacao.ERRO_TEMPORARIO);
+            noClaim.setTentativasSincronizacao(4);
+            noClaim.setVersao(1L);
+            TreinoPlanejado editado = treino("500", StatusSincronizacao.SINCRONIZANDO);
+            editado.setTentativasSincronizacao(5);
+            editado.setVersao(3L);
+            StructuredWorkout workout = workout();
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId))
+                    .thenReturn(Optional.of(noClaim), Optional.of(editado));
+            when(converter.converter(noClaim)).thenReturn(Optional.of(conversao(workout)));
+            when(treinoPlanejadoRepository.saveAndFlush(noClaim)).thenAnswer(inv -> {
+                noClaim.setVersao(2L);
+                return noClaim;
+            });
+            when(workoutChannel.push(eq(conexao), eq(workout), eq(500L)))
+                    .thenReturn(PushResult.erro(StatusSincronizacao.ERRO_TEMPORARIO, "timeout"));
+
+            IntervalsIcuPushProcessor.ResultadoPush resultado = processor.processar(treinoId, tenantId, conexao);
+
+            assertThat(resultado.tipo()).isEqualTo(IntervalsIcuPushProcessor.ProcessamentoResultado.PROCESSADO_ERRO);
+            assertThat(editado.getStatusSincronizacao()).isEqualTo(StatusSincronizacao.AGUARDANDO_RETRY);
+            assertThat(editado.getTentativasSincronizacao()).isZero();
+            assertThat(editado.getErroSincronizacao()).isNull();
+            assertThat(editado.getExternalId()).isEqualTo("500");
+        }
+
+        @Test
+        @DisplayName("N7o: conflito otimista na marcação é refeito uma vez com releitura")
+        void conflitoNaMarcacaoRefeitoUmaVez() {
+            TreinoPlanejado noClaim = treino(null, StatusSincronizacao.PENDENTE);
+            noClaim.setVersao(1L);
+            TreinoPlanejado primeiraLeitura = treino(null, StatusSincronizacao.SINCRONIZANDO);
+            primeiraLeitura.setVersao(2L);
+            TreinoPlanejado releitura = treino(null, StatusSincronizacao.SINCRONIZANDO);
+            releitura.setVersao(3L);
+            StructuredWorkout workout = workout();
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId))
+                    .thenReturn(Optional.of(noClaim), Optional.of(primeiraLeitura), Optional.of(releitura));
+            when(converter.converter(noClaim)).thenReturn(Optional.of(conversao(workout)));
+            when(treinoPlanejadoRepository.saveAndFlush(noClaim)).thenAnswer(inv -> {
+                noClaim.setVersao(2L);
+                return noClaim;
+            });
+            when(workoutChannel.push(eq(conexao), eq(workout), isNull())).thenReturn(PushResult.okCriado(111L));
+            when(treinoPlanejadoRepository.save(primeiraLeitura)).thenThrow(new OptimisticLockingFailureException("edição"));
+
+            IntervalsIcuPushProcessor.ResultadoPush resultado = processor.processar(treinoId, tenantId, conexao);
+
+            assertThat(resultado.tipo()).isEqualTo(IntervalsIcuPushProcessor.ProcessamentoResultado.PROCESSADO_SUCESSO);
+            assertThat(releitura.getStatusSincronizacao()).isEqualTo(StatusSincronizacao.AGUARDANDO_RETRY);
+            assertThat(releitura.getExternalId()).isEqualTo("111");
+            verify(treinoPlanejadoRepository).save(releitura);
+        }
+
+        @Test
+        @DisplayName("N7o: dois conflitos seguidos na marcação não relançam e devolvem o resultado do HTTP")
+        void doisConflitosNaMarcacaoNaoRelancam() {
+            TreinoPlanejado noClaim = treino(null, StatusSincronizacao.PENDENTE);
+            StructuredWorkout workout = workout();
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(noClaim));
+            when(converter.converter(noClaim)).thenReturn(Optional.of(conversao(workout)));
+            when(treinoPlanejadoRepository.saveAndFlush(noClaim)).thenReturn(noClaim);
+            when(workoutChannel.push(eq(conexao), eq(workout), isNull())).thenReturn(PushResult.okCriado(111L));
+            when(treinoPlanejadoRepository.save(noClaim)).thenThrow(new OptimisticLockingFailureException("edição"));
+
+            IntervalsIcuPushProcessor.ResultadoPush[] resultado = new IntervalsIcuPushProcessor.ResultadoPush[1];
+            assertThatCode(() -> resultado[0] = processor.processar(treinoId, tenantId, conexao))
+                    .doesNotThrowAnyException();
+
+            assertThat(resultado[0].tipo()).isEqualTo(IntervalsIcuPushProcessor.ProcessamentoResultado.PROCESSADO_SUCESSO);
+            verify(treinoPlanejadoRepository, times(2)).save(noClaim);
+        }
+
+        @Test
+        @DisplayName("N7o: conflito no claim que não é outro worker é refeito com releitura e envia")
+        void conflitoNoClaimRefeitoUmaVez() {
+            TreinoPlanejado primeira = treino("123", StatusSincronizacao.SINCRONIZADO);
+            TreinoPlanejado releitura = treino("123", StatusSincronizacao.SINCRONIZADO);
+            StructuredWorkout workout = workout();
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId))
+                    .thenReturn(Optional.of(primeira), Optional.of(releitura));
+            when(converter.converter(any())).thenReturn(Optional.of(conversao(workout)));
+            when(treinoPlanejadoRepository.saveAndFlush(primeira)).thenThrow(new OptimisticLockingFailureException("execução"));
+            when(treinoPlanejadoRepository.saveAndFlush(releitura)).thenReturn(releitura);
+            when(workoutChannel.push(eq(conexao), eq(workout), eq(123L))).thenReturn(PushResult.okAtualizado(123L));
+
+            IntervalsIcuPushProcessor.ResultadoPush resultado = processor.processar(treinoId, tenantId, conexao);
+
+            assertThat(resultado.tipo()).isEqualTo(IntervalsIcuPushProcessor.ProcessamentoResultado.PROCESSADO_SUCESSO);
+            verify(workoutChannel).push(eq(conexao), eq(workout), eq(123L));
+        }
+
+        @Test
+        @DisplayName("N7o: dois conflitos seguidos no claim retornam CLAIM_PERDIDO sem relançar nem enviar")
+        void doisConflitosNoClaimDesistem() {
+            TreinoPlanejado primeira = treino(null, StatusSincronizacao.PENDENTE);
+            TreinoPlanejado releitura = treino(null, StatusSincronizacao.PENDENTE);
+            StructuredWorkout workout = workout();
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId))
+                    .thenReturn(Optional.of(primeira), Optional.of(releitura));
+            when(converter.converter(any())).thenReturn(Optional.of(conversao(workout)));
+            when(treinoPlanejadoRepository.saveAndFlush(any())).thenThrow(new OptimisticLockingFailureException("stale"));
+
+            IntervalsIcuPushProcessor.ResultadoPush resultado = processor.processar(treinoId, tenantId, conexao);
+
+            assertThat(resultado.tipo()).isEqualTo(IntervalsIcuPushProcessor.ProcessamentoResultado.CLAIM_PERDIDO);
+            assertThat(resultado.externalIdRelido()).isNull();
+            verify(treinoPlanejadoRepository, times(2)).saveAndFlush(any());
+            verify(workoutChannel, never()).push(any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("D6d: vinculoRemovido só quando o claim reseta o vínculo de treino não exportável")
+        void vinculoRemovidoSoNoReset() {
+            TreinoPlanejado vinculado = treino("777", StatusSincronizacao.SINCRONIZADO);
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(vinculado));
+            when(converter.converter(vinculado)).thenReturn(Optional.empty());
+
+            IntervalsIcuPushProcessor.ResultadoPush comReset = processor.processar(treinoId, tenantId, conexao);
+
+            TreinoPlanejado nunca = treino(null, StatusSincronizacao.PENDENTE);
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(nunca));
+            when(converter.converter(nunca)).thenReturn(Optional.empty());
+
+            IntervalsIcuPushProcessor.ResultadoPush semReset = processor.processar(treinoId, tenantId, conexao);
+
+            assertThat(comReset.vinculoRemovido()).isTrue();
+            assertThat(semReset.vinculoRemovido()).isFalse();
+        }
+
+        @Test
+        @DisplayName("N7s: EM_REVISAO devolve o externalId relido, que pode ter sido gravado depois da carga do lote")
+        void emRevisaoDevolveExternalIdRelido() {
+            TreinoPlanejado t = treino("1000042", StatusSincronizacao.AGUARDANDO_RETRY);
+            t.setRevisaoPendente(true);
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(t));
+
+            IntervalsIcuPushProcessor.ResultadoPush resultado = processor.processar(treinoId, tenantId, conexao);
+
+            assertThat(resultado.externalIdRelido()).isEqualTo("1000042");
+        }
+
+        @Test
+        @DisplayName("D6e: erro de push devolve o externalId relido no claim; NAO_ENCONTRADO não devolve nada")
+        void erroDevolveExternalIdRelidoENaoEncontradoNao() {
+            TreinoPlanejado t = treino("500", StatusSincronizacao.ERRO_TEMPORARIO);
+            StructuredWorkout workout = workout();
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(t));
+            when(converter.converter(t)).thenReturn(Optional.of(conversao(workout)));
+            when(treinoPlanejadoRepository.saveAndFlush(t)).thenReturn(t);
+            when(workoutChannel.push(eq(conexao), eq(workout), eq(500L)))
+                    .thenReturn(PushResult.erro(StatusSincronizacao.ERRO_TEMPORARIO, "timeout"));
+
+            IntervalsIcuPushProcessor.ResultadoPush comErro = processor.processar(treinoId, tenantId, conexao);
+
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.empty());
+            IntervalsIcuPushProcessor.ResultadoPush naoEncontrado = processor.processar(treinoId, tenantId, conexao);
+
+            assertThat(comErro.externalIdRelido()).isEqualTo("500");
+            assertThat(naoEncontrado.externalIdRelido()).isNull();
         }
     }
 

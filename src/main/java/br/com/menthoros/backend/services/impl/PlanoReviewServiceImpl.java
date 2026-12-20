@@ -93,7 +93,10 @@ public class PlanoReviewServiceImpl implements PlanoReviewService {
 
         log.info("Aprovando plano {} para tenant {}", planoId, tenantId);
 
-        PlanoSemanal plano = buscarPlanoDoTenant(planoId, tenantId);
+        // Lock (add-reopened-plan-workout-freeze, D7): a edição que espera atrás da aprovação lê o plano
+        // já APROVADO e não liga o marcador; a que veio antes é limpa aqui, na mesma instância.
+        PlanoSemanal plano = planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)
+                .orElseThrow(() -> new DomainNotFoundException("Plano não encontrado"));
         validarTransicao(plano, PlanoReviewStatus.APROVADO);
 
         PlanoSemanal salvo = aprovarTransicao(plano, tenantId, OrigemAprovacao.COACH);
@@ -115,6 +118,7 @@ public class PlanoReviewServiceImpl implements PlanoReviewService {
         plano.setReviewComment(null);
         plano.setOrigemAprovacao(origem);
         limparReabertura(plano);
+        publicarTreinosEmRevisao(plano);
 
         PlanoSemanal salvo = planoSemanalRepository.save(plano);
         inicializarAssociacoes(salvo);
@@ -366,6 +370,23 @@ public class PlanoReviewServiceImpl implements PlanoReviewService {
 
         log.info("Plano {} reaberto para revisão (motivo={}) no tenant {}", salvo.getId(), motivo, tenantId);
         return salvo;
+    }
+
+    /**
+     * A aprovação publica a revisão inteira (add-reopened-plan-workout-freeze, D3). Por entidade, não
+     * em lote: o update em lote não incrementa o {@code @Version} do treino e deixaria o contexto de
+     * persistência com o valor velho.
+     */
+    private void publicarTreinosEmRevisao(PlanoSemanal plano) {
+        plano.setDiasOrigemRevisao(null);
+        if (plano.getTreinosPlanejados() == null) {
+            return;
+        }
+        // Todos os treinos, não só os marcados: um treino capturado e depois não marcado também carrega valores.
+        for (TreinoPlanejado treino : plano.getTreinosPlanejados()) {
+            treino.setRevisaoPendente(false);
+            treino.limparCaptura();
+        }
     }
 
     private void limparReabertura(PlanoSemanal plano) {
