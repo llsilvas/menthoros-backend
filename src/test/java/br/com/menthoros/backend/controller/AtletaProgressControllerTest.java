@@ -136,7 +136,8 @@ class AtletaProgressControllerTest {
                                 new EtapaTreinoDto(2, "ESFORCO", null, 4, null, null, null, null, bloco, 2)),
                         "PENDENTE", null),
                 new AtletaHomeDto.RealizadoHoje(realizadoId, "INTERVALS_ICU", null, "FACIL", 50, null, null, null, null, null),
-                new AtletaHomeDto.MetricasChave(52.0, 44.0, 8.0, 0, null, "FORMA_IDEAL")));
+                new AtletaHomeDto.MetricasChave(52.0, 44.0, 8.0, 0, null, "FORMA_IDEAL"),
+                true, "dor no joelho"));
 
         mockMvc.perform(get("/api/v1/atletas/me/home"))
                 .andExpect(status().isOk())
@@ -151,7 +152,9 @@ class AtletaProgressControllerTest {
                 .andExpect(jsonPath("$.proximoTreino.etapas.length()").value(2))
                 .andExpect(jsonPath("$.proximoTreino.etapas[1].blocoId").value(bloco.toString()))
                 .andExpect(jsonPath("$.proximoTreino.etapas[1].blocoRepeticoes").value(2))
-                .andExpect(jsonPath("$.proximoTreino.etapas[0].blocoId").doesNotExist());
+                .andExpect(jsonPath("$.proximoTreino.etapas[0].blocoId").doesNotExist())
+                .andExpect(jsonPath("$.temLesao").value(true))
+                .andExpect(jsonPath("$.descricaoLesao").value("dor no joelho"));
     }
 
     @Test
@@ -162,14 +165,17 @@ class AtletaProgressControllerTest {
                 LocalDate.now(),
                 new AtletaHomeDto.ProximoTreino(LocalDate.now(), "FACIL", "Trote", null, null, null, null, null, null, null),
                 null,
-                new AtletaHomeDto.MetricasChave(null, null, null, null, null, null)));
+                new AtletaHomeDto.MetricasChave(null, null, null, null, null, null),
+                false, null));
 
         mockMvc.perform(get("/api/v1/atletas/me/home"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.realizadoHoje").doesNotExist())
                 .andExpect(jsonPath("$.proximoTreino.tipoTreino").value("FACIL"))
                 .andExpect(jsonPath("$.proximoTreino.etapas").doesNotExist())
-                .andExpect(jsonPath("$.proximoTreino.duracaoMin").doesNotExist());
+                .andExpect(jsonPath("$.proximoTreino.duracaoMin").doesNotExist())
+                .andExpect(jsonPath("$.temLesao").value(false))
+                .andExpect(jsonPath("$.descricaoLesao").doesNotExist());
     }
 
     @Test

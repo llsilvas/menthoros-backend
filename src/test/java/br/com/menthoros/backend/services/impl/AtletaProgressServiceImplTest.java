@@ -426,6 +426,41 @@ class AtletaProgressServiceImplTest {
         }
 
         @Test
+        @DisplayName("CA27: lesão ativa expõe temLesao e a descrição")
+        void comLesaoAtiva() {
+            atleta.setTemLesao(true);
+            atleta.setDescricaoLesao("dor no joelho");
+
+            AtletaHomeDto home = service.getHome(atletaId);
+
+            assertThat(home.temLesao()).isTrue();
+            assertThat(home.descricaoLesao()).isEqualTo("dor no joelho");
+        }
+
+        @Test
+        @DisplayName("sem lesão ativa a descrição é omitida, mesmo com texto antigo na entidade")
+        void semLesaoOmiteDescricao() {
+            atleta.setTemLesao(false);
+            atleta.setDescricaoLesao("texto antigo");
+
+            AtletaHomeDto home = service.getHome(atletaId);
+
+            assertThat(home.temLesao()).isFalse();
+            assertThat(home.descricaoLesao()).isNull();
+        }
+
+        @Test
+        @DisplayName("temLesao nulo na entidade conta como sem lesão")
+        void temLesaoNulo() {
+            atleta.setTemLesao(null);
+
+            AtletaHomeDto home = service.getHome(atletaId);
+
+            assertThat(home.temLesao()).isFalse();
+            assertThat(home.descricaoLesao()).isNull();
+        }
+
+        @Test
         @DisplayName("inclui próximo treino (janela hoje..+14) e métricas-chave")
         void comProximoTreino() {
             TreinoPlanejado tp = new TreinoPlanejado();

@@ -66,7 +66,8 @@ class AtletaServiceTenantTest {
                 athleteInviteService,
                 llmCallLedger,
                 athleteContractService,
-                java.time.Clock.systemUTC()
+                java.time.Clock.systemUTC(),
+                null /* injuryClearanceService: não usado nestes testes */
         );
         // CRÍTICO: TenantContext vazio — simula chamada sem JWT
         TenantContext.clear();

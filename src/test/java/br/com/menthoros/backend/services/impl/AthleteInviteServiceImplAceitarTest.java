@@ -105,6 +105,11 @@ class AthleteInviteServiceImplAceitarTest {
                 "https://app.menthoros.com", 7);
     }
 
+    /** A releitura dentro da transação do aceite é a que trava (D7); só quem chega até ela precisa do stub. */
+    private void mockReleituraTravada() {
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+    }
+
     private void mockCaminhoFeliz() {
         when(inviteRepository.findByTokenHash(InviteToken.hashOf(TOKEN))).thenReturn(Optional.of(convite));
         when(inviteRepository.claim(eq(convite.getId()), any())).thenReturn(1);
@@ -134,6 +139,7 @@ class AthleteInviteServiceImplAceitarTest {
         @DisplayName("e-mail do convite: cria conta verificada, role ATLETA, Organization e vínculo")
         void emailDoConvite() {
             mockCaminhoFeliz();
+            mockReleituraTravada();
 
             service.aceitar(input(null));
 
@@ -151,9 +157,26 @@ class AthleteInviteServiceImplAceitarTest {
         }
 
         @Test
+        @DisplayName("CA36: o aceite relê o atleta com trava na transação e preserva a lesão reportada")
+        void preservaLesaoReportada() {
+            atleta.setTemLesao(true);
+            atleta.setDescricaoLesao("dor no joelho");
+            mockCaminhoFeliz();
+            mockReleituraTravada();
+
+            service.aceitar(input(null));
+
+            verify(atletaRepository).findByIdAndTenantIdForUpdate(atletaId, tenantId);
+            assertThat(atleta.getUsuario()).isNotNull();
+            assertThat(atleta.getTemLesao()).isTrue();
+            assertThat(atleta.getDescricaoLesao()).isEqualTo("dor no joelho");
+        }
+
+        @Test
         @DisplayName("e-mail divergente: vincula mesmo assim, conta nasce não verificada")
         void emailDivergente() {
             mockCaminhoFeliz();
+            mockReleituraTravada();
 
             service.aceitar(input("outro@teste.com"));
 

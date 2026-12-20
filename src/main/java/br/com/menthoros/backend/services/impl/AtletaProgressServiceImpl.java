@@ -238,7 +238,10 @@ public class AtletaProgressServiceImpl implements AtletaProgressService {
                         FaixaTsb.classificarNome(m.getTsb())))
                 .orElse(new AtletaHomeDto.MetricasChave(null, null, null, null, null, null));
 
-        return new AtletaHomeDto(hoje, proximo, realizadoHoje, metricas);
+        boolean temLesao = Boolean.TRUE.equals(atleta.getTemLesao());
+        // a descrição só vale com lesão ativa: a entidade pode guardar texto antigo de uma liberação anterior
+        return new AtletaHomeDto(hoje, proximo, realizadoHoje, metricas,
+                temLesao, temLesao ? atleta.getDescricaoLesao() : null);
     }
 
     private AtletaHomeDto.RealizadoHoje toRealizadoHoje(TreinoRealizado tr) {
