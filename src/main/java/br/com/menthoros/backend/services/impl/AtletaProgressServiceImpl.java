@@ -27,6 +27,7 @@ import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
 import br.com.menthoros.backend.repository.projection.DistanciaDiaProjection;
 import br.com.menthoros.backend.security.AuthenticatedAtletaResolver;
 import br.com.menthoros.backend.services.AtletaProgressService;
+import br.com.menthoros.backend.services.helper.AncorasZonas;
 import br.com.menthoros.backend.services.helper.AtletaHojeResolver;
 import br.com.menthoros.backend.services.helper.ZonaTreinoService;
 import br.com.menthoros.backend.mapper.EtapaMapper;
@@ -106,6 +107,7 @@ public class AtletaProgressServiceImpl implements AtletaProgressService {
     /**
      * Idempotent: YES — leitura. Side Effects: NONE. Tenant-aware: YES.
      * Tempo por zona derivado das etapas realizadas (FC média → zona). Etapas sem FC são ignoradas.
+     * {@code zonesEstimated} diz se a âncora dessas zonas é estimada (fix-zone-estimated-disclosure).
      */
     @Override
     @Transactional(readOnly = true)
@@ -129,7 +131,9 @@ public class AtletaProgressServiceImpl implements AtletaProgressService {
         }
 
         long total = z[1] + z[2] + z[3] + z[4] + z[5];
-        return new ZonaDistribuicaoDto(z[1], z[2], z[3], z[4], z[5], total);
+        // Mesma âncora que identificarZonaFC usa acima (A8): AncorasZonas lê o atleta como AthleteZones.de.
+        boolean estimada = AncorasZonas.de(atleta, null).hrZonesEstimated();
+        return new ZonaDistribuicaoDto(z[1], z[2], z[3], z[4], z[5], total, estimada);
     }
 
     /**

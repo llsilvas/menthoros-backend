@@ -10,6 +10,7 @@ import br.com.menthoros.backend.dto.output.ZonaDistribuicaoDto;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.CheckinProntidao;
 import br.com.menthoros.backend.entity.EtapaRealizada;
+import br.com.menthoros.backend.entity.FaixaZonaManual;
 import br.com.menthoros.backend.entity.MetricasDiarias;
 import br.com.menthoros.backend.entity.PlanoMetaDados;
 import br.com.menthoros.backend.entity.TreinoPlanejado;
@@ -18,6 +19,7 @@ import br.com.menthoros.backend.mapper.EtapaMapper;
 import br.com.menthoros.backend.entity.EtapaTreino;
 import br.com.menthoros.backend.entity.TreinoRealizado;
 import br.com.menthoros.backend.enums.FonteDados;
+import br.com.menthoros.backend.enums.ModoZonas;
 import br.com.menthoros.backend.enums.NivelProntidao;
 import br.com.menthoros.backend.enums.TipoTreino;
 import br.com.menthoros.backend.exception.DomainNotFoundException;
@@ -233,6 +235,74 @@ class AtletaProgressServiceImplTest {
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
             assertThatThrownBy(() -> service.getDistribuicaoZonas(atletaId, null, null))
                     .isInstanceOf(DomainNotFoundException.class);
+        }
+
+        @Test
+        @DisplayName("FC máxima medida e limiar ausente → zona estimada, classificada sobre 0,85 × FC máxima")
+        void limiarAusenteComFcMaximaEstimada() {
+            atleta.setFcMaxima(200);
+            when(treinoRealizadoRepository.findByAtletaIdAndDataTreinoBetween(eq(atletaId), any(), any()))
+                    .thenReturn(List.of(treinoCom(etapa(165, 600))));
+
+            ZonaDistribuicaoDto z = servicoComZonasReais().getDistribuicaoZonas(atletaId, null, null);
+
+            // limiar estimado = 170: 165 cai na Z4 (94%..100%); sobre a FC máxima (200) cairia abaixo da Z1
+            assertThat(z.z4()).isEqualTo(600);
+            assertThat(z.zonesEstimated()).isTrue();
+        }
+
+        @Test
+        @DisplayName("limiar medido e FC máxima ausente → zona medida, classificada sobre o limiar")
+        void limiarMedidoSemFcMaxima() {
+            atleta.setFcLimiar(170);
+            when(treinoRealizadoRepository.findByAtletaIdAndDataTreinoBetween(eq(atletaId), any(), any()))
+                    .thenReturn(List.of(treinoCom(etapa(165, 600))));
+
+            ZonaDistribuicaoDto z = servicoComZonasReais().getDistribuicaoZonas(atletaId, null, null);
+
+            assertThat(z.z4()).isEqualTo(600);
+            assertThat(z.zonesEstimated()).isFalse();
+        }
+
+        @Test
+        @DisplayName("modo MANUAL com limiar ausente → medida, classificada pelas faixas do treinador")
+        void modoManualContaComoMedido() {
+            atleta.setModoZonasFc(ModoZonas.MANUAL);
+            atleta.setZonasManuaisFc(List.of(new FaixaZonaManual(1, 100, 120), new FaixaZonaManual(2, 121, 140),
+                    new FaixaZonaManual(3, 141, 160), new FaixaZonaManual(4, 161, 175),
+                    new FaixaZonaManual(5, 176, 200)));
+            when(treinoRealizadoRepository.findByAtletaIdAndDataTreinoBetween(eq(atletaId), any(), any()))
+                    .thenReturn(List.of(treinoCom(etapa(150, 600))));
+
+            ZonaDistribuicaoDto z = servicoComZonasReais().getDistribuicaoZonas(atletaId, null, null);
+
+            assertThat(z.z3()).isEqualTo(600);
+            assertThat(z.zonesEstimated()).isFalse();
+        }
+
+        @Test
+        @DisplayName("limiar e FC máxima ausentes → zona estimada sobre o padrão conservador")
+        void limiarEFcMaximaAusentes() {
+            when(treinoRealizadoRepository.findByAtletaIdAndDataTreinoBetween(eq(atletaId), any(), any()))
+                    .thenReturn(List.of(treinoCom(etapa(150, 600))));
+
+            ZonaDistribuicaoDto z = servicoComZonasReais().getDistribuicaoZonas(atletaId, null, null);
+
+            // FC máxima padrão 180 → limiar estimado 153: 150 cai na Z4 (143,8..153)
+            assertThat(z.z4()).isEqualTo(600);
+            assertThat(z.zonesEstimated()).isTrue();
+        }
+
+        @Test
+        @DisplayName("período sem treinos ainda informa se a zona é estimada")
+        void semTreinosInformaEstimada() {
+            when(treinoRealizadoRepository.findByAtletaIdAndDataTreinoBetween(eq(atletaId), any(), any()))
+                    .thenReturn(List.of());
+
+            ZonaDistribuicaoDto z = service.getDistribuicaoZonas(atletaId, null, null);
+
+            assertThat(z.duracaoTotalSegundos()).isZero();
+            assertThat(z.zonesEstimated()).isTrue();
         }
     }
 
@@ -898,6 +968,22 @@ class AtletaProgressServiceImplTest {
         m.setTss(tss);
         m.setVolumeKm(BigDecimal.TEN);
         return m;
+    }
+
+    /** Mesmo serviço, com o {@code ZonaTreinoService} real: o sinal e a classificação leem a mesma âncora (A8). */
+    private AtletaProgressServiceImpl servicoComZonasReais() {
+        Clock clock = Clock.fixed(Instant.parse("2026-06-17T12:00:00Z"), ZoneOffset.UTC);
+        return new AtletaProgressServiceImpl(
+                atletaRepository, metricasDiariasRepository, treinoRealizadoRepository,
+                treinoPlanejadoRepository, planoMetadadosRepository, new ZonaTreinoService(), atletaResolver,
+                checkinProntidaoRepository, Mappers.getMapper(EtapaMapper.class), clock,
+                new AtletaHojeResolver(clock), adherenceCalculator);
+    }
+
+    private TreinoRealizado treinoCom(EtapaRealizada... etapas) {
+        TreinoRealizado treino = new TreinoRealizado();
+        treino.setEtapasRealizadas(List.of(etapas));
+        return treino;
     }
 
     private EtapaRealizada etapa(Integer fcMedia, long duracaoSeg) {
