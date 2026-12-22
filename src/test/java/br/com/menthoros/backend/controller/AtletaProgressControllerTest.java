@@ -90,7 +90,7 @@ class AtletaProgressControllerTest {
     @DisplayName("GET /{id}/metricas/zonas → 200")
     void zonas() throws Exception {
         when(service.getDistribuicaoZonas(eq(atletaId), any(), any()))
-                .thenReturn(new ZonaDistribuicaoDto(600, 0, 300, 0, 0, 900));
+                .thenReturn(new ZonaDistribuicaoDto(600, 0, 300, 0, 0, 900, true));
 
         mockMvc.perform(get("/api/v1/atletas/{id}/metricas/zonas", atletaId))
                 .andExpect(status().isOk())
@@ -224,11 +224,12 @@ class AtletaProgressControllerTest {
     void meZonas() throws Exception {
         when(service.resolverAtletaIdAtual()).thenReturn(atletaId);
         when(service.getDistribuicaoZonas(eq(atletaId), any(), any()))
-                .thenReturn(new ZonaDistribuicaoDto(600, 0, 300, 0, 0, 900));
+                .thenReturn(new ZonaDistribuicaoDto(600, 0, 300, 0, 0, 900, true));
 
         mockMvc.perform(get("/api/v1/atletas/me/metricas/zonas"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.duracaoTotalSegundos").value(900));
+                .andExpect(jsonPath("$.duracaoTotalSegundos").value(900))
+                .andExpect(jsonPath("$.zonesEstimated").value(true));
 
         verify(service).getDistribuicaoZonas(eq(atletaId), any(), any());
     }
