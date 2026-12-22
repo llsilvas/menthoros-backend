@@ -84,6 +84,14 @@ public record AncorasZonas(
         return fcLimiar == null;
     }
 
+    /**
+     * Zonas de FC sobre âncora estimada: limiar ausente e sem faixas manuais. O modo MANUAL conta como
+     * medido (as faixas são do treinador), por isso não basta {@link #fcLimiarEstimada()}.
+     */
+    public boolean hrZonesEstimated() {
+        return fcManual == null && fcLimiarEstimada();
+    }
+
     public boolean fcMaximaEstimada() {
         return fcMaximaGravada == null || fcMaximaGravada <= 0;
     }

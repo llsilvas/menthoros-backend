@@ -27,5 +27,10 @@ public record ZonaDistribuicaoDto(
         long z5,
 
         @Schema(description = "Soma de z1..z5 (tempo classificável por FC)", example = "13800")
-        long duracaoTotalSegundos
+        long duracaoTotalSegundos,
+
+        @Schema(description = "true quando as zonas de FC partem de limiar estimado (limiar não registrado e "
+                + "zonas fora do modo MANUAL); false quando o limiar foi registrado ou as faixas são manuais",
+                example = "true")
+        boolean zonesEstimated
 ) {}
