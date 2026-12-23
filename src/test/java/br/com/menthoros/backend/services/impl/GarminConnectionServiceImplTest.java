@@ -4,6 +4,7 @@ import br.com.menthoros.backend.dto.garmin.GarminTokenResponse;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.IntegracaoExterna;
 import br.com.menthoros.backend.enums.FonteDados;
+import br.com.menthoros.backend.events.CanalConectadoEvent;
 import br.com.menthoros.backend.exception.GarminApiException;
 import br.com.menthoros.backend.repository.IntegracaoExternaRepository;
 import br.com.menthoros.backend.services.GarminClient;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 
 import java.time.Clock;
@@ -39,6 +41,7 @@ class GarminConnectionServiceImplTest {
     private IntegracaoExternaRepository repository;
     private IntervalsIcuConnectionService icuConnection;
     private GarminClient client;
+    private ApplicationEventPublisher eventPublisher;
     private GarminConnectionServiceImpl service;
 
     private UUID atletaId;
@@ -50,8 +53,9 @@ class GarminConnectionServiceImplTest {
         repository = mock(IntegracaoExternaRepository.class);
         icuConnection = mock(IntervalsIcuConnectionService.class);
         client = mock(GarminClient.class);
+        eventPublisher = mock(ApplicationEventPublisher.class);
         service = new GarminConnectionServiceImpl(repository, icuConnection, client,
-                Clock.fixed(AGORA, ZoneOffset.UTC));
+                Clock.fixed(AGORA, ZoneOffset.UTC), eventPublisher);
         atletaId = UUID.randomUUID();
         tenantId = UUID.randomUUID();
         atleta = Atleta.builder().id(atletaId).build();
@@ -96,6 +100,31 @@ class GarminConnectionServiceImplTest {
             assertThat(g.getTokenExpiraEm()).isEqualTo(AGORA.plusSeconds(86400));
             assertThat(g.getRefreshTokenExpiraEm()).isEqualTo(AGORA.plusSeconds(7775999));
             assertThat(g.getScopes()).isEqualTo("WORKOUT_IMPORT,ACTIVITY_EXPORT");
+        }
+
+        @Test
+        @DisplayName("publica o evento de canal conectado com atleta e tenant (reenvio do plano sem canal)")
+        void publicaCanalConectado() {
+            when(repository.findByAtletaIdAndPlataformaAndTenantId(atletaId, FonteDados.GARMIN, tenantId))
+                    .thenReturn(Optional.empty());
+
+            service.ativar(atleta, tenantId, token, USER_ID, List.of());
+
+            verify(eventPublisher).publishEvent(new CanalConectadoEvent(atletaId, tenantId));
+        }
+
+        @Test
+        @DisplayName("falha antes do fim da ativação não publica o evento")
+        void falhaNaoPublica() {
+            when(repository.findByAtletaIdAndPlataformaAndTenantId(atletaId, FonteDados.GARMIN, tenantId))
+                    .thenReturn(Optional.empty());
+            doThrow(new IllegalStateException("banco fora")).when(repository).save(any());
+
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                    () -> service.ativar(atleta, tenantId, token, USER_ID, List.of()))
+                    .isInstanceOf(IllegalStateException.class);
+
+            verifyNoInteractions(eventPublisher);
         }
 
         @Test

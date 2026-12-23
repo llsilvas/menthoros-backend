@@ -277,6 +277,34 @@ public interface PlanoSemanalRepository extends JpaRepository<PlanoSemanal, UUID
             @Param("dataReferencia") LocalDate dataReferencia);
 
     /**
+     * Planos aprovados, vigentes ou futuros (semanaFim >= hoje), do atleta com ao menos um treino
+     * exportável ainda {@code NAO_SINCRONIZADO} (DESCANSO nunca é exportado e não seleciona o
+     * plano). Seleção do reenvio ao conectar um canal; cada plano é reenviado inteiro.
+     *
+     * Idempotent: YES — leitura pura.
+     * Side Effects: NONE
+     * Tenant-aware: YES
+     */
+    @Query("""
+            SELECT ps.id FROM PlanoSemanal ps
+            WHERE ps.assessoria.id = :tenantId
+              AND ps.atleta.id = :atletaId
+              AND ps.reviewStatus = br.com.menthoros.backend.enums.PlanoReviewStatus.APROVADO
+              AND ps.semanaFim >= :hoje
+              AND EXISTS (
+                  SELECT 1 FROM TreinoPlanejado tp
+                  WHERE tp.planoSemanal = ps
+                    AND tp.tenantId = :tenantId
+                    AND tp.statusSincronizacao = br.com.menthoros.backend.enums.StatusSincronizacao.NAO_SINCRONIZADO
+                    AND tp.tipoTreino <> br.com.menthoros.backend.enums.TipoTreino.DESCANSO)
+            ORDER BY ps.semanaInicio ASC
+            """)
+    List<UUID> findIdsAprovadosVigentesComTreinoNaoSincronizado(
+            @Param("tenantId") UUID tenantId,
+            @Param("atletaId") UUID atletaId,
+            @Param("hoje") LocalDate hoje);
+
+    /**
      * Busca o plano mais recente do atleta cuja semana ainda não encerrou (semanaFim >= hoje),
      * independente do reviewStatus. Usado no perfil do atleta para o coach.
      *
