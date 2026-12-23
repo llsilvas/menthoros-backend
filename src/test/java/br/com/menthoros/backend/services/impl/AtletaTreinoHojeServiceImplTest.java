@@ -15,6 +15,12 @@ import br.com.menthoros.backend.exception.DomainRuleViolationException;
 import br.com.menthoros.backend.multitenancy.TenantContext;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.TreinoPlanejadoRepository;
+import br.com.menthoros.backend.dto.MatchingScoreResult;
+import br.com.menthoros.backend.enums.ReconciliationStatus;
+import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
+import br.com.menthoros.backend.services.ActivityTypeCompatibilityMatrix;
+import br.com.menthoros.backend.services.ManualReconciliationService;
+import br.com.menthoros.backend.services.MatchingScoreCalculator;
 import br.com.menthoros.backend.services.TreinoService;
 import br.com.menthoros.backend.services.helper.AtletaHojeResolver;
 import br.com.menthoros.backend.services.helper.EtapaAlvoResolver;
@@ -67,6 +73,10 @@ class AtletaTreinoHojeServiceImplTest {
     @Mock private TreinoPlanejadoRepository treinoPlanejadoRepository;
     @Mock private TreinoService treinoService;
     @Mock private EntityManager entityManager;
+    @Mock private TreinoRealizadoRepository treinoRealizadoRepository;
+    @Mock private ManualReconciliationService manualReconciliationService;
+    @Mock private MatchingScoreCalculator matchingScoreCalculator;
+    @Mock private ActivityTypeCompatibilityMatrix activityTypeCompatibilityMatrix;
 
     private AtletaTreinoHojeServiceImpl service;
     private SimpleMeterRegistry meterRegistry;
@@ -86,7 +96,8 @@ class AtletaTreinoHojeServiceImplTest {
                 atletaRepository, treinoPlanejadoRepository,
                 new AtletaHojeResolver(clock),
                 new EtapaAlvoResolver(new IntervalsIcuFcAlvoResolver(new ZonaTreinoService())),
-                meterRegistry, treinoService, entityManager);
+                meterRegistry, treinoService, entityManager, treinoRealizadoRepository,
+                manualReconciliationService, matchingScoreCalculator, activityTypeCompatibilityMatrix);
     }
 
     @AfterEach
@@ -373,6 +384,148 @@ class AtletaTreinoHojeServiceImplTest {
 
             assertThatThrownBy(() -> service.concluirHoje(atletaId)).isInstanceOf(DomainNotFoundException.class);
             verifyNoInteractions(treinoPlanejadoRepository, treinoService, entityManager);
+        }
+    }
+
+    @Nested
+    @DisplayName("concluirHoje com avulso no dia (D22)")
+    class ConcluirComAvulso {
+
+        @ParameterizedTest
+        @EnumSource(value = ReconciliationStatus.class, names = {"AMBIGUO", "NAO_PLANEJADO", "PENDENTE"})
+        @DisplayName("1.29/1.5/N14: vincula o avulso elegível em vez de criar realizado")
+        void vinculaAvulso(ReconciliationStatus status) {
+            TreinoPlanejado tp = hojeVisivel();
+            vinculoReal();
+            TreinoRealizado avulso = avulso(status, "SYSTEM", LocalDateTime.of(2026, 8, 26, 7, 0));
+            avulsosDoDia(avulso);
+            when(activityTypeCompatibilityMatrix.isCompatible(avulso.getTipoTreino(), tp.getTipoTreino())).thenReturn(true);
+
+            TreinoHojeDto dto = service.concluirHoje(atletaId);
+
+            assertThat(dto.treinoRealizadoId()).isEqualTo(avulso.getId());
+            verify(treinoService, never()).registrarConclusaoDoPlanejado(any(), any(), any());
+            InOrder ordem = inOrder(treinoService, manualReconciliationService);
+            ordem.verify(treinoService).vincularPlanejado(tp, avulso);
+            ordem.verify(manualReconciliationService)
+                    .registrarVinculoPorConclusao(avulso.getId(), tp.getId(), tenantId, atletaId.toString());
+            verifyNoInteractions(matchingScoreCalculator);
+        }
+
+        @Test
+        @DisplayName("1.30/N14b: com dois elegíveis vincula o de maior score")
+        void maiorScore() {
+            TreinoPlanejado tp = hojeVisivel();
+            vinculoReal();
+            TreinoRealizado baixo = avulso(ReconciliationStatus.AMBIGUO, "SYSTEM", LocalDateTime.of(2026, 8, 26, 6, 0));
+            TreinoRealizado alto = avulso(ReconciliationStatus.AMBIGUO, "SYSTEM", LocalDateTime.of(2026, 8, 26, 9, 0));
+            avulsosDoDia(baixo, alto);
+            when(activityTypeCompatibilityMatrix.isCompatible(any(), any())).thenReturn(true);
+            when(matchingScoreCalculator.calculate(baixo, tp, atleta)).thenReturn(score("0.40"));
+            when(matchingScoreCalculator.calculate(alto, tp, atleta)).thenReturn(score("0.90"));
+
+            assertThat(service.concluirHoje(atletaId).treinoRealizadoId()).isEqualTo(alto.getId());
+            verify(treinoService, never()).vincularPlanejado(tp, baixo);
+        }
+
+        @Test
+        @DisplayName("1.30/N14b: score empatado vence o criadoEm mais antigo")
+        void empateCriadoEm() {
+            TreinoPlanejado tp = hojeVisivel();
+            vinculoReal();
+            TreinoRealizado novo = avulso(ReconciliationStatus.AMBIGUO, "SYSTEM", LocalDateTime.of(2026, 8, 26, 9, 0));
+            TreinoRealizado antigo = avulso(ReconciliationStatus.AMBIGUO, "SYSTEM", LocalDateTime.of(2026, 8, 26, 6, 0));
+            avulsosDoDia(novo, antigo);
+            when(activityTypeCompatibilityMatrix.isCompatible(any(), any())).thenReturn(true);
+            when(matchingScoreCalculator.calculate(any(), any(), any())).thenReturn(score("0.70"));
+
+            assertThat(service.concluirHoje(atletaId).treinoRealizadoId()).isEqualTo(antigo.getId());
+        }
+
+        @Test
+        @DisplayName("1.30/N14b: score e criadoEm empatados vence o menor id")
+        void empateId() {
+            TreinoPlanejado tp = hojeVisivel();
+            vinculoReal();
+            LocalDateTime mesmo = LocalDateTime.of(2026, 8, 26, 7, 0);
+            TreinoRealizado a = avulso(ReconciliationStatus.AMBIGUO, "SYSTEM", mesmo);
+            TreinoRealizado b = avulso(ReconciliationStatus.AMBIGUO, "SYSTEM", mesmo);
+            a.setId(UUID.fromString("00000000-0000-0000-0000-000000000002"));
+            b.setId(UUID.fromString("00000000-0000-0000-0000-000000000001"));
+            avulsosDoDia(a, b);
+            when(activityTypeCompatibilityMatrix.isCompatible(any(), any())).thenReturn(true);
+            when(matchingScoreCalculator.calculate(any(), any(), any())).thenReturn(score("0.70"));
+
+            assertThat(service.concluirHoje(atletaId).treinoRealizadoId()).isEqualTo(b.getId());
+        }
+
+        @Test
+        @DisplayName("1.30/N14c: tipo incompatível não é elegível → cria realizado novo, avulso intacto")
+        void tipoIncompativel() {
+            TreinoPlanejado tp = hojeVisivel();
+            TreinoRealizado avulso = avulso(ReconciliationStatus.AMBIGUO, "SYSTEM", LocalDateTime.of(2026, 8, 26, 7, 0));
+            avulsosDoDia(avulso);
+            when(activityTypeCompatibilityMatrix.isCompatible(avulso.getTipoTreino(), tp.getTipoTreino())).thenReturn(false);
+
+            service.concluirHoje(atletaId);
+
+            verify(treinoService).registrarConclusaoDoPlanejado(atleta, tp, HOJE_DO_ATLETA);
+            verify(treinoService, never()).vincularPlanejado(any(), any());
+            verifyNoInteractions(manualReconciliationService);
+            assertThat(avulso.getReconciliationStatus()).isEqualTo(ReconciliationStatus.AMBIGUO);
+        }
+
+        @Test
+        @DisplayName("1.30/N14c: NAO_PLANEJADO triado pelo treinador não é elegível → cria realizado novo")
+        void triadoPeloTreinador() {
+            TreinoPlanejado tp = hojeVisivel();
+            TreinoRealizado avulso = avulso(ReconciliationStatus.NAO_PLANEJADO, UUID.randomUUID().toString(),
+                    LocalDateTime.of(2026, 8, 26, 7, 0));
+            avulsosDoDia(avulso);
+            when(activityTypeCompatibilityMatrix.isCompatible(any(), any())).thenReturn(true);
+
+            service.concluirHoje(atletaId);
+
+            verify(treinoService).registrarConclusaoDoPlanejado(atleta, tp, HOJE_DO_ATLETA);
+            verifyNoInteractions(manualReconciliationService);
+        }
+
+        @Test
+        @DisplayName("1.31/N15: parcial não consulta nem vincula avulsos")
+        void parcialNaoVincula() {
+            TreinoPlanejado tp = hojeVisivel();
+            when(treinoPlanejadoRepository.save(tp)).thenReturn(tp);
+
+            service.declararParcialHoje(atletaId, new ExecucaoParcialInputDto(null, 20));
+
+            assertThat(tp.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.PARCIAL);
+            verifyNoInteractions(treinoRealizadoRepository, manualReconciliationService, treinoService);
+        }
+
+        private void vinculoReal() {
+            org.mockito.Mockito.doAnswer(inv -> {
+                TreinoPlanejado planejado = inv.getArgument(0);
+                planejado.setTreinoRealizado(inv.getArgument(1));
+                return null;
+            }).when(treinoService).vincularPlanejado(any(), any());
+        }
+
+        private void avulsosDoDia(TreinoRealizado... avulsos) {
+            when(treinoRealizadoRepository.findAvulsosDoDia(atletaId, tenantId, HOJE_DO_ATLETA)).thenReturn(List.of(avulsos));
+        }
+
+        private TreinoRealizado avulso(ReconciliationStatus status, String reconciledBy, LocalDateTime criadoEm) {
+            TreinoRealizado tr = realizado();
+            tr.setTipoTreino(TipoTreino.CONTINUO);
+            tr.setReconciliationStatus(status);
+            tr.setReconciledBy(reconciledBy);
+            tr.setCriadoEm(criadoEm);
+            return tr;
+        }
+
+        private MatchingScoreResult score(String overall) {
+            BigDecimal v = new BigDecimal(overall);
+            return new MatchingScoreResult(v, v, v, v);
         }
     }
 

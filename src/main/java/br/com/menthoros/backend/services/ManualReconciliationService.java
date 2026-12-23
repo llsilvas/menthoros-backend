@@ -13,4 +13,11 @@ public interface ManualReconciliationService {
     TreinoRealizado markAsNotPlanned(UUID treinoRealizadoId, UUID tenantId, String actorId);
     TreinoRealizado unlinkManually(UUID treinoRealizadoId, UUID tenantId, String actorId);
     TreinoRealizado getReconciliationState(UUID treinoRealizadoId, UUID tenantId);
+
+    /**
+     * Registra, no realizado avulso, o vínculo feito pelo "Concluí" do atleta (D22): status
+     * {@code VINCULADO_MANUAL}, ator atleta, auditoria {@code ATLETA_CONCLUIU} e reprocessamento.
+     * Não toca o planejado nem duração/distância do realizado: o chamador fecha o planejado antes.
+     */
+    TreinoRealizado registrarVinculoPorConclusao(UUID treinoRealizadoId, UUID treinoPlanejadoId, UUID tenantId, String actorId);
 }

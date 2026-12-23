@@ -213,6 +213,47 @@ public class ManualReconciliationServiceImpl implements ManualReconciliationServ
     }
 
     /**
+     * Grava no avulso o vínculo do "Concluí" do atleta (fix-athlete-partial-execution, D22). Reusa
+     * {@code VINCULADO_MANUAL}; o {@code reasonCode} distingue o atleta do treinador.
+     *
+     * <p><strong>Idempotent:</strong> NO — cada chamada grava um evento de auditoria.
+     * <p><strong>Side Effects:</strong> update do realizado (status de reconciliação) + evento de
+     * auditoria + {@link IngestaoTreinoRealizadoService#reprocessar}.
+     * <p><strong>Tenant-aware:</strong> YES — {@code findAndValidate} tenant-scoped.
+     */
+    @Transactional
+    public TreinoRealizado registrarVinculoPorConclusao(
+            UUID treinoRealizadoId,
+            UUID treinoPlanejadoId,
+            UUID tenantId,
+            String actorId) {
+
+        TreinoRealizado realizado = findAndValidate(treinoRealizadoId, tenantId);
+        ReconciliationStatus beforeStatus = realizado.getReconciliationStatus();
+
+        realizado.setReconciliationStatus(ReconciliationStatus.VINCULADO_MANUAL);
+        realizado.setReconciledAt(Instant.now());
+        realizado.setReconciledBy(actorId);
+        TreinoRealizado saved = treinoRealizadoRepository.save(realizado);
+
+        createAuditEvent(
+                saved,
+                ReconciliationActionType.VINCULAR_MANUALMENTE,
+                beforeStatus,
+                ReconciliationStatus.VINCULADO_MANUAL,
+                null,
+                treinoPlanejadoId,
+                "ATLETA_CONCLUIU",
+                "Vínculo pelo \"Concluí\" do atleta",
+                actorId,
+                tenantId
+        );
+
+        ingestaoTreinoRealizadoService.reprocessar(saved.getId(), null);
+        return saved;
+    }
+
+    /**
      * Recupera estado de reconciliação de uma atividade.
      */
     @Transactional(readOnly = true)

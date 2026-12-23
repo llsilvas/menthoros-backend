@@ -4,6 +4,8 @@ import br.com.menthoros.backend.dto.input.ExecucaoParcialInputDto;
 import br.com.menthoros.backend.dto.output.TreinoHojeDto;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.TreinoPlanejado;
+import br.com.menthoros.backend.entity.TreinoRealizado;
+import br.com.menthoros.backend.enums.ReconciliationStatus;
 import br.com.menthoros.backend.enums.MotivoPulo;
 import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
 import br.com.menthoros.backend.exception.DomainNotFoundException;
@@ -11,7 +13,11 @@ import br.com.menthoros.backend.exception.DomainRuleViolationException;
 import br.com.menthoros.backend.multitenancy.TenantContext;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.TreinoPlanejadoRepository;
+import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
 import br.com.menthoros.backend.services.AtletaTreinoHojeService;
+import br.com.menthoros.backend.services.ActivityTypeCompatibilityMatrix;
+import br.com.menthoros.backend.services.ManualReconciliationService;
+import br.com.menthoros.backend.services.MatchingScoreCalculator;
 import br.com.menthoros.backend.services.TreinoService;
 import br.com.menthoros.backend.services.helper.AtletaHojeResolver;
 import br.com.menthoros.backend.services.helper.EtapaAlvoResolver;
@@ -28,6 +34,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -41,6 +48,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
 
+    private static final String ATOR_SISTEMA = "SYSTEM";
+
     private final AtletaRepository atletaRepository;
     private final TreinoPlanejadoRepository treinoPlanejadoRepository;
     private final AtletaHojeResolver hojeResolver;
@@ -48,6 +57,10 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
     private final MeterRegistry meterRegistry;
     private final TreinoService treinoService;
     private final EntityManager entityManager;
+    private final TreinoRealizadoRepository treinoRealizadoRepository;
+    private final ManualReconciliationService manualReconciliationService;
+    private final MatchingScoreCalculator matchingScoreCalculator;
+    private final ActivityTypeCompatibilityMatrix activityTypeCompatibilityMatrix;
 
     /**
      * Idempotent: YES — leitura. Side Effects: NONE. Tenant-aware: YES.
@@ -117,9 +130,41 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
             default -> { }
         }
 
-        treinoService.registrarConclusaoDoPlanejado(atleta, tp, hoje);
-        log.info("Treino de hoje concluído: planejadoId={}, atletaId={}", tp.getId(), atletaId);
+        Optional<TreinoRealizado> avulso = avulsoElegivel(atleta, tp, hoje);
+        if (avulso.isPresent()) {
+            // R5/D22: a atividade do relógio vale mais que o prescrito; vincular evita dobrar o volume do dia.
+            treinoService.vincularPlanejado(tp, avulso.get());
+            manualReconciliationService.registrarVinculoPorConclusao(
+                    avulso.get().getId(), tp.getId(), TenantContext.getRequiredTenantId(), atletaId.toString());
+            log.info("Treino de hoje concluído com o avulso do dia: planejadoId={}, realizadoId={}, atletaId={}",
+                    tp.getId(), avulso.get().getId(), atletaId);
+        } else {
+            treinoService.registrarConclusaoDoPlanejado(atleta, tp, hoje);
+            log.info("Treino de hoje concluído: planejadoId={}, atletaId={}", tp.getId(), atletaId);
+        }
         return toDto(tp, atleta, hoje);
+    }
+
+    /**
+     * Avulso do dia que o "Concluí" vincula (D22): mesmo dia, sem vínculo, não cancelado (consulta),
+     * tipo compatível e não triado por humano como não planejado. Mais de um: maior score, depois
+     * {@code criadoEm} e {@code id}, para a escolha ser determinística.
+     */
+    private Optional<TreinoRealizado> avulsoElegivel(Atleta atleta, TreinoPlanejado tp, LocalDate hoje) {
+        List<TreinoRealizado> elegiveis = treinoRealizadoRepository
+                .findAvulsosDoDia(atleta.getId(), TenantContext.getRequiredTenantId(), hoje).stream()
+                .filter(r -> activityTypeCompatibilityMatrix.isCompatible(r.getTipoTreino(), tp.getTipoTreino()))
+                .filter(r -> !(r.getReconciliationStatus() == ReconciliationStatus.NAO_PLANEJADO
+                        && !ATOR_SISTEMA.equals(r.getReconciledBy())))
+                .toList();
+        if (elegiveis.size() <= 1) {
+            return elegiveis.stream().findFirst();
+        }
+        return elegiveis.stream().min(Comparator
+                .comparing((TreinoRealizado r) -> matchingScoreCalculator.calculate(r, tp, atleta).getOverallScore(),
+                        Comparator.reverseOrder())
+                .thenComparing(TreinoRealizado::getCriadoEm, Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(TreinoRealizado::getId));
     }
 
     /**

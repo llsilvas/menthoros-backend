@@ -11,6 +11,9 @@ import br.com.menthoros.backend.entity.TreinoRealizado;
 import br.com.menthoros.backend.entity.Usuario;
 import br.com.menthoros.backend.enums.AtletaStatus;
 import br.com.menthoros.backend.enums.DiaSemana;
+import br.com.menthoros.backend.enums.FonteDados;
+import br.com.menthoros.backend.enums.ReconciliationStatus;
+import br.com.menthoros.backend.enums.StatusSincronizacao;
 import br.com.menthoros.backend.enums.MotivoReaberturaRevisao;
 import br.com.menthoros.backend.enums.NivelExperiencia;
 import br.com.menthoros.backend.enums.PlanoAssessoria;
@@ -286,6 +289,84 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
         }
     }
 
+    @Nested
+    @DisplayName("D22: avulso do dia")
+    class AvulsoDoDia {
+
+        @Test
+        @DisplayName("1.29/1.5: concluir vincula o avulso importado, sem criar realizado nem mudar os dados do relógio")
+        void vinculaAvulso() throws Exception {
+            UUID treinoId = salvarTreinoHoje(PlanoReviewStatus.APROVADO, null, false);
+            TreinoRealizado avulso = salvarAvulso(atleta, hoje, ReconciliationStatus.AMBIGUO, "SYSTEM", null);
+
+            for (int i = 0; i < 2; i++) {
+                mockMvc.perform(post(CONCLUIR).with(jwtAtleta()))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.statusTreino").value("REALIZADO"))
+                        .andExpect(jsonPath("$.treinoRealizadoId").value(avulso.getId().toString()));
+            }
+
+            assertThat(realizadosDeHoje()).singleElement().satisfies(r -> {
+                assertThat(r.getId()).isEqualTo(avulso.getId());
+                assertThat(r.getTreinoPlanejadoId()).isEqualTo(treinoId);
+                assertThat(r.getReconciliationStatus()).isEqualTo(ReconciliationStatus.VINCULADO_MANUAL);
+                assertThat(r.getReconciledBy()).isEqualTo(atleta.getId().toString());
+                assertThat(r.getDuracaoMin()).isEqualTo(Duration.ofMinutes(52));
+                assertThat(r.getDistanciaKm()).isEqualByComparingTo("10.200");
+            });
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*) FROM tb_treino_reconciliacao
+                    WHERE treino_realizado_id = ? AND reason_code = 'ATLETA_CONCLUIU'
+                      AND action_type = 'VINCULAR_MANUALMENTE' AND actor_id = ?
+                    """, Integer.class, avulso.getId(), atleta.getId().toString())).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("1.30/N14c: cancelado, de ontem, de outro atleta e triado pelo treinador não são elegíveis")
+        void naoElegiveis() throws Exception {
+            salvarTreinoHoje(PlanoReviewStatus.APROVADO, null, false);
+            TreinoRealizado cancelado = salvarAvulso(atleta, hoje, ReconciliationStatus.AMBIGUO, "SYSTEM",
+                    StatusSincronizacao.CANCELADO);
+            TreinoRealizado ontem = salvarAvulso(atleta, hoje.minusDays(1), ReconciliationStatus.AMBIGUO, "SYSTEM", null);
+            TreinoRealizado triado = salvarAvulso(atleta, hoje, ReconciliationStatus.NAO_PLANEJADO,
+                    UUID.randomUUID().toString(), null);
+            TreinoRealizado deOutro = salvarAvulso(outroAtleta(), hoje, ReconciliationStatus.AMBIGUO, "SYSTEM", null);
+
+            String corpo = mockMvc.perform(post(CONCLUIR).with(jwtAtleta()))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+
+            for (TreinoRealizado naoElegivel : List.of(cancelado, ontem, triado, deOutro)) {
+                assertThat(corpo).doesNotContain(naoElegivel.getId().toString());
+                TreinoRealizado relido = treinoRealizadoRepository.findById(naoElegivel.getId()).orElseThrow();
+                assertThat(relido.getTreinoPlanejadoId()).isNull();
+                assertThat(relido.getReconciliationStatus()).isEqualTo(naoElegivel.getReconciliationStatus());
+            }
+            assertThat(realizadosDeHoje()).hasSize(3)
+                    .filteredOn(r -> r.getTreinoPlanejadoId() != null).singleElement()
+                    .satisfies(r -> assertThat(r.getDuracaoMin()).isEqualTo(Duration.ofMinutes(40)));
+        }
+
+        @Test
+        @DisplayName("1.31/N15: parcial com avulso no dia não vincula; o avulso fica como estava")
+        void parcialNaoVincula() throws Exception {
+            UUID treinoId = salvarTreinoHoje(PlanoReviewStatus.APROVADO, null, false);
+            TreinoRealizado avulso = salvarAvulso(atleta, hoje, ReconciliationStatus.AMBIGUO, "SYSTEM", null);
+
+            mockMvc.perform(post(PARCIAL).with(jwtAtleta())
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"duracaoFeitaMin\":20}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.treinoRealizadoId").doesNotExist());
+
+            TreinoPlanejado tp = treinoPlanejadoRepository.findById(treinoId).orElseThrow();
+            assertThat(tp.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.PARCIAL);
+            assertThat(tp.getFracaoExecucao()).isEqualByComparingTo("0.500");
+            TreinoRealizado relido = treinoRealizadoRepository.findById(avulso.getId()).orElseThrow();
+            assertThat(relido.getTreinoPlanejadoId()).isNull();
+            assertThat(relido.getReconciliationStatus()).isEqualTo(ReconciliationStatus.AMBIGUO);
+        }
+    }
+
     @Test
     @DisplayName("1.25/1.4/N2: duas conclusões simultâneas → um realizado, um vínculo, mesmo id, uma versão, um evento")
     void concorrencia() throws Exception {
@@ -390,6 +471,36 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    private TreinoRealizado salvarAvulso(Atleta dono, LocalDate data, ReconciliationStatus status,
+                                         String reconciledBy, StatusSincronizacao sincronizacao) {
+        TreinoRealizado tr = new TreinoRealizado();
+        tr.setAtleta(dono);
+        tr.setTenantId(tenantId);
+        tr.setDataTreino(data);
+        tr.setDiaSemana(DiaSemana.SEGUNDA);
+        tr.setTipoTreino(TipoTreino.CONTINUO);
+        tr.setDuracaoMin(Duration.ofMinutes(52));
+        tr.setDistanciaKm(new BigDecimal("10.200"));
+        tr.setFonteDados(FonteDados.GARMIN);
+        tr.setExternalId("garmin-" + UUID.randomUUID());
+        tr.setStatus(TreinoExecucaoStatus.REALIZADO);
+        tr.setReconciliationStatus(status);
+        tr.setReconciledBy(reconciledBy);
+        tr.setStatusSincronizacao(sincronizacao);
+        return treinoRealizadoRepository.save(tr);
+    }
+
+    private Atleta outroAtleta() {
+        Atleta outro = new Atleta();
+        outro.setNome("Outro " + UUID.randomUUID());
+        outro.setEmail(UUID.randomUUID() + "@menthoros.test");
+        outro.setObjetivo("Correr");
+        outro.setNivelExperiencia(NivelExperiencia.INTERMEDIARIO);
+        outro.setAtivo(AtletaStatus.ATIVO);
+        outro.setAssessoria(atleta.getAssessoria());
+        return atletaRepository.save(outro);
     }
 
     private UUID salvarTreinoHoje(PlanoReviewStatus reviewStatus, MotivoReaberturaRevisao motivoReabertura,
