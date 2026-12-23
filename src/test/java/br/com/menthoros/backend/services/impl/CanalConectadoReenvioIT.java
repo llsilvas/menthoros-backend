@@ -36,6 +36,7 @@ import br.com.menthoros.backend.services.PushResult;
 import br.com.menthoros.backend.services.WorkoutChannel;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -59,6 +60,8 @@ import java.util.function.BooleanSupplier;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -208,6 +211,40 @@ class CanalConectadoReenvioIT extends AbstractIntegrationTest {
             logger.detachAppender(appender);
             liberar.countDown();
         }
+    }
+
+    @Test
+    @DisplayName("plano parcialmente sincronizado: cria o pendente, atualiza o sincronizado pelo id e preserva os dois na reconciliação; plano passado fica de fora (1.9)")
+    @SuppressWarnings("unchecked")
+    void planoParcialmenteSincronizado() {
+        Atleta atleta = seedAtleta();
+        UUID tenantId = atleta.getAssessoria().getId();
+        PlanoSemanal plano = seedPlano(atleta);
+        TreinoPlanejado sincronizado = seedTreino(atleta, plano, TipoTreino.REGENERATIVO);
+        sincronizado.setStatusSincronizacao(StatusSincronizacao.SINCRONIZADO);
+        sincronizado.setExternalId("500");
+        treinoPlanejadoRepository.save(sincronizado);
+        TreinoPlanejado pendente = seedTreino(atleta, plano, TipoTreino.REGENERATIVO);
+        // Mesmo metadado: o atleta tem um só (OneToOne), dois quebram a leitura do atleta.
+        PlanoSemanal passado = seedPlano(atleta, plano.getPlanoMetaDados(),
+                LocalDate.now().minusDays(14), LocalDate.now().minusDays(8));
+        seedTreino(atleta, passado, TipoTreino.REGENERATIVO);
+        seedConexao(atleta, tenantId, FonteDados.INTERVALS_ICU);
+        when(workoutChannel.push(any(), any(), any())).thenAnswer(i -> {
+            Long id = i.getArgument(2);
+            return id == null ? PushResult.okCriado(eventIds.incrementAndGet()) : PushResult.okAtualizado(id);
+        });
+
+        transactionTemplate.executeWithoutResult(s -> eventPublisher.publishEvent(new CanalConectadoEvent(atleta.getId(), tenantId)));
+
+        esperar(() -> status(pendente) == StatusSincronizacao.SINCRONIZADO);
+        ArgumentCaptor<java.util.Set<String>> armazenados = ArgumentCaptor.forClass(java.util.Set.class);
+        verify(workoutChannel, timeout(5000)).removerOrfaos(any(), any(), any(), any(), armazenados.capture());
+        String idNovo = treinoPlanejadoRepository.findById(pendente.getId()).orElseThrow().getExternalId();
+        assertThat(armazenados.getValue()).contains("500", idNovo);
+        verify(workoutChannel, times(1)).push(any(), any(), eq(500L));
+        verify(workoutChannel, times(1)).push(any(), any(), isNull());
+        verify(workoutChannel, times(2)).push(any(), any(), any());
     }
 
     @Test
@@ -384,19 +421,23 @@ class CanalConectadoReenvioIT extends AbstractIntegrationTest {
     }
 
     private PlanoSemanal seedPlano(Atleta atleta) {
+        // Janela larga: imune à virada de dia entre a JVM e o fuso do atleta.
         PlanoMetaDados meta = new PlanoMetaDados();
         meta.setAtleta(atleta);
         meta.setAssessoria(atleta.getAssessoria());
         meta.setDiaPreferidoLongo(DiaSemana.SABADO);
-        meta = planoMetadadosRepository.save(meta);
+        return seedPlano(atleta, planoMetadadosRepository.save(meta),
+                LocalDate.now().minusDays(2), LocalDate.now().plusDays(5));
+    }
+
+    private PlanoSemanal seedPlano(Atleta atleta, PlanoMetaDados meta, LocalDate inicio, LocalDate fim) {
 
         PlanoSemanal plano = new PlanoSemanal();
         plano.setAtleta(atleta);
         plano.setAssessoria(atleta.getAssessoria());
         plano.setPlanoMetaDados(meta);
-        // Janela larga: imune à virada de dia entre a JVM e o fuso do atleta.
-        plano.setSemanaInicio(LocalDate.now().minusDays(2));
-        plano.setSemanaFim(LocalDate.now().plusDays(5));
+        plano.setSemanaInicio(inicio);
+        plano.setSemanaFim(fim);
         plano.setVolumePlanejadoKm(BigDecimal.valueOf(40));
         plano.setStatus(PlanoStatus.EM_ANDAMENTO);
         plano.setReviewStatus(PlanoReviewStatus.APROVADO);

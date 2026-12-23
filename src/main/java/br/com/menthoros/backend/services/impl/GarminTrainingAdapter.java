@@ -14,6 +14,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
@@ -122,17 +123,33 @@ public class GarminTrainingAdapter implements WorkoutChannel {
         if (workoutIdArmazenado == null) {
             return criar(token, data, payload);
         }
+        // 404: o atleta apagou o workout. 403 ou workout de outra origem: o id veio do outro canal
+        // (troca de canal). Nos dois o id guardado não serve e o treino é criado de novo; o erro da
+        // criação, se houver, é o desfecho.
+        boolean idNaoServe;
         try {
-            client.atualizarWorkout(token, workoutIdArmazenado, corpoDeAtualizacao(token, workoutIdArmazenado, payload));
+            JsonNode atual = client.buscarWorkout(token, workoutIdArmazenado);
+            idNaoServe = deOutraOrigem(atual);
+            if (!idNaoServe) {
+                client.atualizarWorkout(token, workoutIdArmazenado,
+                        corpoDeAtualizacao(atual, workoutIdArmazenado, payload));
+            }
         } catch (GarminApiException e) {
-            if (!temStatus(e, 404)) {
+            if (!temStatus(e, 404) && !temStatus(e, 403)) {
                 throw e;
             }
-            // O atleta apagou o workout no Garmin Connect: o id guardado morreu, cria de novo.
+            idNaoServe = true;
+        }
+        if (idNaoServe) {
             return criar(token, data, payload);
         }
         garantirSchedule(token, workoutIdArmazenado, data);
         return PushResult.okAtualizado(workoutIdArmazenado);
+    }
+
+    private static boolean deOutraOrigem(@Nullable JsonNode workout) {
+        return workout != null && workout.hasNonNull("workoutProvider")
+                && !ORIGEM_MENTHOROS.equals(workout.get("workoutProvider").asText());
     }
 
     /**
@@ -140,8 +157,7 @@ public class GarminTrainingAdapter implements WorkoutChannel {
      * atual. Sem um {@code ownerId} escalar o PUT seria recusado de qualquer jeito, então falha antes
      * (sem status: vira erro temporário e entra no retry).
      */
-    private ObjectNode corpoDeAtualizacao(String token, Long workoutId, JsonNode payload) {
-        JsonNode atual = client.buscarWorkout(token, workoutId);
+    private static ObjectNode corpoDeAtualizacao(@Nullable JsonNode atual, Long workoutId, JsonNode payload) {
         JsonNode ownerId = atual == null ? null : atual.get("ownerId");
         if (ownerId == null || !ownerId.isValueNode() || ownerId.isNull()) {
             throw new GarminApiException(null, "Workout " + workoutId + " veio do Garmin sem ownerId");
