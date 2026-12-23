@@ -5,6 +5,8 @@ import br.com.menthoros.backend.dto.output.TreinoHojeDto;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.EtapaTreino;
 import br.com.menthoros.backend.entity.TreinoPlanejado;
+import br.com.menthoros.backend.entity.TreinoRealizado;
+import br.com.menthoros.backend.dto.input.ExecucaoParcialInputDto;
 import br.com.menthoros.backend.enums.MotivoPulo;
 import br.com.menthoros.backend.enums.TipoTreino;
 import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
@@ -13,6 +15,7 @@ import br.com.menthoros.backend.exception.DomainRuleViolationException;
 import br.com.menthoros.backend.multitenancy.TenantContext;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.TreinoPlanejadoRepository;
+import br.com.menthoros.backend.services.TreinoService;
 import br.com.menthoros.backend.services.helper.AtletaHojeResolver;
 import br.com.menthoros.backend.services.helper.EtapaAlvoResolver;
 import br.com.menthoros.backend.services.helper.IntervalsIcuFcAlvoResolver;
@@ -24,9 +27,15 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import jakarta.persistence.EntityManager;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -40,7 +49,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -54,6 +65,8 @@ class AtletaTreinoHojeServiceImplTest {
 
     @Mock private AtletaRepository atletaRepository;
     @Mock private TreinoPlanejadoRepository treinoPlanejadoRepository;
+    @Mock private TreinoService treinoService;
+    @Mock private EntityManager entityManager;
 
     private AtletaTreinoHojeServiceImpl service;
     private SimpleMeterRegistry meterRegistry;
@@ -73,7 +86,7 @@ class AtletaTreinoHojeServiceImplTest {
                 atletaRepository, treinoPlanejadoRepository,
                 new AtletaHojeResolver(clock),
                 new EtapaAlvoResolver(new IntervalsIcuFcAlvoResolver(new ZonaTreinoService())),
-                meterRegistry);
+                meterRegistry, treinoService, entityManager);
     }
 
     @AfterEach
@@ -257,6 +270,303 @@ class AtletaTreinoHojeServiceImplTest {
             verify(treinoPlanejadoRepository, never()).findVisiveisParaAtletaNoPeriodo(any(), any(), any(), any());
             verify(treinoPlanejadoRepository, never()).save(any());
         }
+    }
+
+    @Nested
+    @DisplayName("concluirHoje")
+    class ConcluirHoje {
+
+        @Test
+        @DisplayName("1.1/C1: PENDENTE trava, relê, cria o realizado vinculado e devolve REALIZADO com o id")
+        void pendenteConclui() {
+            TreinoPlanejado tp = hojeVisivel();
+            TreinoRealizado criado = realizado();
+            when(treinoService.registrarConclusaoDoPlanejado(atleta, tp, HOJE_DO_ATLETA)).thenAnswer(inv -> {
+                tp.setStatusTreino(TreinoExecucaoStatus.REALIZADO);
+                tp.setTreinoRealizado(criado);
+                return criado;
+            });
+
+            TreinoHojeDto dto = service.concluirHoje(atletaId);
+
+            assertThat(dto.statusTreino()).isEqualTo("REALIZADO");
+            assertThat(dto.treinoRealizadoId()).isEqualTo(criado.getId());
+            assertThat(dto.fracaoExecucao()).isNull();
+            InOrder ordem = inOrder(treinoPlanejadoRepository, entityManager, treinoService);
+            ordem.verify(treinoPlanejadoRepository).findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE_DO_ATLETA, HOJE_DO_ATLETA);
+            ordem.verify(treinoPlanejadoRepository).lockRow(tp.getId(), tenantId);
+            ordem.verify(entityManager).refresh(tp);
+            ordem.verify(treinoService).registrarConclusaoDoPlanejado(atleta, tp, HOJE_DO_ATLETA);
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = TreinoExecucaoStatus.class, names = {"REALIZADO", "CONCLUIDO"})
+        @DisplayName("N2/1.4: já fechado com vínculo devolve 200 idempotente com o realizado existente")
+        void idempotente(TreinoExecucaoStatus status) {
+            TreinoPlanejado tp = hojeVisivel();
+            tp.setStatusTreino(status);
+            TreinoRealizado existente = realizado();
+            tp.setTreinoRealizado(existente);
+
+            TreinoHojeDto dto = service.concluirHoje(atletaId);
+
+            assertThat(dto.treinoRealizadoId()).isEqualTo(existente.getId());
+            verifyNoInteractions(treinoService);
+            verify(treinoPlanejadoRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("REALIZADO sem vínculo (legado) → 422 \"Treino já realizado\"")
+        void realizadoLegado() {
+            TreinoPlanejado tp = hojeVisivel();
+            tp.setStatusTreino(TreinoExecucaoStatus.REALIZADO);
+
+            assertThatThrownBy(() -> service.concluirHoje(atletaId))
+                    .isInstanceOf(DomainRuleViolationException.class).hasMessageContaining("Treino já realizado");
+            verifyNoInteractions(treinoService);
+        }
+
+        @Test
+        @DisplayName("C3: PARCIAL → 422, o atleta não promove o próprio parcial")
+        void parcialRecusado() {
+            TreinoPlanejado tp = hojeVisivel();
+            tp.setStatusTreino(TreinoExecucaoStatus.PARCIAL);
+            tp.setFracaoExecucao(new BigDecimal("0.500"));
+
+            assertThatThrownBy(() -> service.concluirHoje(atletaId))
+                    .isInstanceOf(DomainRuleViolationException.class).hasMessageContaining("Execução parcial já declarada");
+            assertThat(tp.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.PARCIAL);
+            assertThat(tp.getFracaoExecucao()).isEqualByComparingTo("0.500");
+            verifyNoInteractions(treinoService);
+        }
+
+        @Test
+        @DisplayName("C3/N3: PERDIDO (pulado) → 422 \"Treino marcado como não feito\"")
+        void perdidoRecusado() {
+            TreinoPlanejado tp = hojeVisivel();
+            tp.setStatusTreino(TreinoExecucaoStatus.PERDIDO);
+            tp.setMotivoPulo(MotivoPulo.DOR);
+
+            assertThatThrownBy(() -> service.concluirHoje(atletaId))
+                    .isInstanceOf(DomainRuleViolationException.class).hasMessageContaining("Treino marcado como não feito");
+            assertThat(tp.getMotivoPulo()).isEqualTo(MotivoPulo.DOR);
+            verifyNoInteractions(treinoService);
+        }
+
+        @Test
+        @DisplayName("C4/N1: sem treino visível hoje → 422, sem trava nem escrita")
+        void semTreinoVisivel() {
+            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
+                    .thenReturn(List.of());
+
+            assertThatThrownBy(() -> service.concluirHoje(atletaId))
+                    .isInstanceOf(DomainRuleViolationException.class).hasMessageContaining("Não há treino planejado para hoje");
+            verify(treinoPlanejadoRepository, never()).lockRow(any(), any());
+            verifyNoInteractions(treinoService, entityManager);
+        }
+
+        @Test
+        @DisplayName("atleta fora do tenant → 404 antes de qualquer leitura")
+        void tenant() {
+            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.concluirHoje(atletaId)).isInstanceOf(DomainNotFoundException.class);
+            verifyNoInteractions(treinoPlanejadoRepository, treinoService, entityManager);
+        }
+    }
+
+    @Nested
+    @DisplayName("declararParcialHoje")
+    class DeclararParcialHoje {
+
+        @Test
+        @DisplayName("1.3/C2/A3: por etapas, 2 de 4 → PARCIAL 0.500, sem criar realizado (1.16)")
+        void porEtapas() {
+            TreinoPlanejado tp = hojeVisivel();
+            tp.setEtapas(etapas(4));
+            when(treinoPlanejadoRepository.save(tp)).thenReturn(tp);
+
+            TreinoHojeDto dto = service.declararParcialHoje(atletaId, new ExecucaoParcialInputDto(2, null));
+
+            assertThat(tp.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.PARCIAL);
+            assertThat(tp.getFracaoExecucao()).isEqualByComparingTo("0.500").hasScaleOf(3);
+            assertThat(tp.getTreinoRealizado()).isNull();
+            assertThat(dto.statusTreino()).isEqualTo("PARCIAL");
+            assertThat(dto.fracaoExecucao()).isEqualByComparingTo("0.5");
+            assertThat(dto.treinoRealizadoId()).isNull();
+            verifyNoInteractions(treinoService);
+            InOrder ordem = inOrder(treinoPlanejadoRepository, entityManager);
+            ordem.verify(treinoPlanejadoRepository).lockRow(tp.getId(), tenantId);
+            ordem.verify(entityManager).refresh(tp);
+            ordem.verify(treinoPlanejadoRepository).save(tp);
+        }
+
+        @Test
+        @DisplayName("1.3/A3b: sem etapas usa a duração, 30 de 60 min → 0.500; etapas ignoradas")
+        void porDuracao() {
+            TreinoPlanejado tp = hojeVisivel();
+            tp.setDuracaoMin(Duration.ofMinutes(60));
+            when(treinoPlanejadoRepository.save(tp)).thenReturn(tp);
+
+            service.declararParcialHoje(atletaId, new ExecucaoParcialInputDto(7, 30));
+
+            assertThat(tp.getFracaoExecucao()).isEqualByComparingTo("0.500");
+        }
+
+        @Test
+        @DisplayName("1/3 de etapas arredonda HALF_UP em escala 3 → 0.333")
+        void arredonda() {
+            TreinoPlanejado tp = hojeVisivel();
+            tp.setEtapas(etapas(3));
+            when(treinoPlanejadoRepository.save(tp)).thenReturn(tp);
+
+            service.declararParcialHoje(atletaId, new ExecucaoParcialInputDto(1, null));
+
+            assertThat(tp.getFracaoExecucao()).isEqualByComparingTo("0.333");
+        }
+
+        @Test
+        @DisplayName("1.3/N10: sem etapas e prescrito zero → PARCIAL com fração nula, corpo vazio aceito")
+        void prescritoZero() {
+            TreinoPlanejado tp = hojeVisivel();
+            tp.setDuracaoMin(Duration.ZERO);
+            when(treinoPlanejadoRepository.save(tp)).thenReturn(tp);
+
+            TreinoHojeDto dto = service.declararParcialHoje(atletaId, null);
+
+            assertThat(tp.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.PARCIAL);
+            assertThat(tp.getFracaoExecucao()).isNull();
+            assertThat(dto.fracaoExecucao()).isNull();
+        }
+
+        @ParameterizedTest(name = "etapasConcluidas={0} de 4")
+        @CsvSource({"0", "4", "5", "-1"})
+        @DisplayName("1.16/C3: fração fora de (0, 1) por etapas → 422, nada salvo")
+        void etapasForaDoIntervalo(int concluidas) {
+            TreinoPlanejado tp = hojeVisivel();
+            tp.setEtapas(etapas(4));
+
+            assertThatThrownBy(() -> service.declararParcialHoje(atletaId, new ExecucaoParcialInputDto(concluidas, null)))
+                    .isInstanceOf(DomainRuleViolationException.class).hasMessageContaining("Fração fora de (0, 1)");
+            assertThat(tp.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.PENDENTE);
+            assertThat(tp.getFracaoExecucao()).isNull();
+            verify(treinoPlanejadoRepository, never()).save(any());
+        }
+
+        @ParameterizedTest(name = "duracaoFeitaMin={0} de 60")
+        @CsvSource({"0", "60", "90"})
+        @DisplayName("C3: duração feita 0 ou ≥ prescrita → 422")
+        void duracaoForaDoIntervalo(int feita) {
+            TreinoPlanejado tp = hojeVisivel();
+            tp.setDuracaoMin(Duration.ofMinutes(60));
+
+            assertThatThrownBy(() -> service.declararParcialHoje(atletaId, new ExecucaoParcialInputDto(null, feita)))
+                    .isInstanceOf(DomainRuleViolationException.class).hasMessageContaining("Fração fora de (0, 1)");
+            verify(treinoPlanejadoRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("C3: com etapas e sem etapasConcluidas → 422 \"Informe etapas concluídas\"")
+        void semEtapasConcluidas() {
+            TreinoPlanejado tp = hojeVisivel();
+            tp.setEtapas(etapas(4));
+
+            assertThatThrownBy(() -> service.declararParcialHoje(atletaId, new ExecucaoParcialInputDto(null, 30)))
+                    .isInstanceOf(DomainRuleViolationException.class).hasMessageContaining("Informe etapas concluídas");
+        }
+
+        @Test
+        @DisplayName("C3: sem etapas, com duração e sem duracaoFeitaMin → 422 \"Informe a duração feita\"")
+        void semDuracaoFeita() {
+            hojeVisivel();
+
+            assertThatThrownBy(() -> service.declararParcialHoje(atletaId, null))
+                    .isInstanceOf(DomainRuleViolationException.class).hasMessageContaining("Informe a duração feita");
+        }
+
+        @Test
+        @DisplayName("C5: PARCIAL com a mesma fração → 200 idempotente, sem regravar")
+        void mesmaFracaoIdempotente() {
+            TreinoPlanejado tp = hojeVisivel();
+            tp.setEtapas(etapas(4));
+            tp.setStatusTreino(TreinoExecucaoStatus.PARCIAL);
+            tp.setFracaoExecucao(new BigDecimal("0.500"));
+
+            TreinoHojeDto dto = service.declararParcialHoje(atletaId, new ExecucaoParcialInputDto(2, null));
+
+            assertThat(dto.fracaoExecucao()).isEqualByComparingTo("0.5");
+            verify(treinoPlanejadoRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("C3: PARCIAL com outra fração → 422, fração preservada")
+        void outraFracao() {
+            TreinoPlanejado tp = hojeVisivel();
+            tp.setEtapas(etapas(4));
+            tp.setStatusTreino(TreinoExecucaoStatus.PARCIAL);
+            tp.setFracaoExecucao(new BigDecimal("0.500"));
+
+            assertThatThrownBy(() -> service.declararParcialHoje(atletaId, new ExecucaoParcialInputDto(3, null)))
+                    .isInstanceOf(DomainRuleViolationException.class).hasMessageContaining("Execução parcial já declarada");
+            assertThat(tp.getFracaoExecucao()).isEqualByComparingTo("0.500");
+            verify(treinoPlanejadoRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("C3: PERDIDO → 422")
+        void perdido() {
+            TreinoPlanejado tp = hojeVisivel();
+            tp.setStatusTreino(TreinoExecucaoStatus.PERDIDO);
+
+            assertThatThrownBy(() -> service.declararParcialHoje(atletaId, new ExecucaoParcialInputDto(null, 10)))
+                    .isInstanceOf(DomainRuleViolationException.class).hasMessageContaining("Treino marcado como não feito");
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = TreinoExecucaoStatus.class, names = {"REALIZADO", "CONCLUIDO"})
+        @DisplayName("C3: já realizado → 422 \"Treino já realizado\"")
+        void jaRealizado(TreinoExecucaoStatus status) {
+            TreinoPlanejado tp = hojeVisivel();
+            tp.setStatusTreino(status);
+            tp.setTreinoRealizado(realizado());
+
+            assertThatThrownBy(() -> service.declararParcialHoje(atletaId, new ExecucaoParcialInputDto(null, 10)))
+                    .isInstanceOf(DomainRuleViolationException.class).hasMessageContaining("Treino já realizado");
+            verify(treinoPlanejadoRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("C4: sem treino visível hoje → 422")
+        void semTreino() {
+            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
+                    .thenReturn(List.of());
+
+            assertThatThrownBy(() -> service.declararParcialHoje(atletaId, new ExecucaoParcialInputDto(1, null)))
+                    .isInstanceOf(DomainRuleViolationException.class).hasMessageContaining("Não há treino planejado para hoje");
+            verify(treinoPlanejadoRepository, never()).save(any());
+        }
+    }
+
+    private TreinoPlanejado hojeVisivel() {
+        when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+        TreinoPlanejado tp = planejado(HOJE_DO_ATLETA);
+        when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
+                .thenReturn(List.of(tp));
+        return tp;
+    }
+
+    private List<EtapaTreino> etapas(int n) {
+        return java.util.stream.IntStream.rangeClosed(1, n)
+                .mapToObj(i -> EtapaTreino.builder().ordem(i).tipoEtapa("INTERVALADO").duracaoMin(4).build())
+                .toList();
+    }
+
+    private TreinoRealizado realizado() {
+        TreinoRealizado tr = new TreinoRealizado();
+        tr.setId(UUID.randomUUID());
+        return tr;
     }
 
     private TreinoPlanejado planejado(LocalDate data) {

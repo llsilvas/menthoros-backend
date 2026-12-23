@@ -6,6 +6,7 @@ import br.com.menthoros.backend.dto.input.TreinoRealizadoInputDto;
 import br.com.menthoros.backend.dto.llm.TreinoPlanejadoLlmDto;
 import br.com.menthoros.backend.dto.output.ResumoSemanalTreinoDto;
 import br.com.menthoros.backend.dto.output.TreinoRealizadoOutputDto;
+import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.PlanoSemanal;
 import br.com.menthoros.backend.entity.TreinoPlanejado;
 import br.com.menthoros.backend.entity.TreinoRealizado;
@@ -73,6 +74,28 @@ public interface TreinoService {
      * @throws br.com.menthoros.backend.exception.DomainRuleViolationException se data anterior a 7 dias
      */
     TreinoRealizadoOutputDto registrarTreinoManualAtleta(UUID atletaId, TreinoManualInputDto input);
+
+    /**
+     * "Concluí o treino" sem realizado no dia: cria o realizado com tipo, duração e distância
+     * prescritas do planejado (fonte MANUAL, criado pelo atleta) e fecha o planejado com
+     * {@link #vincularPlanejado}. Participa da transação do chamador, que trava o planejado antes.
+     *
+     * <p><b>Idempotent:</b> NO — cria um realizado a cada chamada; a idempotência por planejado é do chamador.
+     * <p><b>Side Effects:</b> insert em tb_treino_realizado (via seam de ingestão, com evento e carga) e
+     * update do planejado, do plano semanal e da prova.
+     * <p><b>Tenant-aware:</b> YES — o tenant vem do atleta já validado pelo chamador.
+     */
+    TreinoRealizado registrarConclusaoDoPlanejado(Atleta atleta, TreinoPlanejado planejado, LocalDate data);
+
+    /**
+     * Fecha o planejado com um realizado já persistido: {@code REALIZADO}, pulo limpo, vínculo,
+     * plano semanal recalculado e resultado da prova. Mesmo bloco do registro manual com match.
+     *
+     * <p><b>Idempotent:</b> YES — revincular o mesmo par não muda o estado.
+     * <p><b>Side Effects:</b> update do planejado, do realizado (vínculo), do plano semanal e da prova.
+     * <p><b>Tenant-aware:</b> NO — o chamador garante que os dois são do mesmo atleta e tenant.
+     */
+    void vincularPlanejado(TreinoPlanejado planejado, TreinoRealizado realizado);
 
     /**
      * Lista treinos realizados recentes do atleta, ordenados por data DESC.

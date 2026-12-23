@@ -660,19 +660,48 @@ public class TreinoServiceImpl implements TreinoService {
         TreinoRealizado treinoSalvo = resultado.treino();
         log.info("Treino manual salvo: id={}, atletaId={}, data={}", treinoSalvo.getId(), atletaId, input.data());
 
-        matchOpt.ifPresent(planejado -> {
-            planejado.setStatusTreino(TreinoExecucaoStatus.REALIZADO);
-            planejado.limparPulo();
-            planejado.setTreinoRealizado(treinoSalvo);
-            treinoPlanejadoRepository.save(planejado);
-            // Reverter PERDIDO -> REALIZADO (registro retroativo) exige recalcular o plano.
-            atualizarPlanoSemanalSeAplicavel(planejado.getPlanoSemanal());
-            // prova-no-plano-semanal, D6: treino PROVA vinculado fecha o resultado da prova.
-            provaResultadoSyncer.aoVincular(planejado, treinoSalvo);
-            log.info("TreinoPlanejado {} vinculado ao treino manual {}", planejado.getId(), treinoSalvo.getId());
-        });
+        matchOpt.ifPresent(planejado -> vincularPlanejado(planejado, treinoSalvo));
 
         return treinoMapper.toOutputDto(treinoSalvo);
+    }
+
+    @Override
+    @Transactional
+    public TreinoRealizado registrarConclusaoDoPlanejado(Atleta atleta, TreinoPlanejado planejado, LocalDate data) {
+        TreinoRealizado treino = new TreinoRealizado();
+        treino.setAtleta(atleta);
+        treino.setTenantId(atleta.getAssessoria().getId());
+        treino.setDataTreino(data);
+        treino.setDiaSemana(toDiaSemana(data));
+        treino.setTipoTreino(planejado.getTipoTreino());
+        // Prescrito do planejado: os mesmos valores com que o botão pré-preenchia o log manual (D17).
+        treino.setDuracaoMin(planejado.getDuracaoMin());
+        treino.setDistanciaKm(planejado.getDistanciaKm());
+        treino.setFonteDados(FonteDados.MANUAL);
+        treino.setStatus(TreinoExecucaoStatus.REALIZADO);
+        treino.setCriadoPor(CRIADO_POR_ATLETA);
+        treino.setTreinoPlanejado(planejado);
+
+        TreinoRealizado salvo = ingestaoTreinoRealizadoService.registrar(treino, null).treino();
+        log.info("Treino concluído pelo atleta: realizadoId={}, planejadoId={}, atletaId={}",
+                salvo.getId(), planejado.getId(), atleta.getId());
+        vincularPlanejado(planejado, salvo);
+        return salvo;
+    }
+
+    @Override
+    @Transactional
+    public void vincularPlanejado(TreinoPlanejado planejado, TreinoRealizado realizado) {
+        realizado.setTreinoPlanejado(planejado);
+        planejado.setStatusTreino(TreinoExecucaoStatus.REALIZADO);
+        planejado.limparPulo();
+        planejado.setTreinoRealizado(realizado);
+        treinoPlanejadoRepository.save(planejado);
+        // Reverter PERDIDO -> REALIZADO (registro retroativo) exige recalcular o plano.
+        atualizarPlanoSemanalSeAplicavel(planejado.getPlanoSemanal());
+        // prova-no-plano-semanal, D6: treino PROVA vinculado fecha o resultado da prova.
+        provaResultadoSyncer.aoVincular(planejado, realizado);
+        log.info("TreinoPlanejado {} vinculado ao realizado {}", planejado.getId(), realizado.getId());
     }
 
     /**

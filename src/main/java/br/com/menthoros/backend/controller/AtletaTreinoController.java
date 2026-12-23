@@ -1,5 +1,6 @@
 package br.com.menthoros.backend.controller;
 
+import br.com.menthoros.backend.dto.input.ExecucaoParcialInputDto;
 import br.com.menthoros.backend.dto.input.FeedbackTreinoInputDto;
 import br.com.menthoros.backend.dto.input.PularTreinoInputDto;
 import br.com.menthoros.backend.dto.input.TreinoManualInputDto;
@@ -119,6 +120,48 @@ public class AtletaTreinoController {
         UUID atletaId = atletaProgressService.resolverAtletaIdAtual();
         MotivoPulo motivo = input != null ? input.motivo() : null;
         return ResponseEntity.ok(treinoHojeService.pularHoje(atletaId, motivo));
+    }
+
+    @PostMapping("/me/treinos/hoje/concluir")
+    @PreAuthorize("hasAnyRole('ATLETA','ADMIN')")
+    @Operation(summary = "Concluir o treino de hoje (\"Concluí o treino\")",
+            description = "Fecha o planejado de hoje em REALIZADO com treino realizado vinculado (duração e "
+                    + "distância prescritas). Repetir a chamada devolve o mesmo estado e o mesmo treinoRealizadoId.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Treino de hoje concluído",
+                    content = @Content(schema = @Schema(implementation = TreinoHojeDto.class))),
+            @ApiResponse(responseCode = "400", description = "Requisição malformada"),
+            @ApiResponse(responseCode = "401", description = "Token ausente ou inválido"),
+            @ApiResponse(responseCode = "403", description = "Acesso negado — apenas atletas podem usar este endpoint"),
+            @ApiResponse(responseCode = "404", description = "Atleta do usuário autenticado não encontrado"),
+            @ApiResponse(responseCode = "409", description = "Escrita concorrente no mesmo treino"),
+            @ApiResponse(responseCode = "422", description = "Sem treino planejado hoje, pulado, parcial ou já realizado")
+    })
+    public ResponseEntity<TreinoHojeDto> concluirTreinoHoje() {
+        UUID atletaId = atletaProgressService.resolverAtletaIdAtual();
+        return ResponseEntity.ok(treinoHojeService.concluirHoje(atletaId));
+    }
+
+    @PostMapping("/me/treinos/hoje/parcial")
+    @PreAuthorize("hasAnyRole('ATLETA','ADMIN')")
+    @Operation(summary = "Declarar o treino de hoje como parcial",
+            description = "Grava PARCIAL e a fração (etapas concluídas ÷ etapas, ou duração feita ÷ prescrita) no "
+                    + "planejado de hoje, sem criar treino realizado. Sem etapas e sem duração prescrita, o corpo "
+                    + "pode vir vazio e a fração fica nula. Repetir com a mesma fração é idempotente.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Parcial declarado",
+                    content = @Content(schema = @Schema(implementation = TreinoHojeDto.class))),
+            @ApiResponse(responseCode = "400", description = "etapasConcluidas ou duracaoFeitaMin negativos"),
+            @ApiResponse(responseCode = "401", description = "Token ausente ou inválido"),
+            @ApiResponse(responseCode = "403", description = "Acesso negado — apenas atletas podem usar este endpoint"),
+            @ApiResponse(responseCode = "404", description = "Atleta do usuário autenticado não encontrado"),
+            @ApiResponse(responseCode = "409", description = "Escrita concorrente no mesmo treino"),
+            @ApiResponse(responseCode = "422", description = "Sem treino hoje, estado que não aceita parcial, campo ausente ou fração fora de (0, 1)")
+    })
+    public ResponseEntity<TreinoHojeDto> declararParcialHoje(
+            @Valid @RequestBody(required = false) ExecucaoParcialInputDto input) {
+        UUID atletaId = atletaProgressService.resolverAtletaIdAtual();
+        return ResponseEntity.ok(treinoHojeService.declararParcialHoje(atletaId, input));
     }
 
     @PostMapping("/me/realizados/{id}/feedback")
