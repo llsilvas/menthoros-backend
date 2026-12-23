@@ -92,7 +92,7 @@ class AtletaTreinoFeedbackServiceImplTest {
         when(treinoMapper.toOutputDto(tr)).thenReturn(mock(TreinoRealizadoOutputDto.class));
 
         service.registrarFeedback(atletaId, treinoId,
-                new FeedbackTreinoInputDto(6, Set.of(Sensacao.PERNAS_PESADAS), "Difícil no final"));
+                new FeedbackTreinoInputDto(6, Set.of(Sensacao.PERNAS_PESADAS), "Difícil no final", null, null, null, null));
 
         assertThat(tr.getPercepcaoEsforco()).isEqualTo(6);
         assertThat(tr.getSensacoes()).containsExactly(Sensacao.PERNAS_PESADAS);
@@ -108,7 +108,7 @@ class AtletaTreinoFeedbackServiceImplTest {
         when(treinoRealizadoRepository.save(tr)).thenReturn(tr);
         when(treinoMapper.toOutputDto(tr)).thenReturn(mock(TreinoRealizadoOutputDto.class));
 
-        service.registrarFeedback(atletaId, treinoId, new FeedbackTreinoInputDto(6, null, null));
+        service.registrarFeedback(atletaId, treinoId, new FeedbackTreinoInputDto(6, null, null, null, null, null, null));
 
         verify(ingestaoTreinoRealizadoService).reprocessar(treinoId, null);
     }
@@ -121,7 +121,7 @@ class AtletaTreinoFeedbackServiceImplTest {
         when(treinoRealizadoRepository.save(tr)).thenReturn(tr);
         when(treinoMapper.toOutputDto(tr)).thenReturn(mock(TreinoRealizadoOutputDto.class));
 
-        service.registrarFeedback(atletaId, treinoId, new FeedbackTreinoInputDto(4, null, null));
+        service.registrarFeedback(atletaId, treinoId, new FeedbackTreinoInputDto(4, null, null, null, null, null, null));
 
         verify(eventPublisher).publishEvent(new TreinoRegistradoEvent(treinoId, tenantId));
     }
@@ -135,7 +135,7 @@ class AtletaTreinoFeedbackServiceImplTest {
         when(treinoMapper.toOutputDto(tr)).thenReturn(mock(TreinoRealizadoOutputDto.class));
         when(analiseRepository.existsByTreinoRealizadoIdAndTenantId(treinoId, tenantId)).thenReturn(true);
 
-        service.registrarFeedback(atletaId, treinoId, new FeedbackTreinoInputDto(5, null, null));
+        service.registrarFeedback(atletaId, treinoId, new FeedbackTreinoInputDto(5, null, null, null, null, null, null));
 
         verify(eventPublisher, never()).publishEvent(any());
     }
@@ -151,7 +151,7 @@ class AtletaTreinoFeedbackServiceImplTest {
         when(treinoRealizadoRepository.save(tr)).thenReturn(tr);
         when(treinoMapper.toOutputDto(tr)).thenReturn(mock(TreinoRealizadoOutputDto.class));
 
-        service.registrarFeedback(atletaId, treinoId, new FeedbackTreinoInputDto(7, Set.of(), "segundo"));
+        service.registrarFeedback(atletaId, treinoId, new FeedbackTreinoInputDto(7, Set.of(), "segundo", null, null, null, null));
 
         assertThat(tr.getPercepcaoEsforco()).isEqualTo(7);
         assertThat(tr.getSensacoes()).isEmpty();
@@ -159,11 +159,48 @@ class AtletaTreinoFeedbackServiceImplTest {
     }
 
     @Test
+    @DisplayName("1.26/C6 — grava dor, fadiga, sono e recuperação junto com o RPE")
+    void gravaCincoSinais() {
+        TreinoRealizado tr = realizado();
+        when(treinoRealizadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(tr));
+        when(treinoRealizadoRepository.save(tr)).thenReturn(tr);
+        when(treinoMapper.toOutputDto(tr)).thenReturn(mock(TreinoRealizadoOutputDto.class));
+
+        service.registrarFeedback(atletaId, treinoId, new FeedbackTreinoInputDto(6, null, null, 3, 4, 7, 5));
+
+        assertThat(tr.getPercepcaoEsforco()).isEqualTo(6);
+        assertThat(tr.getNivelDor()).isEqualTo(3);
+        assertThat(tr.getNivelFadiga()).isEqualTo(4);
+        assertThat(tr.getQualidadeSonoNoiteAnterior()).isEqualTo(7);
+        assertThat(tr.getNivelRecuperacao()).isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("1.26 — segundo envio sem os quatro sinais os limpa (substitui tudo)")
+    void segundoEnvioSemSinaisLimpa() {
+        TreinoRealizado tr = realizado();
+        tr.setNivelDor(3);
+        tr.setNivelFadiga(4);
+        tr.setQualidadeSonoNoiteAnterior(7);
+        tr.setNivelRecuperacao(5);
+        when(treinoRealizadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(tr));
+        when(treinoRealizadoRepository.save(tr)).thenReturn(tr);
+        when(treinoMapper.toOutputDto(tr)).thenReturn(mock(TreinoRealizadoOutputDto.class));
+
+        service.registrarFeedback(atletaId, treinoId, new FeedbackTreinoInputDto(6, null, null, null, null, null, null));
+
+        assertThat(tr.getNivelDor()).isNull();
+        assertThat(tr.getNivelFadiga()).isNull();
+        assertThat(tr.getQualidadeSonoNoiteAnterior()).isNull();
+        assertThat(tr.getNivelRecuperacao()).isNull();
+    }
+
+    @Test
     @DisplayName("realizado de outro atleta ou fora do tenant → 404, nada salvo")
     void isolamento() {
         when(treinoRealizadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.registrarFeedback(atletaId, treinoId, new FeedbackTreinoInputDto(5, null, null)))
+        assertThatThrownBy(() -> service.registrarFeedback(atletaId, treinoId, new FeedbackTreinoInputDto(5, null, null, null, null, null, null)))
                 .isInstanceOf(DomainNotFoundException.class);
         verify(treinoRealizadoRepository, never()).save(any());
         verify(ingestaoTreinoRealizadoService, never()).reprocessar(any(), any());
@@ -178,7 +215,7 @@ class AtletaTreinoFeedbackServiceImplTest {
         when(treinoRealizadoRepository.save(tr)).thenReturn(tr);
         when(treinoMapper.toOutputDto(tr)).thenReturn(mock(TreinoRealizadoOutputDto.class));
 
-        service.registrarFeedback(atletaId, treinoId, new FeedbackTreinoInputDto(6, null, null));
+        service.registrarFeedback(atletaId, treinoId, new FeedbackTreinoInputDto(6, null, null, null, null, null, null));
 
         assertThat(meterRegistry.get("atleta_treino_feedback_total").counter().count()).isEqualTo(1.0);
     }
@@ -190,7 +227,7 @@ class AtletaTreinoFeedbackServiceImplTest {
         deOutroAtleta.setAtleta(Atleta.builder().id(UUID.randomUUID()).build());
         when(treinoRealizadoRepository.findByIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(deOutroAtleta));
 
-        assertThatThrownBy(() -> service.registrarFeedback(atletaId, treinoId, new FeedbackTreinoInputDto(5, null, null)))
+        assertThatThrownBy(() -> service.registrarFeedback(atletaId, treinoId, new FeedbackTreinoInputDto(5, null, null, null, null, null, null)))
                 .isInstanceOf(DomainNotFoundException.class);
         verify(treinoRealizadoRepository, never()).save(any());
     }

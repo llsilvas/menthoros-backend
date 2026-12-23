@@ -260,6 +260,20 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
         }
 
         @Test
+        @DisplayName("1.8/A9: realizado da conclusão direta nasce sem RPE e aceita os cinco sinais pelo \"Como foi?\"")
+        void conclusaoDiretaAceitaRelato() throws Exception {
+            salvarTreinoHoje(PlanoReviewStatus.APROVADO, null, false);
+            mockMvc.perform(post(CONCLUIR).with(jwtAtleta())).andExpect(status().isOk());
+            TreinoRealizado realizado = realizadosDeHoje().getFirst();
+            // A9b: sem relato o RPE fica nulo; o readiness trata nulo como fator ausente (1.12)
+            assertThat(realizado.getPercepcaoEsforco()).isNull();
+
+            enviarCincoSinais(realizado.getId());
+
+            assertCincoSinais(realizado.getId());
+        }
+
+        @Test
         @DisplayName("C2/1.16: parcial → 200 PARCIAL 0.5, nenhum realizado criado")
         void parcial() throws Exception {
             UUID treinoId = salvarTreinoHoje(PlanoReviewStatus.APROVADO, null, false);
@@ -349,6 +363,9 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
                     WHERE treino_realizado_id = ? AND reason_code = 'ATLETA_CONCLUIU'
                       AND action_type = 'VINCULAR_MANUALMENTE' AND actor_id = ?
                     """, Integer.class, avulso.getId(), atleta.getId().toString())).isEqualTo(1);
+
+            enviarCincoSinais(avulso.getId());
+            assertCincoSinais(avulso.getId());
         }
 
         @Test
@@ -695,6 +712,25 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
     }
 
     // ---- helpers ----
+
+    private void enviarCincoSinais(UUID realizadoId) throws Exception {
+        mockMvc.perform(post("/api/v1/atletas/me/realizados/{id}/feedback", realizadoId).with(jwtAtleta())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"percepcaoEsforco":6,"nivelDor":3,"nivelFadiga":4,
+                                 "qualidadeSonoNoiteAnterior":7,"nivelRecuperacao":5}
+                                """))
+                .andExpect(status().isOk());
+    }
+
+    private void assertCincoSinais(UUID realizadoId) {
+        TreinoRealizado r = treinoRealizadoRepository.findById(realizadoId).orElseThrow();
+        assertThat(r.getPercepcaoEsforco()).isEqualTo(6);
+        assertThat(r.getNivelDor()).isEqualTo(3);
+        assertThat(r.getNivelFadiga()).isEqualTo(4);
+        assertThat(r.getQualidadeSonoNoiteAnterior()).isEqualTo(7);
+        assertThat(r.getNivelRecuperacao()).isEqualTo(5);
+    }
 
     private void assertIntacto(UUID treinoId) {
         TreinoPlanejado tp = treinoPlanejadoRepository.findById(treinoId).orElseThrow();

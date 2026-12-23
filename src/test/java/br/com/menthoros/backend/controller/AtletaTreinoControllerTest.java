@@ -464,6 +464,20 @@ class AtletaTreinoControllerTest {
                     .andExpect(status().isBadRequest());
         }
 
+        @org.junit.jupiter.params.ParameterizedTest
+        @org.junit.jupiter.params.provider.CsvSource({
+                "nivelDor,0", "nivelDor,11", "nivelFadiga,0", "nivelFadiga,11",
+                "qualidadeSonoNoiteAnterior,0", "qualidadeSonoNoiteAnterior,11",
+                "nivelRecuperacao,0", "nivelRecuperacao,11"})
+        @DisplayName("1.26/C6 — 400 quando dor, fadiga, sono ou recuperação saem de 1 a 10")
+        void retorna400SinalForaDaFaixa(String campo, int valor) throws Exception {
+            mockMvc.perform(post("/api/v1/atletas/me/realizados/{id}/feedback", treinoId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(mapper.writeValueAsString(Map.of("percepcaoEsforco", 6, campo, valor))))
+                    .andExpect(status().isBadRequest());
+            verify(treinoFeedbackService, never()).registrarFeedback(any(), any(), any());
+        }
+
         @Test
         @DisplayName("404 quando o realizado não existe, é de outro atleta ou de outro tenant")
         void retorna404() throws Exception {
