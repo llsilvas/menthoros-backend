@@ -16,7 +16,7 @@ public record AderenciasSemanalDto(
         @Schema(description = "Total de treinos planejados na semana", example = "5")
         int totalPlanejado,
 
-        @Schema(description = "Treinos feitos na semana; PARCIAL soma a fração (escala 3, sem arredondar)", example = "1.5")
+        @Schema(description = "Treinos feitos na semana; PARCIAL soma a fração (escala 3, sem arredondar)", example = "1.500")
         BigDecimal totalRealizado,
 
         @Schema(description = "Percentual de aderência (0–100)", example = "80")

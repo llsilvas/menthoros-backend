@@ -232,6 +232,9 @@ public class TreinoPlanejado extends TreinoBase{
                 treinoRealizado != null;
     }
 
+    /** Valor de leitura do PARCIAL sem fração (D9). */
+    public static final BigDecimal FRACAO_PADRAO_PARCIAL = new BigDecimal("0.500");
+
     /**
      * Quanto um PARCIAL conta como cumprido nos leitores de aderência; nulo fora de PARCIAL.
      * Fração nula vale 0,5 só na leitura, sem gravar a coluna (fix-athlete-partial-execution, D9).
@@ -240,7 +243,7 @@ public class TreinoPlanejado extends TreinoBase{
         if (statusTreino != TreinoExecucaoStatus.PARCIAL) {
             return null;
         }
-        return fracaoExecucao != null ? fracaoExecucao : new BigDecimal("0.500");
+        return fracaoExecucao != null ? fracaoExecucao : FRACAO_PADRAO_PARCIAL;
     }
 
     /**

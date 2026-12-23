@@ -14,7 +14,7 @@ import java.math.BigDecimal;
 @Schema(description = "Aderência da semana atual + 3 anteriores (janela usada pelo roster do coach)")
 public record Aderencia4SemanasDto(
 
-        @Schema(description = "Treinos feitos na janela: vinculado que conta na carga vale 1, PARCIAL soma a fração (escala 3, sem arredondar)", example = "1.5")
+        @Schema(description = "Treinos feitos na janela: vinculado que conta na carga vale 1, PARCIAL soma a fração (escala 3, sem arredondar)", example = "1.500")
         BigDecimal realizado,
 
         @Schema(description = "Total de treinos planejados na janela", example = "16")
