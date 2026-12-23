@@ -3,6 +3,8 @@ package br.com.menthoros.backend.dto.output;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 
+import java.math.BigDecimal;
+
 /**
  * Aderência da semana atual + 3 anteriores — mesma função que alimenta
  * {@code CoachAtletaResumoDto.aderenciaPercentual} (roster). Roster e perfil concordam por
@@ -12,8 +14,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 @Schema(description = "Aderência da semana atual + 3 anteriores (janela usada pelo roster do coach)")
 public record Aderencia4SemanasDto(
 
-        @Schema(description = "Treinos planejados devidos na janela que têm realizado vinculado contando na carga", example = "12")
-        int realizado,
+        @Schema(description = "Treinos feitos na janela: vinculado que conta na carga vale 1, PARCIAL soma a fração (escala 3, sem arredondar)", example = "1.5")
+        BigDecimal realizado,
 
         @Schema(description = "Total de treinos planejados na janela", example = "16")
         int planejado,

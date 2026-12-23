@@ -810,7 +810,7 @@ class AtletaProgressServiceImplTest {
         @Test
         @DisplayName("delega para AdherenceCalculator com o tenantId resolvido e repassa o retorno")
         void delegaParaCalculator() {
-            List<AderenciasSemanalDto> esperado = List.of(new AderenciasSemanalDto(LocalDate.of(2026, 6, 15), 2, 1, 50));
+            List<AderenciasSemanalDto> esperado = List.of(new AderenciasSemanalDto(LocalDate.of(2026, 6, 15), 2, new java.math.BigDecimal("1"), 50));
             when(adherenceCalculator.getAderenciaSemanal(atletaId, tenantId, 8)).thenReturn(esperado);
 
             var resultado = service.getAderenciaSemanal(atletaId, 8);
@@ -841,7 +841,7 @@ class AtletaProgressServiceImplTest {
         @Test
         @DisplayName("delega para AdherenceCalculator com o tenantId resolvido e repassa o retorno")
         void delegaParaCalculator() {
-            Aderencia4SemanasDto esperado = new Aderencia4SemanasDto(2, 3, 67);
+            Aderencia4SemanasDto esperado = new Aderencia4SemanasDto(new java.math.BigDecimal("2"), 3, 67);
             when(adherenceCalculator.getAderencia4Semanas(atletaId, tenantId)).thenReturn(esperado);
 
             var resultado = service.getAderencia4Semanas(atletaId);

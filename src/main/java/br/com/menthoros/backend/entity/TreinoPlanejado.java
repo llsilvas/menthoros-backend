@@ -233,6 +233,17 @@ public class TreinoPlanejado extends TreinoBase{
     }
 
     /**
+     * Quanto um PARCIAL conta como cumprido nos leitores de aderência; nulo fora de PARCIAL.
+     * Fração nula vale 0,5 só na leitura, sem gravar a coluna (fix-athlete-partial-execution, D9).
+     */
+    public BigDecimal fracaoCumpridaDoParcial() {
+        if (statusTreino != TreinoExecucaoStatus.PARCIAL) {
+            return null;
+        }
+        return fracaoExecucao != null ? fracaoExecucao : new BigDecimal("0.500");
+    }
+
+    /**
      * Verifica se o treino foi criado por IA
      */
     public boolean foiGeradoPorIa() {

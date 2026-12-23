@@ -101,7 +101,7 @@ class CoachDashboardServiceImplTest {
         lenient().when(sugestaoCoachRepository.findAtletaIdsByTenantIdAndStatus(any(), any(), any())).thenReturn(Set.of());
         // Default: sem aderência (os testes de aderência sobrescrevem) — fix-athlete-profile-aderencia-4-semanas
         lenient().when(atletaProgressService.getAderencia4Semanas(any()))
-                .thenReturn(new br.com.menthoros.backend.dto.output.Aderencia4SemanasDto(0, 0, 0));
+                .thenReturn(new br.com.menthoros.backend.dto.output.Aderencia4SemanasDto(java.math.BigDecimal.ZERO, 0, 0));
     }
 
     @AfterEach
@@ -191,7 +191,7 @@ class CoachDashboardServiceImplTest {
             // aqui só verifica que o roster repassa o resultado do método compartilhado, fonte
             // única com o perfil do atleta (nunca reimplementa a consulta).
             when(atletaProgressService.getAderencia4Semanas(a.getId()))
-                    .thenReturn(new br.com.menthoros.backend.dto.output.Aderencia4SemanasDto(2, 3, 67));
+                    .thenReturn(new br.com.menthoros.backend.dto.output.Aderencia4SemanasDto(new java.math.BigDecimal("2"), 3, 67));
 
             assertThat(service.getRoster().get(0).aderenciaPercentual()).isEqualTo(67);
         }
@@ -202,7 +202,7 @@ class CoachDashboardServiceImplTest {
             Atleta a = atletaRoster("semplano", AtletaStatus.ATIVO, 5.0, HOJE.minusDays(1));
             when(atletaRepository.findAtivosByTenantIdOrderByNome(tenantId)).thenReturn(List.of(a));
             when(atletaProgressService.getAderencia4Semanas(a.getId()))
-                    .thenReturn(new br.com.menthoros.backend.dto.output.Aderencia4SemanasDto(0, 0, 0));
+                    .thenReturn(new br.com.menthoros.backend.dto.output.Aderencia4SemanasDto(java.math.BigDecimal.ZERO, 0, 0));
 
             assertThat(service.getRoster().get(0).aderenciaPercentual()).isNull();
         }

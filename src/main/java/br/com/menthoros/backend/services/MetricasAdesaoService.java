@@ -12,6 +12,7 @@ import br.com.menthoros.backend.repository.TreinoPlanejadoRepository;
 import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
 import br.com.menthoros.backend.multitenancy.TenantContext;
 import org.springframework.stereotype.Service;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.temporal.WeekFields;
 import java.util.ArrayList;
@@ -109,10 +110,17 @@ public class MetricasAdesaoService {
             .findByAtletaIdAndDataTreinoBetween(atleta.getId(), inicioJanela, fimJanela);
 
         Map<LocalDate, Integer> planejadosPorDia = new HashMap<>();
+        Map<LocalDate, Integer> parciaisPorDia = new HashMap<>();
+        Map<LocalDate, BigDecimal> fracaoParcialPorDia = new HashMap<>();
         Map<LocalDate, Integer> realizadosPorDia = new HashMap<>();
 
         for (TreinoPlanejado tp : planejados) {
             planejadosPorDia.merge(tp.getDataTreino(), 1, Integer::sum);
+            BigDecimal fracaoParcial = tp.fracaoCumpridaDoParcial();
+            if (fracaoParcial != null) {
+                parciaisPorDia.merge(tp.getDataTreino(), 1, Integer::sum);
+                fracaoParcialPorDia.merge(tp.getDataTreino(), fracaoParcial, BigDecimal::add);
+            }
         }
 
         for (TreinoRealizado tr : realizados) {
@@ -131,13 +139,14 @@ public class MetricasAdesaoService {
 
             List<DiaAdesaoDto> dias = new ArrayList<>();
             int totalPlanejados = 0;
-            int totalRealizados = 0;
+            BigDecimal totalRealizados = BigDecimal.ZERO;
 
             for (int j = 0; j < 7; j++) {
                 LocalDate data = startOfWeek.plusDays(j);
                 int planejadosNoDia = planejadosPorDia.getOrDefault(data, 0);
-                int realizadosNoDia = realizadosPorDia.getOrDefault(data, 0);
-                double percentual = planejadosNoDia > 0 ? Math.min(100.0, realizadosNoDia * 100.0 / planejadosNoDia) : 0.0;
+                BigDecimal realizadosNoDia = feitoNoDia(planejadosNoDia, parciaisPorDia.getOrDefault(data, 0),
+                        fracaoParcialPorDia.getOrDefault(data, BigDecimal.ZERO), realizadosPorDia.getOrDefault(data, 0));
+                double percentual = planejadosNoDia > 0 ? Math.min(100.0, realizadosNoDia.doubleValue() * 100.0 / planejadosNoDia) : 0.0;
 
                 String[] diasSemana = {"DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SAB"};
                 String diaSemanaStr = diasSemana[data.getDayOfWeek().getValue() % 7];
@@ -151,10 +160,10 @@ public class MetricasAdesaoService {
                 ));
 
                 totalPlanejados += planejadosNoDia;
-                totalRealizados += realizadosNoDia;
+                totalRealizados = totalRealizados.add(realizadosNoDia);
             }
 
-            double percentualGeral = totalPlanejados > 0 ? Math.min(100.0, totalRealizados * 100.0 / totalPlanejados) : 0.0;
+            double percentualGeral = totalPlanejados > 0 ? Math.min(100.0, totalRealizados.doubleValue() * 100.0 / totalPlanejados) : 0.0;
 
             semanas.add(new SemanaAdesaoDiariaDto(
                 String.format("%04d-W%02d", year, week),
@@ -246,7 +255,7 @@ public class MetricasAdesaoService {
                     data.toString(),
                     diaSemanaStr,
                     0,
-                    0,
+                    BigDecimal.ZERO,
                     percentualMedio
                 ));
             }
@@ -271,6 +280,16 @@ public class MetricasAdesaoService {
             "Assessoria",
             semanas
         );
+    }
+
+    /**
+     * D15: com PARCIAL no dia, cada um vale a sua fração e os realizados (vinculados ou avulsos)
+     * contam só até o número de planejados não PARCIAL, para um avulso não completar o parcial.
+     * Dia sem PARCIAL segue a contagem de antes.
+     */
+    private static BigDecimal feitoNoDia(int planejados, int parciais, BigDecimal fracaoParciais, int realizados) {
+        int realizadosContados = parciais > 0 ? Math.min(realizados, planejados - parciais) : realizados;
+        return fracaoParciais.add(BigDecimal.valueOf(realizadosContados)).setScale(3);
     }
 
     private SemanaAdesaoDto calcularSemana(Atleta atleta, LocalDate data) {

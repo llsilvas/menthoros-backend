@@ -62,6 +62,20 @@ class CoachAthleteProfileControllerTest {
         }
 
         @Test
+        @DisplayName("1.18 — aderencia4Semanas.realizado serializado como decimal em escala 3 (1.500)")
+        void realizadoDecimalNoJson() throws Exception {
+            AtletaPerfilCoachOutputDto dto = perfilComAderencia(
+                    new br.com.menthoros.backend.dto.output.Aderencia4SemanasDto(new java.math.BigDecimal("1.500"), 4, 38));
+            when(service.buscarPerfil(atletaId)).thenReturn(dto);
+
+            ResponseEntity<AtletaPerfilCoachOutputDto> resp = controller.buscarPerfil(atletaId);
+            String json = new br.com.menthoros.backend.config.core.JacksonConfig().objectMapper()
+                    .writeValueAsString(resp.getBody());
+
+            assertThat(json).contains("\"aderencia4Semanas\":{\"realizado\":1.500,\"planejado\":4,\"percentual\":38}");
+        }
+
+        @Test
         @DisplayName("atleta não encontrado no tenant → DomainNotFoundException propagada (GlobalExceptionHandler mapeia para 404)")
         void atletaNaoEncontrado() {
             when(service.buscarPerfil(atletaId))
@@ -76,9 +90,13 @@ class CoachAthleteProfileControllerTest {
     // ===== helpers =====
 
     private AtletaPerfilCoachOutputDto perfil() {
+        return perfilComAderencia(null);
+    }
+
+    private AtletaPerfilCoachOutputDto perfilComAderencia(br.com.menthoros.backend.dto.output.Aderencia4SemanasDto aderencia) {
         return new AtletaPerfilCoachOutputDto(
                 atletaId, "Ana Silva", "Correr maratona", null, List.of(), "INTERMEDIARIO", null,
-                List.of(), List.of(), null, null, List.of(), List.of(), List.of(),
+                List.of(), List.of(), aderencia, null, List.of(), List.of(), List.of(),
                 Instant.now(), null, null, null, null, List.of(), List.of(), false, null, null, null);
     }
 }
