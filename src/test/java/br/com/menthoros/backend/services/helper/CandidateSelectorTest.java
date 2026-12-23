@@ -5,6 +5,7 @@ import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.TreinoPlanejado;
 import br.com.menthoros.backend.entity.TreinoRealizado;
 import br.com.menthoros.backend.enums.TipoTreino;
+import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
 import br.com.menthoros.backend.repository.TreinoPlanejadoRepository;
 import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
 import br.com.menthoros.backend.services.ActivityTypeCompatibilityMatrix;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
@@ -176,6 +178,37 @@ class CandidateSelectorTest {
             selector.buscarCandidatos(activity, tenantId);
 
             verify(treinoRealizadoRepository, never()).findPlanejadoIdsVinculadosAOutroRealizado(any(), any());
+        }
+
+        @Test
+        @DisplayName("1.21/D16: PARCIAL compatível na janela não é candidato; o PENDENTE ao lado continua")
+        void descartaParcial() {
+            TreinoRealizado activity = activity(LocalDate.of(2026, 12, 22));
+            TreinoPlanejado parcial = planejado(TipoTreino.CONTINUO);
+            parcial.setStatusTreino(TreinoExecucaoStatus.PARCIAL);
+            parcial.setFracaoExecucao(new BigDecimal("0.500"));
+            TreinoPlanejado pendente = planejado(TipoTreino.CONTINUO);
+            pendente.setStatusTreino(TreinoExecucaoStatus.PENDENTE);
+            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(any(), any(), any()))
+                    .thenReturn(List.of(parcial, pendente));
+            when(activityTypeCompatibilityMatrix.isCompatible(any(), any())).thenReturn(true);
+
+            assertThat(selector.buscarCandidatos(activity, tenantId)).containsExactly(pendente);
+            assertThat(parcial.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.PARCIAL);
+            assertThat(parcial.getFracaoExecucao()).isEqualByComparingTo("0.500");
+        }
+
+        @Test
+        @DisplayName("1.21/N11: PARCIAL único compatível na janela resulta em lista vazia")
+        void parcialUnicoRetornaVazio() {
+            TreinoRealizado activity = activity(LocalDate.of(2026, 12, 22));
+            TreinoPlanejado parcial = planejado(TipoTreino.CONTINUO);
+            parcial.setStatusTreino(TreinoExecucaoStatus.PARCIAL);
+            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(any(), any(), any()))
+                    .thenReturn(List.of(parcial));
+            when(activityTypeCompatibilityMatrix.isCompatible(any(), any())).thenReturn(true);
+
+            assertThat(selector.buscarCandidatos(activity, tenantId)).isEmpty();
         }
 
         @Test

@@ -177,7 +177,7 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
         Double tsb = metricasDiariasRepository.findLatestByAtletaId(atletaId)
                 .map(MetricasDiarias::getTsb).orElse(null);
         PlanoMetaDados plano = planoMetadadosRepository.findByAtletaId(atletaId).orElse(null);
-        long perdidos = contarNaoCumpridos(atletaId, inicioJanela, hoje);
+        Map<TreinoExecucaoStatus, Long> porStatus = contarPorStatus(atletaId, inicioJanela, hoje);
         Long diasInativos = diasDesdeUltimaAtividade(atletaId, hoje);
 
         List<SinalAtencao> sinais = new ArrayList<>();
@@ -192,7 +192,8 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
                     plano.getDiasConsecutivosTreino()
             ).ifPresent(sinais::add);
         }
-        evaluator.avaliarAderencia(perdidos).ifPresent(sinais::add);
+        evaluator.avaliarAderencia(porStatus.getOrDefault(TreinoExecucaoStatus.PERDIDO, 0L),
+                porStatus.getOrDefault(TreinoExecucaoStatus.PARCIAL, 0L)).ifPresent(sinais::add);
         evaluator.avaliarInatividade(diasInativos).ifPresent(sinais::add);
         evaluator.avaliarZonasVencidas(atleta.precisaAtualizarTestes()).ifPresent(sinais::add);
         evaluator.avaliarProvaPendente(provasPendentes.stream().map(p -> paraSinal(p, hoje)).toList())
@@ -283,11 +284,12 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
                 .map(p -> Math.toIntExact(ChronoUnit.DAYS.between(hoje, p.getDataProva())));
     }
 
-    private long contarNaoCumpridos(UUID atletaId, LocalDate inicio, LocalDate fim) {
+    /** PERDIDO e PARCIAL contados em separado: só o PERDIDO é "não cumprido" (D19). */
+    private Map<TreinoExecucaoStatus, Long> contarPorStatus(UUID atletaId, LocalDate inicio, LocalDate fim) {
         return treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, inicio, fim).stream()
                 .map(tp -> tp.getStatusTreino())
                 .filter(s -> s == TreinoExecucaoStatus.PERDIDO || s == TreinoExecucaoStatus.PARCIAL)
-                .count();
+                .collect(Collectors.groupingBy(s -> s, Collectors.counting()));
     }
 
     private Long diasDesdeUltimaAtividade(UUID atletaId, LocalDate hoje) {

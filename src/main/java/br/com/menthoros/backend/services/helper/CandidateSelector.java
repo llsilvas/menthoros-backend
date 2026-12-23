@@ -2,6 +2,7 @@ package br.com.menthoros.backend.services.helper;
 
 import br.com.menthoros.backend.entity.TreinoPlanejado;
 import br.com.menthoros.backend.entity.TreinoRealizado;
+import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
 import br.com.menthoros.backend.repository.TreinoPlanejadoRepository;
 import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
 import br.com.menthoros.backend.services.ActivityTypeCompatibilityMatrix;
@@ -58,10 +59,14 @@ public class CandidateSelector {
                 })
                 .toList();
 
-        return descartarOcupados(realizado, doTenant);
+        return descartarOcupados(realizado, doTenant).stream()
+                .filter(c -> c.getStatusTreino() != TreinoExecucaoStatus.PARCIAL)
+                .toList();
     }
 
     // Critério é o vínculo, não status_treino: o status é efeito colateral do vínculo e pode divergir dele.
+    // Exceção, filtrada em buscarCandidatos: o PARCIAL não tem vínculo (o parcial não cria realizado) e mesmo
+    // assim está ocupado pelo relato do atleta; casá-lo apagaria a fração (fix-athlete-partial-execution D16).
     private List<TreinoPlanejado> descartarOcupados(TreinoRealizado realizado, List<TreinoPlanejado> candidatos) {
         if (candidatos.isEmpty()) {
             return candidatos;

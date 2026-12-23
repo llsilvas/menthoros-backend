@@ -7,6 +7,7 @@ import br.com.menthoros.backend.entity.TreinoRealizado;
 import br.com.menthoros.backend.enums.ReconciliationStatus;
 import br.com.menthoros.backend.enums.StatusSincronizacao;
 import br.com.menthoros.backend.enums.TipoTreino;
+import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
 import br.com.menthoros.backend.repository.TreinoPlanejadoRepository;
 import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -94,7 +96,7 @@ class AdherenceCalculatorTest {
             assertThat(resultado).hasSize(1);
             assertThat(resultado.get(0).semanaInicio()).isEqualTo(LocalDate.of(2026, 6, 15));
             assertThat(resultado.get(0).totalPlanejado()).isEqualTo(2);
-            assertThat(resultado.get(0).totalRealizado()).isEqualTo(1);
+            assertThat(resultado.get(0).totalRealizado()).isEqualByComparingTo("1");
             assertThat(resultado.get(0).percentual()).isEqualTo(50);
         }
 
@@ -110,7 +112,7 @@ class AdherenceCalculatorTest {
 
             assertThat(resultado).hasSize(1);
             assertThat(resultado.get(0).totalPlanejado()).isEqualTo(2);
-            assertThat(resultado.get(0).totalRealizado()).isEqualTo(1);
+            assertThat(resultado.get(0).totalRealizado()).isEqualByComparingTo("1");
             assertThat(resultado.get(0).percentual()).isEqualTo(50);
         }
 
@@ -128,7 +130,7 @@ class AdherenceCalculatorTest {
             var resultado = calculator.getAderenciaSemanal(atletaId, tenantId, 8);
 
             assertThat(resultado).hasSize(1);
-            assertThat(resultado.get(0).totalRealizado()).isZero();
+            assertThat(resultado.get(0).totalRealizado()).isEqualByComparingTo("0");
             assertThat(resultado.get(0).percentual()).isZero();
         }
 
@@ -148,7 +150,7 @@ class AdherenceCalculatorTest {
             assertThat(resultado).hasSize(2);
             assertThat(resultado.get(0).semanaInicio()).isEqualTo(LocalDate.of(2026, 6, 8));
             assertThat(resultado.get(0).totalPlanejado()).isEqualTo(3);
-            assertThat(resultado.get(0).totalRealizado()).isEqualTo(2);
+            assertThat(resultado.get(0).totalRealizado()).isEqualByComparingTo("2");
             assertThat(resultado.get(0).percentual()).isEqualTo(67);
             assertThat(resultado.get(1).semanaInicio()).isEqualTo(LocalDate.of(2026, 6, 15));
             assertThat(resultado.get(1).percentual()).isEqualTo(100);
@@ -165,7 +167,46 @@ class AdherenceCalculatorTest {
 
             assertThat(resultado).hasSize(1);
             assertThat(resultado.get(0).percentual()).isZero();
-            assertThat(resultado.get(0).totalRealizado()).isZero();
+            assertThat(resultado.get(0).totalRealizado()).isEqualByComparingTo("0");
+        }
+
+        @Test
+        @DisplayName("1.17 — 1 cumprido + PARCIAL 0,5 + 2 PERDIDO → totalRealizado 1.500 e percentual 38")
+        void parcialSomaFracao() {
+            when(treinoPlanejadoRepository.findComRealizadoByAtletaAndPeriodoAteData(atletaId, tenantId, DATA_INICIO, FIM_SEMANA_ATUAL))
+                    .thenReturn(cenarioQuatroPlanejados());
+
+            var semana = calculator.getAderenciaSemanal(atletaId, tenantId, 8).get(0);
+
+            assertThat(semana.totalPlanejado()).isEqualTo(4);
+            assertThat(semana.totalRealizado()).isEqualTo(new BigDecimal("1.500"));
+            assertThat(semana.percentual()).isEqualTo(38);
+        }
+
+        @Test
+        @DisplayName("1.15 — PARCIAL com fração nula vale 0,5 e a coluna continua nula")
+        void parcialSemFracaoValeMeio() {
+            TreinoPlanejado parcial = planejadoParcial(LocalDate.of(2026, 6, 16), null);
+            when(treinoPlanejadoRepository.findComRealizadoByAtletaAndPeriodoAteData(atletaId, tenantId, DATA_INICIO, FIM_SEMANA_ATUAL))
+                    .thenReturn(List.of(parcial));
+
+            var semana = calculator.getAderenciaSemanal(atletaId, tenantId, 8).get(0);
+
+            assertThat(semana.totalRealizado()).isEqualTo(new BigDecimal("0.500"));
+            assertThat(semana.percentual()).isEqualTo(50);
+            assertThat(parcial.getFracaoExecucao()).isNull();
+        }
+
+        @Test
+        @DisplayName("1.18 — semana só com cumpridos sai em escala 3 (2.000)")
+        void semParcialEscalaTres() {
+            when(treinoPlanejadoRepository.findComRealizadoByAtletaAndPeriodoAteData(atletaId, tenantId, DATA_INICIO, FIM_SEMANA_ATUAL))
+                    .thenReturn(List.of(treinoPlanejadoComRealizado(LocalDate.of(2026, 6, 15), true),
+                            treinoPlanejadoComRealizado(LocalDate.of(2026, 6, 16), true)));
+
+            var semana = calculator.getAderenciaSemanal(atletaId, tenantId, 8).get(0);
+
+            assertThat(semana.totalRealizado()).isEqualTo(new BigDecimal("2.000"));
         }
     }
 
@@ -185,7 +226,7 @@ class AdherenceCalculatorTest {
             var resultado = calculator.getAderencia4Semanas(atletaId, tenantId);
 
             assertThat(resultado.planejado()).isZero();
-            assertThat(resultado.realizado()).isZero();
+            assertThat(resultado.realizado()).isEqualByComparingTo("0");
             assertThat(resultado.percentual()).isZero();
         }
 
@@ -201,7 +242,7 @@ class AdherenceCalculatorTest {
             var resultado = calculator.getAderencia4Semanas(atletaId, tenantId);
 
             assertThat(resultado.planejado()).isEqualTo(3);
-            assertThat(resultado.realizado()).isEqualTo(2);
+            assertThat(resultado.realizado()).isEqualByComparingTo("2");
             assertThat(resultado.percentual()).isEqualTo(67);
         }
 
@@ -216,7 +257,7 @@ class AdherenceCalculatorTest {
             var resultado = calculator.getAderencia4Semanas(atletaId, tenantId);
 
             assertThat(resultado.planejado()).isEqualTo(2);
-            assertThat(resultado.realizado()).isEqualTo(1);
+            assertThat(resultado.realizado()).isEqualByComparingTo("1");
             assertThat(resultado.percentual()).isEqualTo(50);
         }
 
@@ -233,8 +274,48 @@ class AdherenceCalculatorTest {
 
             var resultado = calculator.getAderencia4Semanas(atletaId, tenantId);
 
-            assertThat(resultado.realizado()).isZero();
+            assertThat(resultado.realizado()).isEqualByComparingTo("0");
             assertThat(resultado.percentual()).isZero();
+        }
+
+        @Test
+        @DisplayName("1.17 — 1 cumprido + PARCIAL 0,5 + 2 PERDIDO → realizado 1.500 e percentual 38")
+        void parcialSomaFracao() {
+            when(treinoPlanejadoRepository.findComRealizadoByAtletaAndPeriodoAteData(atletaId, tenantId, DATA_INICIO, FIM_SEMANA_ATUAL))
+                    .thenReturn(cenarioQuatroPlanejados());
+
+            var resultado = calculator.getAderencia4Semanas(atletaId, tenantId);
+
+            assertThat(resultado.planejado()).isEqualTo(4);
+            assertThat(resultado.realizado()).isEqualTo(new BigDecimal("1.500"));
+            assertThat(resultado.percentual()).isEqualTo(38);
+        }
+
+        @Test
+        @DisplayName("1.15 — PARCIAL com fração nula vale 0,5 e a coluna continua nula")
+        void parcialSemFracaoValeMeio() {
+            TreinoPlanejado parcial = planejadoParcial(HOJE, null);
+            when(treinoPlanejadoRepository.findComRealizadoByAtletaAndPeriodoAteData(atletaId, tenantId, DATA_INICIO, FIM_SEMANA_ATUAL))
+                    .thenReturn(List.of(parcial));
+
+            var resultado = calculator.getAderencia4Semanas(atletaId, tenantId);
+
+            assertThat(resultado.realizado()).isEqualTo(new BigDecimal("0.500"));
+            assertThat(resultado.percentual()).isEqualTo(50);
+            assertThat(parcial.getFracaoExecucao()).isNull();
+        }
+
+        @Test
+        @DisplayName("1.18 — fração 1/3 (0,333) + 1 cumprido → 1.333, sem ruído de ponto flutuante")
+        void fracaoUmTerco() {
+            when(treinoPlanejadoRepository.findComRealizadoByAtletaAndPeriodoAteData(atletaId, tenantId, DATA_INICIO, FIM_SEMANA_ATUAL))
+                    .thenReturn(List.of(treinoPlanejadoComRealizado(HOJE, true),
+                            planejadoParcial(HOJE.minusDays(1), new BigDecimal("0.333"))));
+
+            var resultado = calculator.getAderencia4Semanas(atletaId, tenantId);
+
+            assertThat(resultado.realizado()).isEqualTo(new BigDecimal("1.333"));
+            assertThat(resultado.percentual()).isEqualTo(67);
         }
     }
 
@@ -439,6 +520,38 @@ class AdherenceCalculatorTest {
             assertThat(resultado.faltas()).isEqualTo(1);
             assertThat(resultado.pendentes()).isZero();
         }
+
+        @Test
+        @DisplayName("1.20 — 2 cumpridos + PARCIAL 0,5 + 1 falta → cumpridos 2.5 e aderência 2,5/3,5 sem arredondar")
+        void parcialSomaFracaoSemArredondar() {
+            stubJanela(List.of(
+                    vinculadoCumprido(planejadoDevido(INICIO_JANELA)),
+                    vinculadoCumprido(planejadoDevido(INICIO_JANELA.plusDays(1))),
+                    planejadoParcial(INICIO_JANELA.plusDays(2), new BigDecimal("0.500")),
+                    planejadoDevido(INICIO_JANELA.plusDays(3))), List.of());
+
+            var resultado = calculator.calcularAderenciaJanelaFechada(atletaId, tenantId, HOJE_JANELA);
+
+            assertThat(resultado.cumpridos()).isEqualTo(2.5);
+            assertThat(resultado.faltas()).isEqualTo(1);
+            assertThat(resultado.pendentes()).isZero();
+            assertThat(resultado.aderencia()).isEqualTo(2.5 / 3.5);
+        }
+
+        @Test
+        @DisplayName("1.15 — PARCIAL sem fração e sem vinculado vale 0,5, não cai em falta nem pendência")
+        void parcialSemFracaoValeMeio() {
+            TreinoPlanejado parcial = planejadoParcial(INICIO_JANELA, null);
+            stubJanela(List.of(parcial), List.of(avulso(INICIO_JANELA, null, null)));
+
+            var resultado = calculator.calcularAderenciaJanelaFechada(atletaId, tenantId, HOJE_JANELA);
+
+            assertThat(resultado.cumpridos()).isEqualTo(0.5);
+            assertThat(resultado.faltas()).isZero();
+            assertThat(resultado.pendentes()).isZero();
+            assertThat(resultado.aderencia()).isEqualTo(1.0);
+            assertThat(parcial.getFracaoExecucao()).isNull();
+        }
     }
 
     @Nested
@@ -529,6 +642,29 @@ class AdherenceCalculatorTest {
         realizado.setStatusSincronizacao(StatusSincronizacao.CANCELADO);
         planejado.setTreinoRealizado(realizado);
         return planejado;
+    }
+
+    /** PARCIAL declarado pelo atleta: só o planejado, sem realizado (D11). */
+    private TreinoPlanejado planejadoParcial(LocalDate data, BigDecimal fracao) {
+        TreinoPlanejado p = planejadoDevido(data);
+        p.setStatusTreino(TreinoExecucaoStatus.PARCIAL);
+        p.setFracaoExecucao(fracao);
+        return p;
+    }
+
+    private TreinoPlanejado planejadoPerdido(LocalDate data) {
+        TreinoPlanejado p = planejadoDevido(data);
+        p.setStatusTreino(TreinoExecucaoStatus.PERDIDO);
+        return p;
+    }
+
+    /** Cenário das tasks 1.17/1.18: 1 cumprido, 1 PARCIAL 0,5 e 2 PERDIDO na mesma semana. */
+    private List<TreinoPlanejado> cenarioQuatroPlanejados() {
+        return List.of(
+                treinoPlanejadoComRealizado(LocalDate.of(2026, 6, 15), true),
+                planejadoParcial(LocalDate.of(2026, 6, 16), new BigDecimal("0.500")),
+                planejadoPerdido(LocalDate.of(2026, 6, 17)),
+                planejadoPerdido(LocalDate.of(2026, 6, 18)));
     }
 
     private TreinoRealizado avulso(LocalDate data, ReconciliationStatus status, String reconciledBy) {

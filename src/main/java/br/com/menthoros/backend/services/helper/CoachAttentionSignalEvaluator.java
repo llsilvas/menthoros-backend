@@ -134,17 +134,22 @@ public class CoachAttentionSignalEvaluator {
                 List.copyOf(evidencias), rationale, List.copyOf(sourceRules)));
     }
 
-    /** Aderência via treinos perdidos/parciais na janela. ≥3 → ALTA; 1-2 → MEDIA; 0 → sem sinal. */
-    public Optional<SinalAtencao> avaliarAderencia(long perdidosNaJanela) {
+    /**
+     * Aderência via treinos perdidos na janela. ≥3 → ALTA; 1-2 → MEDIA; 0 → sem sinal. PARCIAL só
+     * aparece na razão e na evidência: não dispara nem gradua o sinal (fix-athlete-partial-execution, D8/D19).
+     */
+    public Optional<SinalAtencao> avaliarAderencia(long perdidosNaJanela, long parciaisNaJanela) {
         if (perdidosNaJanela <= 0) {
             return Optional.empty();
         }
         Severidade severidade = perdidosNaJanela >= 3 ? Severidade.ALTA : Severidade.MEDIA;
-        String rationale = perdidosNaJanela + " treino(s) não cumprido(s) nos últimos 14 dias (PERDIDO ou PARCIAL).";
+        String rationale = perdidosNaJanela + " treino(s) perdido(s) nos últimos 14 dias"
+                + (parciaisNaJanela > 0 ? "; " + parciaisNaJanela + " parcial(is), fora da contagem" : "") + ".";
         return Optional.of(new SinalAtencao(MotivoAtencao.ADERENCIA, severidade,
-                List.of(new Evidencia("Treinos não cumpridos (14d)", Long.toString(perdidosNaJanela))),
+                List.of(new Evidencia("Treinos perdidos (14d)", Long.toString(perdidosNaJanela)),
+                        new Evidencia("Treinos parciais (14d)", Long.toString(parciaisNaJanela))),
                 rationale,
-                List.of(SOURCE_ADERENCIA, "TreinoExecucaoStatus.PERDIDO|PARCIAL")));
+                List.of(SOURCE_ADERENCIA, "TreinoExecucaoStatus.PERDIDO")));
     }
 
     /** Inatividade via dias desde a última atividade. ≥14 → ALTA; 7-13 → MEDIA; <7 ou nulo → sem sinal. */
