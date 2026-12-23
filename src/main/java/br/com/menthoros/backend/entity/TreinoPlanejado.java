@@ -78,6 +78,10 @@ public class TreinoPlanejado extends TreinoBase{
     @Column(name = "pulado_em")
     private LocalDateTime puladoEm;
 
+    // Fração declarada pelo atleta no PARCIAL (fix-athlete-partial-execution, D10); nula fora de PARCIAL.
+    @Column(name = "fracao_execucao", precision = 4, scale = 3)
+    private BigDecimal fracaoExecucao;
+
     // Marca da edição depois da aprovação (coach-editar-treino-aprovado, D3); nula = nunca editado.
     @Column(name = "edited_after_approval_at")
     private Instant editedAfterApprovalAt;
