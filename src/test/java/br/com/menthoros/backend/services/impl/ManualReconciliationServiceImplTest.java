@@ -111,6 +111,24 @@ class ManualReconciliationServiceImplTest {
         }
 
         @Test
+        @DisplayName("D16: promoção de PARCIAL sem fração diz que valia 0,5 na auditoria, sem \"null\"")
+        void promocaoDeParcialSemFracao() {
+            UUID treinoPlanejadoId = UUID.randomUUID();
+            TreinoPlanejado planejado = new TreinoPlanejado();
+            planejado.setId(treinoPlanejadoId);
+            planejado.setAtleta(atleta);
+            planejado.setStatusTreino(br.com.menthoros.backend.enums.TreinoExecucaoStatus.PARCIAL);
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoPlanejadoId, tenantId)).thenReturn(Optional.of(planejado));
+
+            service.linkManually(treinoRealizadoId, treinoPlanejadoId, tenantId, "coach-1");
+
+            org.mockito.ArgumentCaptor<br.com.menthoros.backend.entity.TreinoReconciliacao> evento =
+                    org.mockito.ArgumentCaptor.forClass(br.com.menthoros.backend.entity.TreinoReconciliacao.class);
+            verify(treinoReconciliacaoRepository).save(evento.capture());
+            assertThat(evento.getValue().getReasonText()).contains("sem fração (vale 0,5)").doesNotContain("null");
+        }
+
+        @Test
         @DisplayName("prova-no-plano-semanal (Codex, achado do DoR): planejado de outro tenant não é encontrado")
         void planejadoDeOutroTenantNaoEncontrado() {
             UUID treinoPlanejadoId = UUID.randomUUID();

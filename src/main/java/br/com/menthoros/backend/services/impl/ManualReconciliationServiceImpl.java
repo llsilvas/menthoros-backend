@@ -258,7 +258,7 @@ public class ManualReconciliationServiceImpl implements ManualReconciliationServ
 
     private static String textoPromocaoDoParcial(BigDecimal fracaoAnterior) {
         return "Vínculo manual executado pelo treinador; promove PARCIAL (fracao_execucao anterior "
-                + fracaoAnterior + ")";
+                + (fracaoAnterior != null ? fracaoAnterior : "sem fração (vale 0,5)") + ")";
     }
 
     private TreinoRealizado registrarVinculo(
