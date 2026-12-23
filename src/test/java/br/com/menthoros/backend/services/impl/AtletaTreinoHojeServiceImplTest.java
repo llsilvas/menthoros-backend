@@ -10,6 +10,7 @@ import br.com.menthoros.backend.dto.input.ExecucaoParcialInputDto;
 import br.com.menthoros.backend.enums.MotivoPulo;
 import br.com.menthoros.backend.enums.TipoTreino;
 import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
+import br.com.menthoros.backend.exception.DomainConflictException;
 import br.com.menthoros.backend.exception.DomainNotFoundException;
 import br.com.menthoros.backend.exception.DomainRuleViolationException;
 import br.com.menthoros.backend.multitenancy.TenantContext;
@@ -18,6 +19,7 @@ import br.com.menthoros.backend.repository.TreinoPlanejadoRepository;
 import br.com.menthoros.backend.dto.MatchingScoreResult;
 import br.com.menthoros.backend.enums.ReconciliationStatus;
 import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
+import br.com.menthoros.backend.security.AuthenticatedPrincipalResolver;
 import br.com.menthoros.backend.services.ActivityTypeCompatibilityMatrix;
 import br.com.menthoros.backend.services.ManualReconciliationService;
 import br.com.menthoros.backend.services.MatchingScoreCalculator;
@@ -55,6 +57,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -68,6 +73,7 @@ class AtletaTreinoHojeServiceImplTest {
     /** 03:50Z do dia 27 = 23:50 do dia 26 em Manaus — "hoje" do atleta é 26. */
     private static final Instant MADRUGADA_UTC = Instant.parse("2026-08-27T03:50:00Z");
     private static final LocalDate HOJE_DO_ATLETA = LocalDate.of(2026, 8, 26);
+    private static final String SUB_ATLETA = "sub-do-jwt-do-atleta";
 
     @Mock private AtletaRepository atletaRepository;
     @Mock private TreinoPlanejadoRepository treinoPlanejadoRepository;
@@ -77,6 +83,7 @@ class AtletaTreinoHojeServiceImplTest {
     @Mock private ManualReconciliationService manualReconciliationService;
     @Mock private MatchingScoreCalculator matchingScoreCalculator;
     @Mock private ActivityTypeCompatibilityMatrix activityTypeCompatibilityMatrix;
+    @Mock private AuthenticatedPrincipalResolver principalResolver;
 
     private AtletaTreinoHojeServiceImpl service;
     private SimpleMeterRegistry meterRegistry;
@@ -97,7 +104,8 @@ class AtletaTreinoHojeServiceImplTest {
                 new AtletaHojeResolver(clock),
                 new EtapaAlvoResolver(new IntervalsIcuFcAlvoResolver(new ZonaTreinoService())),
                 meterRegistry, treinoService, entityManager, treinoRealizadoRepository,
-                manualReconciliationService, matchingScoreCalculator, activityTypeCompatibilityMatrix);
+                manualReconciliationService, matchingScoreCalculator, activityTypeCompatibilityMatrix,
+                principalResolver);
     }
 
     @AfterEach
@@ -207,10 +215,7 @@ class AtletaTreinoHojeServiceImplTest {
         @Test
         @DisplayName("marca PERDIDO com motivo e carimbo, sem criar realizado")
         void pulaComMotivo() {
-            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
-            TreinoPlanejado tp = planejado(HOJE_DO_ATLETA);
-            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
-                    .thenReturn(List.of(tp));
+            TreinoPlanejado tp = hojeVisivel();
             when(treinoPlanejadoRepository.save(tp)).thenReturn(tp);
 
             TreinoHojeDto dto = service.pularHoje(atletaId, MotivoPulo.SEM_TEMPO);
@@ -228,10 +233,7 @@ class AtletaTreinoHojeServiceImplTest {
         @Test
         @DisplayName("motivo é opcional")
         void pulaSemMotivo() {
-            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
-            TreinoPlanejado tp = planejado(HOJE_DO_ATLETA);
-            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
-                    .thenReturn(List.of(tp));
+            TreinoPlanejado tp = hojeVisivel();
             when(treinoPlanejadoRepository.save(tp)).thenReturn(tp);
 
             TreinoHojeDto dto = service.pularHoje(atletaId, null);
@@ -257,15 +259,31 @@ class AtletaTreinoHojeServiceImplTest {
         @Test
         @DisplayName("treino já REALIZADO não pode ser pulado (422), nada muda")
         void jaRealizado() {
-            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
-            TreinoPlanejado tp = planejado(HOJE_DO_ATLETA);
+            TreinoPlanejado tp = hojeVisivel();
             tp.setStatusTreino(TreinoExecucaoStatus.REALIZADO);
-            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
-                    .thenReturn(List.of(tp));
 
             assertThatThrownBy(() -> service.pularHoje(atletaId, MotivoPulo.DOR))
                     .isInstanceOf(DomainRuleViolationException.class);
             assertThat(tp.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.REALIZADO);
+            assertThat(tp.getMotivoPulo()).isNull();
+            verify(treinoPlanejadoRepository, never()).save(any());
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = TreinoExecucaoStatus.class, names = {"PARCIAL", "REALIZADO"})
+        @DisplayName("D18: trava e relê antes de avaliar; o estado commitado por outro escritor vale (422), nada muda")
+        void travaAntesDeAvaliar(TreinoExecucaoStatus commitado) {
+            TreinoPlanejado tp = hojeVisivel();
+            doAnswer(inv -> {
+                tp.setStatusTreino(commitado);
+                return null;
+            }).when(entityManager).refresh(tp);
+
+            assertThatThrownBy(() -> service.pularHoje(atletaId, MotivoPulo.DOR))
+                    .isInstanceOf(DomainRuleViolationException.class);
+            InOrder ordem = inOrder(treinoPlanejadoRepository, entityManager);
+            ordem.verify(treinoPlanejadoRepository).lockRow(tp.getId(), tenantId);
+            ordem.verify(entityManager).refresh(tp);
             assertThat(tp.getMotivoPulo()).isNull();
             verify(treinoPlanejadoRepository, never()).save(any());
         }
@@ -378,6 +396,16 @@ class AtletaTreinoHojeServiceImplTest {
         }
 
         @Test
+        @DisplayName("D18: planejado sumiu entre a leitura e a trava → 409, sem refresh nem escrita")
+        void linhaSumiu() {
+            TreinoPlanejado tp = hojeVisivel();
+            when(treinoPlanejadoRepository.lockRow(tp.getId(), tenantId)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.concluirHoje(atletaId)).isInstanceOf(DomainConflictException.class);
+            verifyNoInteractions(treinoService, entityManager);
+        }
+
+        @Test
         @DisplayName("atleta fora do tenant → 404 antes de qualquer leitura")
         void tenant() {
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
@@ -405,11 +433,51 @@ class AtletaTreinoHojeServiceImplTest {
 
             assertThat(dto.treinoRealizadoId()).isEqualTo(avulso.getId());
             verify(treinoService, never()).registrarConclusaoDoPlanejado(any(), any(), any());
-            InOrder ordem = inOrder(treinoService, manualReconciliationService);
+            InOrder ordem = inOrder(treinoPlanejadoRepository, treinoRealizadoRepository, entityManager,
+                    treinoService, manualReconciliationService);
+            ordem.verify(treinoPlanejadoRepository).lockRow(tp.getId(), tenantId);
+            ordem.verify(treinoRealizadoRepository).lockRow(avulso.getId(), tenantId);
+            ordem.verify(entityManager).refresh(avulso);
             ordem.verify(treinoService).vincularPlanejado(tp, avulso);
             ordem.verify(manualReconciliationService)
-                    .registrarVinculoPorConclusao(avulso.getId(), tp.getId(), tenantId, atletaId.toString());
+                    .registrarVinculoPorConclusao(avulso.getId(), tp.getId(), tenantId, SUB_ATLETA);
             verifyNoInteractions(matchingScoreCalculator);
+        }
+
+        @Test
+        @DisplayName("D22: avulso vinculado por outro escritor antes da trava → cria o realizado do prescrito")
+        void avulsoVinculadoNaCorrida() {
+            TreinoPlanejado tp = hojeVisivel();
+            TreinoRealizado avulso = avulso(ReconciliationStatus.AMBIGUO, "SYSTEM", LocalDateTime.of(2026, 8, 26, 7, 0));
+            avulsosDoDia(avulso);
+            when(activityTypeCompatibilityMatrix.isCompatible(any(), any())).thenReturn(true);
+            // lenient: o refresh também é chamado no planejado, com outro argumento.
+            lenient().doAnswer(inv -> {
+                avulso.setTreinoPlanejado(planejado(HOJE_DO_ATLETA.minusDays(1)));
+                return null;
+            }).when(entityManager).refresh(avulso);
+
+            service.concluirHoje(atletaId);
+
+            verify(treinoService).registrarConclusaoDoPlanejado(atleta, tp, HOJE_DO_ATLETA);
+            verify(treinoService, never()).vincularPlanejado(any(), any());
+            verifyNoInteractions(manualReconciliationService);
+        }
+
+        @Test
+        @DisplayName("D22: avulso apagado antes da trava → cria o realizado do prescrito, sem refresh do avulso")
+        void avulsoSumiuNaCorrida() {
+            TreinoPlanejado tp = hojeVisivel();
+            TreinoRealizado avulso = avulso(ReconciliationStatus.AMBIGUO, "SYSTEM", LocalDateTime.of(2026, 8, 26, 7, 0));
+            avulsosDoDia(avulso);
+            when(activityTypeCompatibilityMatrix.isCompatible(any(), any())).thenReturn(true);
+            when(treinoRealizadoRepository.lockRow(avulso.getId(), tenantId)).thenReturn(Optional.empty());
+
+            service.concluirHoje(atletaId);
+
+            verify(treinoService).registrarConclusaoDoPlanejado(atleta, tp, HOJE_DO_ATLETA);
+            verify(entityManager, never()).refresh(avulso);
+            verifyNoInteractions(manualReconciliationService);
         }
 
         @Test
@@ -512,6 +580,10 @@ class AtletaTreinoHojeServiceImplTest {
 
         private void avulsosDoDia(TreinoRealizado... avulsos) {
             when(treinoRealizadoRepository.findAvulsosDoDia(atletaId, tenantId, HOJE_DO_ATLETA)).thenReturn(List.of(avulsos));
+            // lenient: os casos sem elegível não chegam à trava do avulso nem ao ator.
+            lenient().when(treinoRealizadoRepository.lockRow(any(), eq(tenantId)))
+                    .thenAnswer(inv -> Optional.of(inv.<UUID>getArgument(0)));
+            lenient().when(principalResolver.getCurrentSubject()).thenReturn(SUB_ATLETA);
         }
 
         private TreinoRealizado avulso(ReconciliationStatus status, String reconciledBy, LocalDateTime criadoEm) {
@@ -707,6 +779,7 @@ class AtletaTreinoHojeServiceImplTest {
         TreinoPlanejado tp = planejado(HOJE_DO_ATLETA);
         when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE_DO_ATLETA, HOJE_DO_ATLETA))
                 .thenReturn(List.of(tp));
+        when(treinoPlanejadoRepository.lockRow(tp.getId(), tenantId)).thenReturn(Optional.of(tp.getId()));
         return tp;
     }
 

@@ -2,6 +2,8 @@ package br.com.menthoros.backend.controller;
 
 import br.com.menthoros.backend.AbstractIntegrationTest;
 import br.com.menthoros.backend.dto.input.ExecucaoParcialInputDto;
+import br.com.menthoros.backend.enums.MotivoPulo;
+import br.com.menthoros.backend.exception.DomainRuleViolationException;
 import br.com.menthoros.backend.dto.output.CoachAttentionItemOutputDto;
 import br.com.menthoros.backend.enums.MotivoAtencao;
 import br.com.menthoros.backend.services.CoachAttentionQueueService;
@@ -354,7 +356,7 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
                 assertThat(r.getId()).isEqualTo(avulso.getId());
                 assertThat(r.getTreinoPlanejadoId()).isEqualTo(treinoId);
                 assertThat(r.getReconciliationStatus()).isEqualTo(ReconciliationStatus.VINCULADO_MANUAL);
-                assertThat(r.getReconciledBy()).isEqualTo(atleta.getId().toString());
+                assertThat(r.getReconciledBy()).isEqualTo(subAtleta.toString());
                 assertThat(r.getDuracaoMin()).isEqualTo(Duration.ofMinutes(52));
                 assertThat(r.getDistanciaKm()).isEqualByComparingTo("10.200");
             });
@@ -362,7 +364,7 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
                     SELECT count(*) FROM tb_treino_reconciliacao
                     WHERE treino_realizado_id = ? AND reason_code = 'ATLETA_CONCLUIU'
                       AND action_type = 'VINCULAR_MANUALMENTE' AND actor_id = ?
-                    """, Integer.class, avulso.getId(), atleta.getId().toString())).isEqualTo(1);
+                    """, Integer.class, avulso.getId(), subAtleta.toString())).isEqualTo(1);
 
             enviarCincoSinais(avulso.getId());
             assertCincoSinais(avulso.getId());
@@ -673,6 +675,42 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
                 .satisfies(r -> assertThat(r.getTreinoPlanejadoId()).isEqualTo(treinoId));
         assertThat(treinoPlanejadoRepository.findById(treinoId).orElseThrow().getVersao()).isEqualTo(versaoAntes + 1);
         assertThat(eventos.commitados(r1.treinoRealizadoId())).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"concluir", "parcial"})
+    @DisplayName("D18/D17: pulo concorrente espera a trava, vê o estado novo e responde 422 sem sobrescrever")
+    void puloConcorrente(String primeiroEscritor) throws Exception {
+        UUID treinoId = salvarTreinoHoje(PlanoReviewStatus.APROVADO, null, false);
+        TransactionTemplate tx = new TransactionTemplate(txManager);
+        CountDownLatch primeiraEscreveu = new CountDownLatch(1);
+        CountDownLatch liberarCommit = new CountDownLatch(1);
+
+        CompletableFuture<TreinoHojeDto> primeira = CompletableFuture.supplyAsync(() -> comTenant(() ->
+                tx.execute(s -> {
+                    TreinoHojeDto dto = "concluir".equals(primeiroEscritor)
+                            ? treinoHojeService.concluirHoje(atleta.getId())
+                            : treinoHojeService.declararParcialHoje(atleta.getId(), new ExecucaoParcialInputDto(null, 20));
+                    primeiraEscreveu.countDown();
+                    await(liberarCommit);
+                    return dto;
+                })));
+        assertThat(primeiraEscreveu.await(15, TimeUnit.SECONDS)).isTrue();
+
+        CompletableFuture<TreinoHojeDto> pulo = CompletableFuture.supplyAsync(() ->
+                comTenant(() -> treinoHojeService.pularHoje(atleta.getId(), MotivoPulo.SEM_TEMPO)));
+        Thread.sleep(500);
+        assertThat(pulo).as("o pulo espera a trava do primeiro escritor").isNotDone();
+
+        liberarCommit.countDown();
+        primeira.get(15, TimeUnit.SECONDS);
+        assertThatThrownBy(() -> pulo.get(15, TimeUnit.SECONDS))
+                .hasCauseInstanceOf(DomainRuleViolationException.class);
+
+        TreinoPlanejado tp = treinoPlanejadoRepository.findById(treinoId).orElseThrow();
+        assertThat(tp.getStatusTreino()).isEqualTo("concluir".equals(primeiroEscritor)
+                ? TreinoExecucaoStatus.REALIZADO : TreinoExecucaoStatus.PARCIAL);
+        assertThat(tp.getMotivoPulo()).isNull();
     }
 
     @Test

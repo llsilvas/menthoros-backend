@@ -8,12 +8,14 @@ import br.com.menthoros.backend.entity.TreinoRealizado;
 import br.com.menthoros.backend.enums.ReconciliationStatus;
 import br.com.menthoros.backend.enums.MotivoPulo;
 import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
+import br.com.menthoros.backend.exception.DomainConflictException;
 import br.com.menthoros.backend.exception.DomainNotFoundException;
 import br.com.menthoros.backend.exception.DomainRuleViolationException;
 import br.com.menthoros.backend.multitenancy.TenantContext;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.TreinoPlanejadoRepository;
 import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
+import br.com.menthoros.backend.security.AuthenticatedPrincipalResolver;
 import br.com.menthoros.backend.services.AtletaTreinoHojeService;
 import br.com.menthoros.backend.services.ActivityTypeCompatibilityMatrix;
 import br.com.menthoros.backend.services.ManualReconciliationService;
@@ -61,6 +63,7 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
     private final ManualReconciliationService manualReconciliationService;
     private final MatchingScoreCalculator matchingScoreCalculator;
     private final ActivityTypeCompatibilityMatrix activityTypeCompatibilityMatrix;
+    private final AuthenticatedPrincipalResolver principalResolver;
 
     /**
      * Idempotent: YES — leitura. Side Effects: NONE. Tenant-aware: YES.
@@ -84,8 +87,7 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
         Atleta atleta = validarAtletaNoTenant(atletaId);
         LocalDate hoje = hojeResolver.hojeDe(atleta);
 
-        TreinoPlanejado tp = planejadoDeHoje(atletaId, hoje)
-                .orElseThrow(() -> new DomainRuleViolationException("Não há treino planejado para hoje"));
+        TreinoPlanejado tp = travarPlanejadoDeHoje(atletaId, hoje);
         if (tp.getStatusTreino() == TreinoExecucaoStatus.REALIZADO
                 || tp.getStatusTreino() == TreinoExecucaoStatus.CONCLUIDO) {
             throw new DomainRuleViolationException("O treino de hoje já foi realizado");
@@ -120,26 +122,23 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
         LocalDate hoje = hojeResolver.hojeDe(atleta);
         TreinoPlanejado tp = travarPlanejadoDeHoje(atletaId, hoje);
 
-        switch (tp.getStatusTreino()) {
-            case PARCIAL -> throw new DomainRuleViolationException("Execução parcial já declarada");
-            case PERDIDO -> throw new DomainRuleViolationException("Treino marcado como não feito");
-            case REALIZADO, CONCLUIDO -> {
-                if (tp.getTreinoRealizado() == null) {
-                    throw new DomainRuleViolationException("Treino já realizado");
-                }
-                log.info("Conclusão repetida, devolvendo o vínculo existente: planejadoId={}, realizadoId={}",
-                        tp.getId(), tp.getTreinoRealizado().getId());
-                return toDto(tp, atleta, hoje);
-            }
-            default -> { }
+        if (tp.getStatusTreino() == TreinoExecucaoStatus.PARCIAL) {
+            throw new DomainRuleViolationException("Execução parcial já declarada");
         }
+        if (tp.getTreinoRealizado() != null && (tp.getStatusTreino() == TreinoExecucaoStatus.REALIZADO
+                || tp.getStatusTreino() == TreinoExecucaoStatus.CONCLUIDO)) {
+            log.info("Conclusão repetida, devolvendo o vínculo existente: planejadoId={}, realizadoId={}",
+                    tp.getId(), tp.getTreinoRealizado().getId());
+            return toDto(tp, atleta, hoje);
+        }
+        rejeitarSeEncerrado(tp);
 
-        Optional<TreinoRealizado> avulso = avulsoElegivel(atleta, tp, hoje);
+        Optional<TreinoRealizado> avulso = avulsoElegivel(atleta, tp, hoje).filter(this::travarAvulsoAindaLivre);
         if (avulso.isPresent()) {
             // R5/D22: a atividade do relógio vale mais que o prescrito; vincular evita dobrar o volume do dia.
             treinoService.vincularPlanejado(tp, avulso.get());
-            manualReconciliationService.registrarVinculoPorConclusao(
-                    avulso.get().getId(), tp.getId(), TenantContext.getRequiredTenantId(), atletaId.toString());
+            manualReconciliationService.registrarVinculoPorConclusao(avulso.get().getId(), tp.getId(),
+                    TenantContext.getRequiredTenantId(), principalResolver.getCurrentSubject());
             log.info("Treino de hoje concluído com o avulso do dia: planejadoId={}, realizadoId={}, atletaId={}",
                     tp.getId(), avulso.get().getId(), atletaId);
         } else {
@@ -172,6 +171,18 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
     }
 
     /**
+     * Trava o avulso escolhido e relê (D22 sob o D18): entre a consulta e o vínculo outro escritor
+     * pode tê-lo vinculado ou apagado; nesse caso o "Concluí" segue como se não houvesse avulso.
+     */
+    private boolean travarAvulsoAindaLivre(TreinoRealizado avulso) {
+        if (treinoRealizadoRepository.lockRow(avulso.getId(), TenantContext.getRequiredTenantId()).isEmpty()) {
+            return false;
+        }
+        entityManager.refresh(avulso);
+        return avulso.getTreinoPlanejado() == null;
+    }
+
+    /**
      * Idempotent: YES — a mesma fração no mesmo planejado não regrava. Side Effects: UPDATE em
      * tb_treino_planejado (status e fração); não cria realizado (D11). Tenant-aware: YES.
      */
@@ -182,11 +193,7 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
         LocalDate hoje = hojeResolver.hojeDe(atleta);
         TreinoPlanejado tp = travarPlanejadoDeHoje(atletaId, hoje);
 
-        switch (tp.getStatusTreino()) {
-            case PERDIDO -> throw new DomainRuleViolationException("Treino marcado como não feito");
-            case REALIZADO, CONCLUIDO -> throw new DomainRuleViolationException("Treino já realizado");
-            default -> { }
-        }
+        rejeitarSeEncerrado(tp);
 
         BigDecimal fracao = calcularFracao(tp, input);
         if (tp.getStatusTreino() == TreinoExecucaoStatus.PARCIAL) {
@@ -203,6 +210,14 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
         TreinoPlanejado salvo = treinoPlanejadoRepository.save(tp);
         log.info("Parcial declarado: planejadoId={}, atletaId={}, fracao={}", salvo.getId(), atletaId, fracao);
         return toDto(salvo, atleta, hoje);
+    }
+
+    private static void rejeitarSeEncerrado(TreinoPlanejado tp) {
+        switch (tp.getStatusTreino()) {
+            case PERDIDO -> throw new DomainRuleViolationException("Treino marcado como não feito");
+            case REALIZADO, CONCLUIDO -> throw new DomainRuleViolationException("Treino já realizado");
+            default -> { }
+        }
     }
 
     /** Fração da Q1: etapas concluídas ÷ etapas; sem etapas, duração feita ÷ prescrita; prescrito zero → nula. */
@@ -240,7 +255,10 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
     private TreinoPlanejado travarPlanejadoDeHoje(UUID atletaId, LocalDate hoje) {
         TreinoPlanejado tp = planejadoDeHoje(atletaId, hoje)
                 .orElseThrow(() -> new DomainRuleViolationException("Não há treino planejado para hoje"));
-        treinoPlanejadoRepository.lockRow(tp.getId(), TenantContext.getRequiredTenantId());
+        if (treinoPlanejadoRepository.lockRow(tp.getId(), TenantContext.getRequiredTenantId()).isEmpty()) {
+            // Apagado entre a leitura e a trava: é concorrência (D17), não 500 do refresh.
+            throw new DomainConflictException("O treino de hoje mudou; recarregue e tente de novo");
+        }
         entityManager.refresh(tp);
         return tp;
     }

@@ -136,6 +136,17 @@ public interface TreinoRealizadoRepository extends PagingAndSortingRepository<Tr
             @Param("atletaId") UUID atletaId, @Param("tenantId") UUID tenantId, @Param("data") LocalDate data);
 
     /**
+     * Só trava a linha do realizado ({@code FOR NO KEY UPDATE}), sem carregar nada, para o "Concluí"
+     * reconferir o vínculo do avulso escolhido depois de {@code EntityManager.refresh}
+     * (fix-athlete-partial-execution, D22 sob o lock do D18; mesmo padrão de
+     * {@code TreinoPlanejadoRepository.lockRow}). Sem {@code @Transactional}: só trava dentro de uma
+     * transação do chamador. Tenant-aware: YES.
+     */
+    @Query(value = "select id from tb_treino_realizado where id = :id and tenant_id = :tenantId for no key update",
+            nativeQuery = true)
+    Optional<UUID> lockRow(@Param("id") UUID id, @Param("tenantId") UUID tenantId);
+
+    /**
      * Treino que conta na carga do dia (D8): {@code CANCELADO} nunca conta; {@code NULL} conta
      * — é o estado normal dos caminhos FIT e manual, que não escrevem
      * {@code statusSincronizacao}. Em SQL/JPQL {@code <> CANCELADO} sozinho excluiria o NULL, por
