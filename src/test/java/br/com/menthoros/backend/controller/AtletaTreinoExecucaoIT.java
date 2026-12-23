@@ -1,6 +1,16 @@
 package br.com.menthoros.backend.controller;
 
 import br.com.menthoros.backend.AbstractIntegrationTest;
+import br.com.menthoros.backend.dto.input.ExecucaoParcialInputDto;
+import br.com.menthoros.backend.dto.output.CoachAttentionItemOutputDto;
+import br.com.menthoros.backend.enums.MotivoAtencao;
+import br.com.menthoros.backend.services.CoachAttentionQueueService;
+import br.com.menthoros.backend.services.ManualReconciliationService;
+import br.com.menthoros.backend.services.TreinoService;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.dao.OptimisticLockingFailureException;
 import br.com.menthoros.backend.dto.output.TreinoHojeDto;
 import br.com.menthoros.backend.entity.Assessoria;
 import br.com.menthoros.backend.entity.Atleta;
@@ -66,9 +76,11 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -85,6 +97,9 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
 
     private static final String CONCLUIR = "/api/v1/atletas/me/treinos/hoje/concluir";
     private static final String PARCIAL = "/api/v1/atletas/me/treinos/hoje/parcial";
+    private static final String PULAR = "/api/v1/atletas/me/treinos/hoje/pular";
+    private static final String MARCAR_REALIZADO = "/api/v1/treinos/{id}/marcar-realizado";
+    private static final String MARCAR_PERDIDO = "/api/v1/treinos/{id}/marcar-perdido";
 
     @Autowired private JdbcTemplate jdbc;
     @Autowired private MockMvc mockMvc;
@@ -100,10 +115,14 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
     @Autowired private PlatformTransactionManager txManager;
     @MockitoSpyBean private ProvaResultadoSyncer provaResultadoSyncer;
     @Autowired private EventosRegistrados eventos;
+    @Autowired private TreinoService treinoService;
+    @Autowired private ManualReconciliationService manualReconciliationService;
+    @Autowired private CoachAttentionQueueService coachAttentionQueueService;
 
     private UUID tenantId;
     private Atleta atleta;
     private UUID subAtleta;
+    private UUID subTecnico;
     private LocalDate hoje;
 
     @BeforeEach
@@ -136,6 +155,17 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
         novo.setUsuario(usuario);
         atleta = atletaRepository.save(novo);
         hoje = hojeResolver.hojeDe(atleta);
+
+        subTecnico = UUID.randomUUID();
+        usuarioRepository.save(Usuario.builder()
+                .id(subTecnico)
+                .keycloakId(subTecnico.toString())
+                .assessoria(assessoria)
+                .email(subTecnico + "@menthoros.test")
+                .nome("Tecnico " + subTecnico)
+                .role(UserRole.TECNICO)
+                .ativo(true)
+                .build());
     }
 
     @AfterEach
@@ -367,6 +397,229 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
         }
     }
 
+    @Nested
+    @DisplayName("N8/N9/R9: pulo, re-match e fechamento diante do PARCIAL")
+    class PuloRematchFechamento {
+
+        @Test
+        @DisplayName("1.11/N8: pular hoje um PARCIAL → 422 e o PARCIAL fica com a fração")
+        void puloRecusaParcial() throws Exception {
+            UUID treinoId = declararParcialHoje();
+
+            mockMvc.perform(post(PULAR).with(jwtAtleta()))
+                    .andExpect(status().isUnprocessableEntity());
+
+            assertParcialIntacto(treinoId);
+        }
+
+        @Test
+        @DisplayName("1.11/R9: fechamento que leu PENDENTE antes da conclusão não sobrescreve o REALIZADO")
+        void fechamentoConcorrenteNaoPerdeConclusao() {
+            UUID treinoId = salvarTreinoHoje(PlanoReviewStatus.APROVADO, null, false);
+            TransactionTemplate tx = new TransactionTemplate(txManager);
+
+            assertThatThrownBy(() -> comTenant(() -> tx.execute(s -> {
+                TreinoPlanejado lidoPeloFechamento = treinoPlanejadoRepository.findById(treinoId).orElseThrow();
+                CompletableFuture.supplyAsync(() -> comTenant(() -> treinoHojeService.concluirHoje(atleta.getId())))
+                        .join();
+                treinoService.marcarTreinosPerdidos(lidoPeloFechamento.getPlanoSemanal(), List.of(lidoPeloFechamento));
+                return null;
+            }))).isInstanceOf(OptimisticLockingFailureException.class);
+
+            assertThat(treinoPlanejadoRepository.findById(treinoId).orElseThrow().getStatusTreino())
+                    .isEqualTo(TreinoExecucaoStatus.REALIZADO);
+            assertThat(realizadosDeHoje()).singleElement()
+                    .satisfies(r -> assertThat(r.getTreinoPlanejadoId()).isEqualTo(treinoId));
+        }
+
+        @Test
+        @DisplayName("1.11/R9: fechamento no último dia da semana não toca o PARCIAL de hoje")
+        void fechamentoNaoTocaParcial() {
+            UUID treinoId = declararParcialHoje();
+            TransactionTemplate tx = new TransactionTemplate(txManager);
+
+            comTenant(() -> tx.execute(s -> {
+                TreinoPlanejado tp = treinoPlanejadoRepository.findById(treinoId).orElseThrow();
+                treinoService.marcarTreinosPerdidos(tp.getPlanoSemanal(), List.of(tp));
+                return null;
+            }));
+
+            assertParcialIntacto(treinoId);
+        }
+
+        @Test
+        @DisplayName("1.13/N9: registro manual na data e tipo de um PARCIAL é gravado avulso; o PARCIAL fica")
+        void registroManualNaoCasaComParcial() throws Exception {
+            UUID treinoId = declararParcialHoje();
+
+            registrarManualHoje();
+
+            assertParcialIntacto(treinoId);
+            assertThat(realizadosDeHoje()).singleElement()
+                    .satisfies(r -> assertThat(r.getTreinoPlanejadoId()).isNull());
+        }
+
+        @Test
+        @DisplayName("1.13: com o mesmo planejado em PENDENTE, o registro manual continua vinculando")
+        void registroManualCasaComPendente() throws Exception {
+            UUID treinoId = salvarTreinoHoje(PlanoReviewStatus.APROVADO, null, false);
+
+            registrarManualHoje();
+
+            assertThat(treinoPlanejadoRepository.findById(treinoId).orElseThrow().getStatusTreino())
+                    .isEqualTo(TreinoExecucaoStatus.REALIZADO);
+            assertThat(realizadosDeHoje()).singleElement()
+                    .satisfies(r -> assertThat(r.getTreinoPlanejadoId()).isEqualTo(treinoId));
+        }
+
+        private void registrarManualHoje() throws Exception {
+            mockMvc.perform(post("/api/v1/atletas/me/treinos").with(jwtAtleta())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"tipo":"CONTINUO","data":"%s","duracaoMinutos":25,"distanciaKm":5.0,
+                                     "percepcaoEsforco":6}
+                                    """.formatted(hoje)))
+                    .andExpect(status().isCreated());
+        }
+    }
+
+    @Nested
+    @DisplayName("D16: escritores manuais diante do PARCIAL")
+    @ExtendWith(OutputCaptureExtension.class)
+    class EscritoresManuais {
+
+        @Test
+        @DisplayName("1.22/N12: linkManually do treinador promove o PARCIAL; fração nula e a anterior na auditoria")
+        void linkManuallyPromove() {
+            UUID treinoId = declararParcialHoje();
+            TreinoRealizado avulso = salvarAvulso(atleta, hoje, ReconciliationStatus.NAO_PLANEJADO, "SYSTEM", null);
+
+            comTenant(() -> manualReconciliationService.linkManually(avulso.getId(), treinoId, tenantId,
+                    subTecnico.toString()));
+
+            assertPromovido(treinoId, avulso.getId());
+        }
+
+        @Test
+        @DisplayName("1.22/N12: marcar-realizado do treinador promove o PARCIAL; fração nula e a anterior na auditoria")
+        void marcarRealizadoTreinadorPromove() throws Exception {
+            UUID treinoId = declararParcialHoje();
+
+            mockMvc.perform(post(MARCAR_REALIZADO, treinoId).with(jwtTecnico())
+                            .contentType(MediaType.APPLICATION_JSON).content(marcarRealizadoCorpo()))
+                    .andExpect(status().isCreated());
+
+            assertPromovido(treinoId, realizadosDeHoje().get(0).getId());
+        }
+
+        @Test
+        @DisplayName("1.22/N12c: marcar-realizado do atleta sobre PARCIAL → 422, nenhum realizado, planejado intacto")
+        void marcarRealizadoAtletaRecusa() throws Exception {
+            UUID treinoId = declararParcialHoje();
+
+            mockMvc.perform(post(MARCAR_REALIZADO, treinoId).with(jwtAtleta())
+                            .contentType(MediaType.APPLICATION_JSON).content(marcarRealizadoCorpo()))
+                    .andExpect(status().isUnprocessableEntity());
+
+            assertParcialIntacto(treinoId);
+            assertThat(realizadosDeHoje()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("1.23/N12b: marcar-perdido do atleta sobre PARCIAL → 422 e o PARCIAL fica com a fração")
+        void marcarPerdidoAtletaRecusa() throws Exception {
+            UUID treinoId = declararParcialHoje();
+
+            mockMvc.perform(patch(MARCAR_PERDIDO, treinoId).with(jwtAtleta()))
+                    .andExpect(status().isUnprocessableEntity());
+
+            assertParcialIntacto(treinoId);
+        }
+
+        @Test
+        @DisplayName("1.23/N12b: marcar-perdido do treinador leva o PARCIAL a PERDIDO, loga a fração e a fila o conta")
+        void marcarPerdidoTreinador(CapturedOutput saida) throws Exception {
+            UUID treinoId = declararParcialHoje();
+            salvarPerdido(treinoId, hoje.minusDays(2));
+            salvarPerdido(treinoId, hoje.minusDays(3));
+            assertThat(itemAderencia()).as("2 PERDIDO + 1 PARCIAL: MEDIA, fora da fila (D19)").isEmpty();
+
+            mockMvc.perform(patch(MARCAR_PERDIDO, treinoId).with(jwtTecnico()))
+                    .andExpect(status().isNoContent());
+
+            TreinoPlanejado tp = treinoPlanejadoRepository.findById(treinoId).orElseThrow();
+            assertThat(tp.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.PERDIDO);
+            assertThat(tp.getFracaoExecucao()).isNull();
+            assertThat(saida.getOut()).contains("PARCIAL -> PERDIDO", treinoId.toString(),
+                    atleta.getId().toString(), "0.500", subTecnico.toString());
+            assertThat(itemAderencia()).singleElement().satisfies(item -> assertThat(item.evidence())
+                    .anySatisfy(e -> {
+                        assertThat(e.label()).isEqualTo("Treinos perdidos (14d)");
+                        assertThat(e.value()).isEqualTo("3");
+                    }));
+        }
+
+        @ParameterizedTest
+        @EnumSource(names = {"ATLETA", "TECNICO"})
+        @DisplayName("1.23: PENDENTE continua virando PERDIDO para atleta e treinador")
+        void pendenteViraPerdido(UserRole papel) throws Exception {
+            UUID treinoId = salvarTreinoHoje(PlanoReviewStatus.APROVADO, null, false);
+
+            mockMvc.perform(patch(MARCAR_PERDIDO, treinoId)
+                            .with(papel == UserRole.ATLETA ? jwtAtleta() : jwtTecnico()))
+                    .andExpect(status().isNoContent());
+
+            assertThat(treinoPlanejadoRepository.findById(treinoId).orElseThrow().getStatusTreino())
+                    .isEqualTo(TreinoExecucaoStatus.PERDIDO);
+        }
+
+        private void assertPromovido(UUID treinoId, UUID realizadoId) {
+            TreinoPlanejado tp = treinoPlanejadoRepository.findById(treinoId).orElseThrow();
+            assertThat(tp.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.REALIZADO);
+            assertThat(tp.getFracaoExecucao()).isNull();
+            assertThat(treinoRealizadoRepository.findById(realizadoId).orElseThrow().getTreinoPlanejadoId())
+                    .isEqualTo(treinoId);
+            assertThat(jdbc.queryForList("""
+                    SELECT reason_text FROM tb_treino_reconciliacao
+                    WHERE treino_realizado_id = ? AND action_type = 'VINCULAR_MANUALMENTE' AND actor_id = ?
+                    """, String.class, realizadoId, subTecnico.toString()))
+                    .singleElement().asString().contains("0.500");
+        }
+
+        private String marcarRealizadoCorpo() {
+            return """
+                    {"atletaId":"%s","dataTreino":"%s","diaSemana":"SEGUNDA","tipoTreino":"CONTINUO","duracaoMin":"00:40:00",
+                     "distanciaKm":8.0,"fonteDados":"MANUAL"}
+                    """.formatted(atleta.getId(), hoje);
+        }
+
+        private List<CoachAttentionItemOutputDto> itemAderencia() {
+            return comTenant(() -> coachAttentionQueueService.getSinaisParaAtleta(atleta.getId(), 10)).stream()
+                    .filter(i -> i.motivos().contains(MotivoAtencao.ADERENCIA))
+                    .toList();
+        }
+
+        private void salvarPerdido(UUID treinoDoPlano, LocalDate data) {
+            TreinoPlanejado base = new TransactionTemplate(txManager).execute(s -> {
+                TreinoPlanejado tp = treinoPlanejadoRepository.findById(treinoDoPlano).orElseThrow();
+                tp.getPlanoSemanal().getId();
+                return tp;
+            });
+            TreinoPlanejado perdido = new TreinoPlanejado();
+            perdido.setPlanoSemanal(base.getPlanoSemanal());
+            perdido.setAtleta(atleta);
+            perdido.setTenantId(tenantId);
+            perdido.setDiaSemana(DiaSemana.SEGUNDA);
+            perdido.setDataTreino(data);
+            perdido.setTipoTreino(TipoTreino.CONTINUO);
+            perdido.setDescricao("perdido");
+            perdido.setDuracaoMin(Duration.ofMinutes(40));
+            perdido.setDistanciaKm(new BigDecimal("8.000"));
+            perdido.setStatusTreino(TreinoExecucaoStatus.PERDIDO);
+            treinoPlanejadoRepository.save(perdido);
+        }
+    }
+
     @Test
     @DisplayName("1.25/1.4/N2: duas conclusões simultâneas → um realizado, um vínculo, mesmo id, uma versão, um evento")
     void concorrencia() throws Exception {
@@ -537,6 +790,25 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
         treino.setRevisaoPendente(revisaoPendente);
         plano.setTreinosPlanejados(new ArrayList<>(List.of(treino)));
         return planoSemanalRepository.save(plano).getTreinosPlanejados().get(0).getId();
+    }
+
+    private UUID declararParcialHoje() {
+        UUID treinoId = salvarTreinoHoje(PlanoReviewStatus.APROVADO, null, false);
+        comTenant(() -> treinoHojeService.declararParcialHoje(atleta.getId(), new ExecucaoParcialInputDto(null, 20)));
+        assertParcialIntacto(treinoId);
+        return treinoId;
+    }
+
+    private void assertParcialIntacto(UUID treinoId) {
+        TreinoPlanejado tp = treinoPlanejadoRepository.findById(treinoId).orElseThrow();
+        assertThat(tp.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.PARCIAL);
+        assertThat(tp.getFracaoExecucao()).isEqualByComparingTo("0.500");
+    }
+
+    private RequestPostProcessor jwtTecnico() {
+        return jwt()
+                .authorities(new SimpleGrantedAuthority("ROLE_TECNICO"))
+                .jwt(j -> j.subject(subTecnico.toString()).claim("tenant_id", tenantId.toString()));
     }
 
     private RequestPostProcessor jwtAtleta() {

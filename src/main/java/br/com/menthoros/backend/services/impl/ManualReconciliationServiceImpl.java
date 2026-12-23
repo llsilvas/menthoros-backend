@@ -17,6 +17,7 @@ import org.hibernate.Hibernate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -86,8 +87,12 @@ public class ManualReconciliationServiceImpl implements ManualReconciliationServ
             throw new IllegalArgumentException("TreinoPlanejado deve ser do mesmo atleta");
         }
 
+        boolean promoveParcial = planejado.getStatusTreino() == TreinoExecucaoStatus.PARCIAL;
+        BigDecimal fracaoAnterior = planejado.getFracaoExecucao();
+
         // Vincular via relacionamento JPA (não via campo read-only)
         planejado.setStatusTreino(TreinoExecucaoStatus.REALIZADO);
+        planejado.setFracaoExecucao(null);
         planejado.limparPulo();
         planejado.setStatusSincronizacao(StatusSincronizacao.SINCRONIZADO);
         realizado.setTreinoPlanejado(planejado);
@@ -107,7 +112,7 @@ public class ManualReconciliationServiceImpl implements ManualReconciliationServ
                 beforePlannedId,
                 treinoPlanejadoId,
                 "MANUAL_LINK",
-                "Vínculo manual executado pelo treinador",
+                promoveParcial ? textoPromocaoDoParcial(fracaoAnterior) : "Vínculo manual executado pelo treinador",
                 actorId,
                 tenantId
         );
@@ -227,6 +232,42 @@ public class ManualReconciliationServiceImpl implements ManualReconciliationServ
             UUID treinoPlanejadoId,
             UUID tenantId,
             String actorId) {
+        return registrarVinculo(treinoRealizadoId, treinoPlanejadoId, tenantId, actorId,
+                "ATLETA_CONCLUIU", "Vínculo pelo \"Concluí\" do atleta");
+    }
+
+    /**
+     * Grava no realizado criado pelo "marcar realizado" do treinador o vínculo que promoveu um
+     * {@code PARCIAL}, com a fração anterior no {@code reasonText} (fix-athlete-partial-execution, D16).
+     *
+     * <p><strong>Idempotent:</strong> NO — cada chamada grava um evento de auditoria.
+     * <p><strong>Side Effects:</strong> update do realizado (status de reconciliação) + evento de
+     * auditoria + {@link IngestaoTreinoRealizadoService#reprocessar}.
+     * <p><strong>Tenant-aware:</strong> YES — {@code findAndValidate} tenant-scoped.
+     */
+    @Transactional
+    public TreinoRealizado registrarPromocaoDoParcial(
+            UUID treinoRealizadoId,
+            UUID treinoPlanejadoId,
+            BigDecimal fracaoAnterior,
+            UUID tenantId,
+            String actorId) {
+        return registrarVinculo(treinoRealizadoId, treinoPlanejadoId, tenantId, actorId,
+                "MANUAL_LINK", textoPromocaoDoParcial(fracaoAnterior));
+    }
+
+    private static String textoPromocaoDoParcial(BigDecimal fracaoAnterior) {
+        return "Vínculo manual executado pelo treinador; promove PARCIAL (fracao_execucao anterior "
+                + fracaoAnterior + ")";
+    }
+
+    private TreinoRealizado registrarVinculo(
+            UUID treinoRealizadoId,
+            UUID treinoPlanejadoId,
+            UUID tenantId,
+            String actorId,
+            String reasonCode,
+            String reasonText) {
 
         TreinoRealizado realizado = findAndValidate(treinoRealizadoId, tenantId);
         ReconciliationStatus beforeStatus = realizado.getReconciliationStatus();
@@ -243,8 +284,8 @@ public class ManualReconciliationServiceImpl implements ManualReconciliationServ
                 ReconciliationStatus.VINCULADO_MANUAL,
                 null,
                 treinoPlanejadoId,
-                "ATLETA_CONCLUIU",
-                "Vínculo pelo \"Concluí\" do atleta",
+                reasonCode,
+                reasonText,
                 actorId,
                 tenantId
         );

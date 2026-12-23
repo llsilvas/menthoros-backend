@@ -91,6 +91,10 @@ class TreinoServiceImplTest {
 
     @Mock
     private AuthenticatedAtletaResolver atletaResolver;
+    @Mock
+    private br.com.menthoros.backend.security.AuthenticatedPrincipalResolver principalResolver;
+    @Mock
+    private br.com.menthoros.backend.services.ManualReconciliationService manualReconciliationService;
 
     @InjectMocks
     private TreinoServiceImpl treinoService;
@@ -270,6 +274,48 @@ class TreinoServiceImplTest {
             assertEquals(TreinoExecucaoStatus.PERDIDO, planejado.getStatusTreino());
             verify(treinoPlanejadoRepository).save(planejado);
             verify(planoSemanalRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("1.23/N12b: atleta sobre PARCIAL recusa com 422 e não toca o planejado")
+        void atletaRecusaParcial() {
+            UUID treinoPlanejadoId = UUID.randomUUID();
+            TreinoPlanejado planejado = new TreinoPlanejado();
+            planejado.setId(treinoPlanejadoId);
+            planejado.setStatusTreino(TreinoExecucaoStatus.PARCIAL);
+            planejado.setFracaoExecucao(new java.math.BigDecimal("0.500"));
+
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoPlanejadoId, tenantId))
+                    .thenReturn(Optional.of(planejado));
+            when(atletaResolver.atuaComoTreinador()).thenReturn(false);
+            when(treinoPlanejadoRepository.existsVisivelParaAtleta(treinoPlanejadoId, tenantId)).thenReturn(true);
+
+            assertThrows(DomainRuleViolationException.class, () -> treinoService.marcarTreinoPerdido(treinoPlanejadoId));
+
+            assertEquals(TreinoExecucaoStatus.PARCIAL, planejado.getStatusTreino());
+            org.assertj.core.api.Assertions.assertThat(planejado.getFracaoExecucao()).isEqualByComparingTo("0.500");
+            verify(treinoPlanejadoRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("1.23/N12b: treinador leva PARCIAL a PERDIDO com fração nula")
+        void treinadorMarcaParcial() {
+            UUID treinoPlanejadoId = UUID.randomUUID();
+            TreinoPlanejado planejado = new TreinoPlanejado();
+            planejado.setId(treinoPlanejadoId);
+            planejado.setStatusTreino(TreinoExecucaoStatus.PARCIAL);
+            planejado.setFracaoExecucao(new java.math.BigDecimal("0.500"));
+
+            when(treinoPlanejadoRepository.findByIdAndTenantId(treinoPlanejadoId, tenantId))
+                    .thenReturn(Optional.of(planejado));
+            when(atletaResolver.atuaComoTreinador()).thenReturn(true);
+            when(principalResolver.getCurrentSubject()).thenReturn("sub-treinador");
+
+            treinoService.marcarTreinoPerdido(treinoPlanejadoId);
+
+            assertEquals(TreinoExecucaoStatus.PERDIDO, planejado.getStatusTreino());
+            org.assertj.core.api.Assertions.assertThat(planejado.getFracaoExecucao()).isNull();
+            verify(treinoPlanejadoRepository).save(planejado);
         }
 
         @Test

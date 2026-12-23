@@ -90,6 +90,10 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
                 || tp.getStatusTreino() == TreinoExecucaoStatus.CONCLUIDO) {
             throw new DomainRuleViolationException("O treino de hoje já foi realizado");
         }
+        // N8: o pulo apagaria a fração declarada; só o treinador leva um PARCIAL a PERDIDO (D16).
+        if (tp.getStatusTreino() == TreinoExecucaoStatus.PARCIAL) {
+            throw new DomainRuleViolationException("Execução parcial já declarada");
+        }
 
         tp.setStatusTreino(TreinoExecucaoStatus.PERDIDO);
         tp.setMotivoPulo(motivo);

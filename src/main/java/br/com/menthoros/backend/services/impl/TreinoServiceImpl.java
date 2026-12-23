@@ -20,7 +20,9 @@ import br.com.menthoros.backend.events.TreinoRegistradoEvent;
 import br.com.menthoros.backend.multitenancy.TenantContext;
 import org.springframework.security.access.AccessDeniedException;
 import br.com.menthoros.backend.security.AuthenticatedAtletaResolver;
+import br.com.menthoros.backend.security.AuthenticatedPrincipalResolver;
 import br.com.menthoros.backend.services.IngestaoTreinoRealizadoService;
+import br.com.menthoros.backend.services.ManualReconciliationService;
 import br.com.menthoros.backend.services.TreinoService;
 import br.com.menthoros.backend.services.helper.AtletaHojeResolver;
 import br.com.menthoros.backend.services.helper.TipoTreinoConsistenciaValidator;
@@ -64,6 +66,8 @@ public class TreinoServiceImpl implements TreinoService {
     private final ProvaResultadoSyncer provaResultadoSyncer;
     private final AtletaHojeResolver hojeResolver;
     private final AuthenticatedAtletaResolver atletaResolver;
+    private final AuthenticatedPrincipalResolver principalResolver;
+    private final ManualReconciliationService manualReconciliationService;
 
     /**
      * Posse do recurso: um principal que atua só como ATLETA opera exclusivamente no próprio
@@ -128,6 +132,12 @@ public class TreinoServiceImpl implements TreinoService {
 
         // 2) Resolve planejado (id explícito, com o gate de visibilidade do D6)
         TreinoPlanejado planejado = resolveTreinoPlanejado(treinoPlanejadoId, treinoRealizado).orElse(null);
+        // D16: só o treinador promove o PARCIAL; a fração anterior vai para a auditoria do vínculo.
+        boolean promoveParcial = planejado != null && planejado.getStatusTreino() == TreinoExecucaoStatus.PARCIAL;
+        if (promoveParcial && !atletaResolver.atuaComoTreinador()) {
+            throw new DomainRuleViolationException("Execução parcial já declarada");
+        }
+        BigDecimal fracaoAnterior = promoveParcial ? planejado.getFracaoExecucao() : null;
 
         // 3) Duplicidade por externalId + atletaId — só depois de tenant, posse e visibilidade:
         //    antes vinha primeiro e devolvia o realizado sem checar nada (D6).
@@ -165,6 +175,10 @@ public class TreinoServiceImpl implements TreinoService {
         atualizarMetadadosSeAplicavel(semanal);
         // prova-no-plano-semanal, D6: treino PROVA vinculado fecha o resultado da prova.
         provaResultadoSyncer.aoVincular(planejado, salvo);
+        if (promoveParcial) {
+            manualReconciliationService.registrarPromocaoDoParcial(salvo.getId(), planejado.getId(), fracaoAnterior,
+                    TenantContext.getRequiredTenantId(), principalResolver.getCurrentSubject());
+        }
 
         return salvo;
     }
@@ -177,6 +191,7 @@ public class TreinoServiceImpl implements TreinoService {
     private void finalizarTreinoPlanejadoSeAplicavel(TreinoPlanejado planejado) {
         if (planejado == null) return;
         planejado.setStatusTreino(TreinoExecucaoStatus.REALIZADO);
+        planejado.setFracaoExecucao(null);
         treinoPlanejadoRepository.save(planejado);
     }
 
@@ -466,6 +481,18 @@ public class TreinoServiceImpl implements TreinoService {
             return;
         }
 
+        if (planejado.getStatusTreino() == TreinoExecucaoStatus.PARCIAL) {
+            // D16/D17: o atleta não rebaixa o próprio parcial; o treinador marca, e a fração anterior,
+            // sem realizado onde auditar (D11), fica só neste log.
+            if (!atletaResolver.atuaComoTreinador()) {
+                throw new DomainRuleViolationException("Execução parcial já declarada");
+            }
+            log.info("Treino {} PARCIAL -> PERDIDO pelo treinador {}: fracao_execucao anterior {}, atletaId={}",
+                    treinoPlanejadoId, principalResolver.getCurrentSubject(), planejado.getFracaoExecucao(),
+                    planejado.getAtleta() != null ? planejado.getAtleta().getId() : null);
+            planejado.setFracaoExecucao(null);
+        }
+
         planejado.setStatusTreino(TreinoExecucaoStatus.PERDIDO);
         treinoPlanejadoRepository.save(planejado);
         log.info("Treino {} marcado como perdido", treinoPlanejadoId);
@@ -628,7 +655,8 @@ public class TreinoServiceImpl implements TreinoService {
             throw new DomainRuleViolationException("Data do treino não pode ser anterior a 7 dias atrás.");
         }
 
-        // Best-effort match: busca TreinoPlanejado sem realizado vinculado para a mesma data/tipo
+        // Best-effort match: busca TreinoPlanejado sem realizado vinculado para a mesma data/tipo.
+        // PARCIAL fica de fora de propósito: não tem vínculo (D11), mas está ocupado pelo relato do atleta (D7).
         List<TreinoExecucaoStatus> statusesElegiveis = List.of(
                 TreinoExecucaoStatus.PENDENTE, TreinoExecucaoStatus.PERDIDO);
         Optional<TreinoPlanejado> matchOpt = treinoPlanejadoRepository
