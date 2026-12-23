@@ -214,6 +214,34 @@ class DailyActivitySyncSchedulerImplCharacterizationTest {
     }
 
     @Test
+    @DisplayName("1.21/N11: PARCIAL único na janela não é candidato: decide com lista vazia e o PARCIAL não muda")
+    void parcialNaoEhCandidato() {
+        Atleta atleta = atleta();
+        TreinoRealizado activity = activity(atleta, LocalDate.now().minusDays(1));
+        TreinoPlanejado parcial = planejado(atleta);
+        parcial.setStatusTreino(TreinoExecucaoStatus.PARCIAL);
+        parcial.setFracaoExecucao(new BigDecimal("0.500"));
+
+        when(atletaRepository.findAllWithStravaConnected()).thenReturn(List.of(atleta));
+        when(treinoRealizadoRepository.findByAtletaIdAndDataTreinoAndStatusSincronizacao(any(), any(), any()))
+                .thenReturn(List.of(activity));
+        when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(any(), any(), any()))
+                .thenReturn(List.of(parcial));
+        when(activityTypeCompatibilityMatrix.isCompatible(any(), any())).thenReturn(true);
+        when(matchingDecisionEngine.decide(eq(activity), eq(List.of())))
+                .thenReturn(decisao(ReconciliationStatus.NAO_PLANEJADO, null, "NO_CANDIDATES"));
+
+        scheduler.executeDailySync();
+
+        assertThat(activity.getReconciliationStatus()).isEqualTo(ReconciliationStatus.NAO_PLANEJADO);
+        assertThat(activity.getTreinoPlanejado()).isNull();
+        assertThat(parcial.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.PARCIAL);
+        assertThat(parcial.getFracaoExecucao()).isEqualByComparingTo("0.500");
+        verify(matchingScoreCalculator, never()).calculate(any(), any(), any());
+        verify(treinoPlanejadoRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("candidato de outro tenant é filtrado antes do cálculo de score (segurança multi-tenant)")
     void candidatoDeOutroTenantEhFiltrado() {
         Atleta atleta = atleta();
