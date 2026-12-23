@@ -23,12 +23,14 @@ import br.com.menthoros.backend.enums.PlanoStatus;
 import br.com.menthoros.backend.enums.StatusSincronizacao;
 import br.com.menthoros.backend.enums.TipoTreino;
 import br.com.menthoros.backend.events.CanalConectadoEvent;
+import br.com.menthoros.backend.events.PlanoAprovadoEvent;
 import br.com.menthoros.backend.repository.AssessoriaRepository;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.IntegracaoExternaRepository;
 import br.com.menthoros.backend.repository.PlanoMetadadosRepository;
 import br.com.menthoros.backend.repository.PlanoSemanalRepository;
 import br.com.menthoros.backend.repository.TreinoPlanejadoRepository;
+import br.com.menthoros.backend.services.GarminClient;
 import br.com.menthoros.backend.services.GarminConnectionService;
 import br.com.menthoros.backend.services.PushResult;
 import br.com.menthoros.backend.services.WorkoutChannel;
@@ -49,12 +51,18 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -71,6 +79,8 @@ import static org.mockito.Mockito.when;
 class CanalConectadoReenvioIT extends AbstractIntegrationTest {
 
     @MockitoBean private WorkoutChannel workoutChannel;
+    // desconectar chama o Garmin (best-effort) para remover o registro; aqui não sai HTTP.
+    @MockitoBean private GarminClient garminClient;
 
     @Autowired private GarminConnectionService garminConnectionService;
     @Autowired private ApplicationEventPublisher eventPublisher;
@@ -200,6 +210,130 @@ class CanalConectadoReenvioIT extends AbstractIntegrationTest {
         }
     }
 
+    @Test
+    @DisplayName("falha temporária no reenvio leva o treino ao retry existente e não marca a conexão como sincronizada (1.7)")
+    void falhaTemporariaVaiParaORetry() {
+        Atleta atleta = seedAtleta();
+        UUID tenantId = atleta.getAssessoria().getId();
+        PlanoSemanal plano = seedPlano(atleta);
+        TreinoPlanejado t1 = seedTreino(atleta, plano, TipoTreino.REGENERATIVO);
+        IntegracaoExterna conexao = seedConexao(atleta, tenantId, FonteDados.INTERVALS_ICU);
+        when(workoutChannel.push(any(), any(), any()))
+                .thenReturn(PushResult.erro(StatusSincronizacao.ERRO_TEMPORARIO, "timeout"));
+
+        transactionTemplate.executeWithoutResult(s -> eventPublisher.publishEvent(new CanalConectadoEvent(atleta.getId(), tenantId)));
+
+        esperar(() -> status(t1) == StatusSincronizacao.ERRO_TEMPORARIO);
+        assertThat(treinoPlanejadoRepository.findAllAguardandoRetryIntervalsIcu())
+                .extracting(TreinoPlanejado::getId).contains(t1.getId());
+        assertThat(integracaoRepository.findById(conexao.getId()).orElseThrow().getUltimaSincronizacao()).isNull();
+    }
+
+    @Test
+    @DisplayName("aprovação com o envio no ar e conexão chegando: o treino sai uma vez e não fica em SINCRONIZANDO (1.8)")
+    void conexaoDuranteAprovacao() {
+        Atleta atleta = seedAtleta();
+        UUID tenantId = atleta.getAssessoria().getId();
+        PlanoSemanal plano = seedPlano(atleta);
+        TreinoPlanejado t1 = seedTreino(atleta, plano, TipoTreino.REGENERATIVO);
+        seedConexao(atleta, tenantId, FonteDados.INTERVALS_ICU);
+        CountDownLatch entrou = new CountDownLatch(1);
+        CountDownLatch liberar = new CountDownLatch(1);
+        when(workoutChannel.push(any(), any(), any())).thenAnswer(i -> {
+            entrou.countDown();
+            aguardar(liberar);
+            return PushResult.okCriado(eventIds.incrementAndGet());
+        });
+
+        pushListener.onPlanoAprovado(new PlanoAprovadoEvent(plano.getId(), atleta.getId(), tenantId));
+        aguardarAte(entrou);
+        transactionTemplate.executeWithoutResult(s -> eventPublisher.publishEvent(new CanalConectadoEvent(atleta.getId(), tenantId)));
+        dormir(Duration.ofSeconds(1));
+        liberar.countDown();
+
+        esperar(() -> status(t1) == StatusSincronizacao.SINCRONIZADO);
+        verify(workoutChannel, times(1)).push(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("reenvio com o envio no ar e aprovação chegando: o claim barra o segundo envio (1.8)")
+    void aprovacaoDuranteReenvio() {
+        Atleta atleta = seedAtleta();
+        UUID tenantId = atleta.getAssessoria().getId();
+        PlanoSemanal plano = seedPlano(atleta);
+        TreinoPlanejado t1 = seedTreino(atleta, plano, TipoTreino.REGENERATIVO);
+        seedConexao(atleta, tenantId, FonteDados.INTERVALS_ICU);
+        CountDownLatch entrou = new CountDownLatch(1);
+        CountDownLatch liberar = new CountDownLatch(1);
+        when(workoutChannel.push(any(), any(), any())).thenAnswer(i -> {
+            entrou.countDown();
+            aguardar(liberar);
+            return PushResult.okCriado(eventIds.incrementAndGet());
+        });
+
+        transactionTemplate.executeWithoutResult(s -> eventPublisher.publishEvent(new CanalConectadoEvent(atleta.getId(), tenantId)));
+        aguardarAte(entrou);
+        pushListener.onPlanoAprovado(new PlanoAprovadoEvent(plano.getId(), atleta.getId(), tenantId));
+        dormir(Duration.ofSeconds(1));
+        assertThat(status(t1)).isEqualTo(StatusSincronizacao.SINCRONIZANDO);
+        liberar.countDown();
+
+        esperar(() -> status(t1) == StatusSincronizacao.SINCRONIZADO);
+        verify(workoutChannel, times(1)).push(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("conexão revogada no meio do reenvio continua revogada; a reconciliação que falha não derruba o lote (1.11)")
+    void revogacaoDuranteReenvio() {
+        revogacaoNoMeioDoLote((atleta, plano) -> transactionTemplate.executeWithoutResult(
+                s -> eventPublisher.publishEvent(new CanalConectadoEvent(atleta.getId(), atleta.getAssessoria().getId()))));
+    }
+
+    @Test
+    @DisplayName("conexão revogada no meio do envio da aprovação continua revogada (1.11)")
+    void revogacaoDuranteAprovacao() {
+        revogacaoNoMeioDoLote((atleta, plano) -> pushListener.onPlanoAprovado(
+                new PlanoAprovadoEvent(plano.getId(), atleta.getId(), atleta.getAssessoria().getId())));
+    }
+
+    private void revogacaoNoMeioDoLote(java.util.function.BiConsumer<Atleta, PlanoSemanal> disparo) {
+        Atleta atleta = seedAtleta();
+        UUID tenantId = atleta.getAssessoria().getId();
+        PlanoSemanal plano = seedPlano(atleta);
+        TreinoPlanejado t1 = seedTreino(atleta, plano, TipoTreino.REGENERATIVO);
+        TreinoPlanejado t2 = seedTreino(atleta, plano, TipoTreino.REGENERATIVO);
+        IntegracaoExterna conexao = seedConexao(atleta, tenantId, FonteDados.GARMIN);
+        AtomicBoolean revogou = new AtomicBoolean();
+        doAnswer(i -> {
+            if (revogou.compareAndSet(false, true)) {
+                garminConnectionService.desconectar(atleta.getId(), tenantId);
+            }
+            return PushResult.okCriado(eventIds.incrementAndGet());
+        }).when(workoutChannel).push(any(), any(), any());
+        // Com a credencial zerada, a listagem do provedor recusa a instância velha.
+        doThrow(new IllegalStateException("401")).when(workoutChannel)
+                .removerOrfaos(any(), any(), any(), any(), any());
+
+        disparo.accept(atleta, plano);
+
+        esperar(() -> status(t1) == StatusSincronizacao.SINCRONIZADO && status(t2) == StatusSincronizacao.SINCRONIZADO);
+        // O nudge vem depois do fim do lote e da reconciliação: chegar nele prova que a exceção foi absorvida.
+        verify(workoutChannel, timeout(5000)).tocarEvento(any(), anyLong(), any());
+        IntegracaoExterna depois = integracaoRepository.findById(conexao.getId()).orElseThrow();
+        assertThat(depois.isAtivo()).isFalse();
+        assertThat(depois.getAccessToken()).isNull();
+        assertThat(depois.getUltimaSincronizacao()).isNull();
+    }
+
+    private static void aguardarAte(CountDownLatch latch) {
+        try {
+            assertThat(latch.await(15, TimeUnit.SECONDS)).as("listener chegou ao push").isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static void aguardar(CountDownLatch latch) {
         try {
             latch.await();
@@ -285,7 +419,7 @@ class CanalConectadoReenvioIT extends AbstractIntegrationTest {
         return treinoPlanejadoRepository.save(t);
     }
 
-    private void seedConexao(Atleta atleta, UUID tenantId, FonteDados plataforma) {
+    private IntegracaoExterna seedConexao(Atleta atleta, UUID tenantId, FonteDados plataforma) {
         IntegracaoExterna c = new IntegracaoExterna();
         c.setAtleta(atleta);
         c.setTenantId(tenantId);
@@ -294,6 +428,6 @@ class CanalConectadoReenvioIT extends AbstractIntegrationTest {
         c.setAccessToken("token-it");
         c.setTokenExpiraEm(Instant.now().plus(Duration.ofHours(1)));
         c.setAtivo(true);
-        integracaoRepository.save(c);
+        return integracaoRepository.save(c);
     }
 }
