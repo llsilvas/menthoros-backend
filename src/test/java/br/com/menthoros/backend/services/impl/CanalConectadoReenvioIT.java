@@ -206,7 +206,7 @@ class CanalConectadoReenvioIT extends AbstractIntegrationTest {
             assertThat(integracaoRepository.findActiveByAtletaIdAndPlataformaAndTenantId(
                     atleta.getId(), FonteDados.GARMIN, tenantId)).isPresent();
             assertThat(appender.list).anyMatch(e -> e.getLevel() == Level.ERROR
-                    && e.getFormattedMessage().contains("não agendado"));
+                    && e.getFormattedMessage().contains("não agendada"));
         } finally {
             logger.detachAppender(appender);
             liberar.countDown();
@@ -371,9 +371,11 @@ class CanalConectadoReenvioIT extends AbstractIntegrationTest {
         }
     }
 
+    // Com timeout: um assert que falhe antes do countDown não pode prender as threads do executor,
+    // que é compartilhado com os outros ITs do mesmo contexto.
     private static void aguardar(CountDownLatch latch) {
         try {
-            latch.await();
+            latch.await(30, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
