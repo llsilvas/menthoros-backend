@@ -5,6 +5,7 @@ import br.com.menthoros.backend.entity.Assessoria;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.IntegracaoExterna;
 import br.com.menthoros.backend.entity.TreinoRealizado;
+import br.com.menthoros.backend.events.TreinoRegistradoEvent;
 import br.com.menthoros.backend.mapper.TreinoMapper;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.IntegracaoExternaRepository;
@@ -36,6 +37,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -182,6 +184,62 @@ class StravaActivityServiceImplSyncTest {
         }
 
         @Test
+        @DisplayName("re-sync que preenche o RPE de treino existente publica TreinoRegistradoEvent uma vez (fix-analysis-block-reason, 2.5)")
+        void reSyncQuePreencheRpePublicaEvento() {
+            IntegracaoExterna integracao = new IntegracaoExterna();
+            stubStravaCall(comRpe(stravaActivity(780L), 6.0));
+            TreinoRealizado existente = new TreinoRealizado();
+            existente.setId(UUID.randomUUID());
+            when(treinoRealizadoRepository.findByExternalIdAndAtletaId("780", atleta.getId()))
+                    .thenReturn(Optional.of(existente));
+            stubLapsVazias();
+            when(ingestaoTreinoRealizadoService.registrar(any(), anyString()))
+                    .thenAnswer(inv -> new TreinoDedupHelper.SaveResult(inv.getArgument(0), false));
+
+            service.syncSingleActivityById(atleta, integracao, 780L);
+
+            ArgumentCaptor<TreinoRegistradoEvent> captor = ArgumentCaptor.forClass(TreinoRegistradoEvent.class);
+            verify(eventPublisher, times(1)).publishEvent(captor.capture());
+            assertThat(captor.getValue().treinoRealizadoId()).isEqualTo(existente.getId());
+            assertThat(captor.getValue().tenantId()).isEqualTo(existente.getTenantId());
+        }
+
+        @Test
+        @DisplayName("re-sync de treino que já tinha RPE não publica evento (2.5)")
+        void reSyncComRpeJaPreenchidoNaoPublica() {
+            IntegracaoExterna integracao = new IntegracaoExterna();
+            stubStravaCall(comRpe(stravaActivity(781L), 6.0));
+            TreinoRealizado existente = new TreinoRealizado();
+            existente.setId(UUID.randomUUID());
+            existente.setPercepcaoEsforco(7);
+            when(treinoRealizadoRepository.findByExternalIdAndAtletaId("781", atleta.getId()))
+                    .thenReturn(Optional.of(existente));
+            stubLapsVazias();
+            when(ingestaoTreinoRealizadoService.registrar(any(), anyString()))
+                    .thenAnswer(inv -> new TreinoDedupHelper.SaveResult(inv.getArgument(0), false));
+
+            service.syncSingleActivityById(atleta, integracao, 781L);
+
+            verify(eventPublisher, never()).publishEvent(any());
+        }
+
+        @Test
+        @DisplayName("treino novo não publica aqui: o seam de ingestão já publica na inserção (2.5)")
+        void treinoNovoNaoPublicaDuasVezes() {
+            IntegracaoExterna integracao = new IntegracaoExterna();
+            stubStravaCall(comRpe(stravaActivity(782L), 6.0));
+            when(treinoRealizadoRepository.findByExternalIdAndAtletaId("782", atleta.getId()))
+                    .thenReturn(Optional.empty());
+            stubLapsVazias();
+            when(ingestaoTreinoRealizadoService.registrar(any(), anyString()))
+                    .thenAnswer(inv -> new TreinoDedupHelper.SaveResult(inv.getArgument(0), true));
+
+            service.syncSingleActivityById(atleta, integracao, 782L);
+
+            verify(eventPublisher, never()).publishEvent(any());
+        }
+
+        @Test
         @DisplayName("Strava reporta data diferente da já sincronizada (usuário editou no Strava): chama reprocessar com a data antiga [achado Codex]")
         void dataMudouNoStravaChamaReprocessarComDataAntiga() {
             IntegracaoExterna integracao = new IntegracaoExterna();
@@ -231,6 +289,15 @@ class StravaActivityServiceImplSyncTest {
         doReturn(responseSpec).when(responseSpec).onStatus(any(), any());
         doReturn(Mono.just(org.springframework.http.ResponseEntity.ok(List.of())))
                 .when(responseSpec).toEntityList(br.com.menthoros.backend.dto.strava.StravaSplitDto.class);
+    }
+
+    private StravaActivityDto comRpe(StravaActivityDto base, Double rpe) {
+        return new StravaActivityDto(
+                base.id(), base.name(), base.sportType(), base.startDateLocal(), base.distance(),
+                base.movingTime(), base.elapsedTime(), base.totalElevationGain(), base.averageSpeed(),
+                base.averageHeartrate(), base.maxHeartrate(), base.hasHeartrate(), base.sufferScore(),
+                rpe, base.description(), base.manual(), base.workoutType(), base.averageCadence(),
+                base.deviceName(), base.gear(), base.splitsMetric());
     }
 
     private StravaActivityDto stravaActivity(Long id) {
