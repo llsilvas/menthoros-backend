@@ -7,6 +7,7 @@ import br.com.menthoros.backend.entity.AthleteInvite;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.Usuario;
 import br.com.menthoros.backend.enums.UserRole;
+import br.com.menthoros.backend.exception.DomainConflictCodeException;
 import br.com.menthoros.backend.exception.DomainConflictException;
 import br.com.menthoros.backend.exception.DomainGoneException;
 import br.com.menthoros.backend.exception.DomainNotFoundException;
@@ -61,6 +62,9 @@ public class AthleteInviteServiceImpl implements AthleteInviteService {
 
     static final String ROLE_ATLETA = "ATLETA";
 
+    static final String MENSAGEM_ATLETA_JA_VINCULADO =
+            "Este atleta já tem conta de acesso; ele deve entrar pelo login, não por um novo convite";
+
     private final AtletaRepository atletaRepository;
     private final AthleteInviteRepository inviteRepository;
     private final AssessoriaRepository assessoriaRepository;
@@ -109,6 +113,14 @@ public class AthleteInviteServiceImpl implements AthleteInviteService {
 
         Atleta atleta = atletaRepository.findByIdAndTenantId(atletaId, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Atleta não encontrado: " + atletaId));
+        // Antes da checagem de e-mail, de propósito: atleta que já tem conta recebe 409 mesmo sem e-mail,
+        // porque editar o e-mail (o 422 abaixo) não resolve nada para ele. O `code` deixa o front
+        // distinguir este 409 do da corrida de emissões, que não carrega `code`. Leitura sem lock: um
+        // aceite concorrente pode passar daqui, e o `aceitar` o recusa depois (risco aceito no proposal).
+        if (atleta.getUsuario() != null) {
+            log.warn("Convite recusado: atleta já vinculado: atletaId={}, tenantId={}", atletaId, tenantId);
+            throw new DomainConflictCodeException("ATLETA_JA_VINCULADO", MENSAGEM_ATLETA_JA_VINCULADO);
+        }
         if (atleta.getEmail() == null || atleta.getEmail().isBlank()) {
             throw new DomainRuleViolationException("Atleta sem email não pode ser convidado");
         }
