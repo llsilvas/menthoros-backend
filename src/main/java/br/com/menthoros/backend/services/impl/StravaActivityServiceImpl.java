@@ -273,6 +273,7 @@ public class StravaActivityServiceImpl implements StravaActivityService {
                 .findByExternalIdAndAtletaId(String.valueOf(activity.id()), atleta.getId())
                 .orElseGet(TreinoRealizado::new);
         LocalDate dataAntiga = treino.getDataTreino();
+        boolean existenteSemRpe = treino.getId() != null && treino.getPercepcaoEsforco() == null;
 
         mergeActivityIntoTreino(treino, activity, atleta);
         attachLaps(treino, accessToken, activity.id());
@@ -282,6 +283,12 @@ public class StravaActivityServiceImpl implements StravaActivityService {
         TreinoDedupHelper.SaveResult resultado =
                 ingestaoTreinoRealizadoService.registrar(treino, String.valueOf(activity.id()));
         recalcularSeDataMudou(resultado.treino(), dataAntiga);
+        // O registrar não publica em UPDATE; o RPE que chega num re-sync dispararia nada e o treino
+        // ficaria "em análise" para sempre. Mesma regra do enriquecerTreinoComStrava
+        // (fix-analysis-block-reason, 2.5).
+        if (existenteSemRpe && resultado.treino().getPercepcaoEsforco() != null) {
+            eventPublisher.publishEvent(new TreinoRegistradoEvent(resultado.treino().getId(), resultado.treino().getTenantId()));
+        }
         integracao.setUltimaSincronizacao(Instant.now());
         integracaoExternaRepository.save(integracao);
     }

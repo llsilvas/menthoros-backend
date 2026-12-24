@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
+import java.util.Optional;
 
 /**
  * Elegibilidade de um {@link TreinoRealizado} para análise pós-treino por IA.
@@ -32,15 +33,29 @@ public class WorkoutAnalysisEligibility {
      * Tenant-aware: N/A — decide sobre a entidade já carregada.
      */
     public boolean elegivel(TreinoRealizado treino) {
-        if (treino.getPercepcaoEsforco() == null) {
-            return false;
-        }
+        return motivoInelegivel(treino).isEmpty();
+    }
+
+    /** Por que o treino não é elegível (fix-analysis-block-reason, D2). */
+    public enum Motivo { SEM_RPE, FORA_DA_JANELA }
+
+    /**
+     * Vazio quando elegível. Fora da janela vence sem RPE: ali um relato não dispara análise, então
+     * "aguardando relato" seria falso (0.9, N8).
+     *
+     * Idempotent: YES — função pura sobre o treino e o relógio.
+     * Side Effects: none
+     * Tenant-aware: N/A — decide sobre a entidade já carregada.
+     */
+    public Optional<Motivo> motivoInelegivel(TreinoRealizado treino) {
         LocalDate dataTreino = treino.getDataTreino();
-        if (dataTreino == null) {
-            // Defensivo (CA8 do ingestor): ausência de data não presume "antigo demais".
-            return true;
+        // Defensivo (CA8 do ingestor): ausência de data não presume "antigo demais".
+        if (dataTreino != null && dataTreino.isBefore(LocalDate.now().minusDays(properties.getMaxIdadeDias()))) {
+            return Optional.of(Motivo.FORA_DA_JANELA);
         }
-        LocalDate limite = LocalDate.now().minusDays(properties.getMaxIdadeDias());
-        return !dataTreino.isBefore(limite);
+        if (treino.getPercepcaoEsforco() == null) {
+            return Optional.of(Motivo.SEM_RPE);
+        }
+        return Optional.empty();
     }
 }

@@ -1,6 +1,7 @@
 package br.com.menthoros.backend.entity;
 
 import br.com.menthoros.backend.enums.AnaliseStatus;
+import br.com.menthoros.backend.enums.AtletaDesfecho;
 import br.com.menthoros.backend.enums.PrimaryAnalysisCause;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
@@ -95,6 +96,11 @@ public class AnaliseWorkout {
 
     @Column(name = "atleta_bloqueado_motivo", length = 40)
     private String atletaBloqueadoMotivo;
+
+    /** Desfecho do bloco (V127, fix-analysis-block-reason); nulo em PENDING e em análise anterior. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "atleta_desfecho", length = 20)
+    private AtletaDesfecho atletaDesfecho;
 
     /** Primeira resposta 200 COMPLETED ao dono — deduplica a métrica de visualização (Codex #6). */
     @Column(name = "atleta_primeira_visualizacao_em")
