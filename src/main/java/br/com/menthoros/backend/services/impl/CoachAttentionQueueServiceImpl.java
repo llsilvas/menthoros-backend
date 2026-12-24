@@ -1,5 +1,7 @@
 package br.com.menthoros.backend.services.impl;
 
+import br.com.menthoros.backend.services.helper.DeclaredSkipSignal;
+import br.com.menthoros.backend.entity.TreinoPlanejado;
 import br.com.menthoros.backend.dto.output.CoachAttentionItemOutputDto;
 import br.com.menthoros.backend.dto.output.CoachAttentionItemOutputDto.Evidencia;
 import br.com.menthoros.backend.dto.output.RecommendationExplanation;
@@ -177,7 +179,9 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
         Double tsb = metricasDiariasRepository.findLatestByAtletaId(atletaId)
                 .map(MetricasDiarias::getTsb).orElse(null);
         PlanoMetaDados plano = planoMetadadosRepository.findByAtletaId(atletaId).orElse(null);
-        Map<TreinoExecucaoStatus, Long> porStatus = contarPorStatus(atletaId, inicioJanela, hoje);
+        List<TreinoPlanejado> naoCumpridos = naoCumpridosNaJanela(atletaId, inicioJanela, hoje);
+        List<DeclaredSkipSignal> declarados = naoCumpridos.stream()
+                .filter(CoachAttentionQueueServiceImpl::declarado).map(DeclaredSkipSignal::from).toList();
         Long diasInativos = diasDesdeUltimaAtividade(atletaId, hoje);
 
         List<SinalAtencao> sinais = new ArrayList<>();
@@ -192,8 +196,11 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
                     plano.getDiasConsecutivosTreino()
             ).ifPresent(sinais::add);
         }
-        evaluator.avaliarAderencia(porStatus.getOrDefault(TreinoExecucaoStatus.PERDIDO, 0L),
-                porStatus.getOrDefault(TreinoExecucaoStatus.PARCIAL, 0L)).ifPresent(sinais::add);
+        long naoDeclarados = naoCumpridos.stream()
+                .filter(tp -> tp.getStatusTreino() == TreinoExecucaoStatus.PERDIDO && !declarado(tp)).count();
+        long parciais = naoCumpridos.stream().filter(tp -> tp.getStatusTreino() == TreinoExecucaoStatus.PARCIAL).count();
+        evaluator.avaliarAderencia(naoDeclarados, declarados, parciais).ifPresent(sinais::add);
+        evaluator.avaliarPuloComDor(declarados).ifPresent(sinais::add);
         evaluator.avaliarInatividade(diasInativos).ifPresent(sinais::add);
         evaluator.avaliarZonasVencidas(atleta.precisaAtualizarTestes()).ifPresent(sinais::add);
         evaluator.avaliarProvaPendente(provasPendentes.stream().map(p -> paraSinal(p, hoje)).toList())
@@ -284,12 +291,19 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
                 .map(p -> Math.toIntExact(ChronoUnit.DAYS.between(hoje, p.getDataProva())));
     }
 
-    /** PERDIDO e PARCIAL contados em separado: só o PERDIDO é "não cumprido" (D19). */
-    private Map<TreinoExecucaoStatus, Long> contarPorStatus(UUID atletaId, LocalDate inicio, LocalDate fim) {
+    /**
+     * PERDIDO e PARCIAL da janela, lidos uma vez: só o PERDIDO é "não cumprido" (D19), e entre os
+     * PERDIDO o declarado se distingue por {@code puladoEm} (fix-weekly-close-jump-reason, R6).
+     */
+    private List<TreinoPlanejado> naoCumpridosNaJanela(UUID atletaId, LocalDate inicio, LocalDate fim) {
         return treinoPlanejadoRepository.findByAtletaIdAndDataBetween(atletaId, inicio, fim).stream()
-                .map(tp -> tp.getStatusTreino())
-                .filter(s -> s == TreinoExecucaoStatus.PERDIDO || s == TreinoExecucaoStatus.PARCIAL)
-                .collect(Collectors.groupingBy(s -> s, Collectors.counting()));
+                .filter(tp -> tp.getStatusTreino() == TreinoExecucaoStatus.PERDIDO
+                        || tp.getStatusTreino() == TreinoExecucaoStatus.PARCIAL)
+                .toList();
+    }
+
+    private static boolean declarado(TreinoPlanejado tp) {
+        return tp.getStatusTreino() == TreinoExecucaoStatus.PERDIDO && tp.getPuladoEm() != null;
     }
 
     private Long diasDesdeUltimaAtividade(UUID atletaId, LocalDate hoje) {

@@ -8,6 +8,7 @@ import br.com.menthoros.backend.enums.FaixaTsb;
 import br.com.menthoros.backend.enums.InjuryAuthorRole;
 import br.com.menthoros.backend.enums.InjuryEventKind;
 import br.com.menthoros.backend.enums.MotivoAtencao;
+import br.com.menthoros.backend.enums.MotivoPulo;
 import br.com.menthoros.backend.enums.MotivoRevisaoProva;
 import br.com.menthoros.backend.enums.Severidade;
 import org.springframework.stereotype.Component;
@@ -43,6 +44,7 @@ public class CoachAttentionSignalEvaluator {
     private static final String SOURCE_FAIXA_TSB_PREFIX = "FaixaTsb.";
     private static final String SOURCE_SOBRECARGA = "CoachAttentionSignalEvaluator.avaliarSobrecarga";
     private static final String SOURCE_ADERENCIA = "CoachAttentionSignalEvaluator.avaliarAderencia";
+    private static final String SOURCE_PULO_DOR = "CoachAttentionSignalEvaluator.avaliarPuloComDor";
     private static final String SOURCE_INATIVIDADE = "CoachAttentionSignalEvaluator.avaliarInatividade";
     private static final String SOURCE_ZONAS_VENCIDAS = "CoachAttentionSignalEvaluator.avaliarZonasVencidas";
     private static final String SOURCE_SEM_PLANO = "CoachAttentionSignalEvaluator.avaliarSemPlano";
@@ -139,17 +141,68 @@ public class CoachAttentionSignalEvaluator {
      * aparece na razão e na evidência: não dispara nem gradua o sinal (fix-athlete-partial-execution, D8/D19).
      */
     public Optional<SinalAtencao> avaliarAderencia(long perdidosNaJanela, long parciaisNaJanela) {
-        if (perdidosNaJanela <= 0) {
+        return avaliarAderencia(perdidosNaJanela, List.of(), parciaisNaJanela);
+    }
+
+    /**
+     * Como {@link #avaliarAderencia(long, long)}, com os pulos declarados à parte: saem da razão de
+     * "não cumprido" e ganham razão própria com o motivo, mas contam no limiar (1 declarado + 1 falta =
+     * 2 não cumpridos; fix-weekly-close-jump-reason, Q9). A data do pulo com dor não entra aqui: é
+     * evidência só de {@link #avaliarPuloComDor}.
+     */
+    public Optional<SinalAtencao> avaliarAderencia(long naoDeclaradosNaJanela, List<DeclaredSkipSignal> declarados,
+                                                   long parciaisNaJanela) {
+        long total = naoDeclaradosNaJanela + declarados.size();
+        if (total <= 0) {
             return Optional.empty();
         }
-        Severidade severidade = perdidosNaJanela >= 3 ? Severidade.ALTA : Severidade.MEDIA;
-        String rationale = perdidosNaJanela + " treino(s) perdido(s) nos últimos 14 dias"
+        Severidade severidade = total >= 3 ? Severidade.ALTA : Severidade.MEDIA;
+        List<String> partes = new ArrayList<>();
+        if (naoDeclaradosNaJanela > 0) {
+            partes.add(naoDeclaradosNaJanela + " treino(s) perdido(s)");
+        }
+        if (!declarados.isEmpty()) {
+            partes.add(declarados.size() + " pulo(s) declarado(s) pelo atleta (" + motivos(declarados) + ")");
+        }
+        String rationale = String.join(" e ", partes) + " nos últimos 14 dias"
                 + (parciaisNaJanela > 0 ? "; " + parciaisNaJanela + " parcial(is), fora da contagem" : "") + ".";
+        List<Evidencia> evidencias = new ArrayList<>(List.of(
+                new Evidencia("Treinos perdidos (14d)", Long.toString(naoDeclaradosNaJanela)),
+                new Evidencia("Treinos parciais (14d)", Long.toString(parciaisNaJanela))));
+        List<String> sourceRules = new ArrayList<>(List.of(SOURCE_ADERENCIA, "TreinoExecucaoStatus.PERDIDO"));
+        if (!declarados.isEmpty()) {
+            evidencias.add(new Evidencia("Pulos declarados (14d)", declarados.size() + " (" + motivos(declarados) + ")"));
+            sourceRules.add("TreinoPlanejado.puladoEm");
+        }
         return Optional.of(new SinalAtencao(MotivoAtencao.ADERENCIA, severidade,
-                List.of(new Evidencia("Treinos perdidos (14d)", Long.toString(perdidosNaJanela)),
-                        new Evidencia("Treinos parciais (14d)", Long.toString(parciaisNaJanela))),
-                rationale,
-                List.of(SOURCE_ADERENCIA, "TreinoExecucaoStatus.PERDIDO")));
+                List.copyOf(evidencias), rationale, List.copyOf(sourceRules)));
+    }
+
+    /**
+     * Pulo declarado com motivo {@code DOR} na janela → ALTA, com a data de cada um como evidência
+     * (fix-weekly-close-jump-reason, Q11). Sem pulo por dor → sem sinal.
+     */
+    public Optional<SinalAtencao> avaliarPuloComDor(List<DeclaredSkipSignal> declarados) {
+        List<LocalDate> datas = declarados.stream()
+                .filter(d -> d.reason() == MotivoPulo.DOR)
+                .map(DeclaredSkipSignal::date)
+                .sorted()
+                .toList();
+        if (datas.isEmpty()) {
+            return Optional.empty();
+        }
+        List<Evidencia> evidencias = datas.stream()
+                .map(d -> new Evidencia("Pulo declarado por dor", d.toString()))
+                .toList();
+        String rationale = "Atleta declarou " + datas.size() + " pulo(s) por dor nos últimos 14 dias.";
+        return Optional.of(new SinalAtencao(MotivoAtencao.PULO_DOR, Severidade.ALTA, evidencias, rationale,
+                List.of(SOURCE_PULO_DOR, "TreinoPlanejado.motivoPulo")));
+    }
+
+    private static String motivos(List<DeclaredSkipSignal> declarados) {
+        return declarados.stream()
+                .map(d -> d.reason() != null ? d.reason().name().toLowerCase().replace('_', ' ') : "sem motivo")
+                .collect(Collectors.joining(", "));
     }
 
     /** Inatividade via dias desde a última atividade. ≥14 → ALTA; 7-13 → MEDIA; <7 ou nulo → sem sinal. */

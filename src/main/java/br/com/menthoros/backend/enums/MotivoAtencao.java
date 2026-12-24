@@ -19,6 +19,7 @@ public enum MotivoAtencao {
     PROVA_ATLETA(45, "Revise a prova e o plano das próximas semanas."),
     SOBRECARGA(40, "Reduzir a progressão da semana ou inserir recuperação ativa; evitar novo aumento de carga."),
     SEM_PLANO(35, "Atleta sem plano ativo: gerar ou ativar um plano de treino."),
+    PULO_DOR(32, "Atleta pulou treino por dor: conversar com ele antes de manter a carga da semana."),
     ADERENCIA(30, "Falar com o atleta sobre os treinos perdidos e ajustar o plano à rotina real."),
     LIBERACAO_SOLICITADA(15, "Atleta pediu liberação da lesão: confirmar a liberação ou manter a restrição."),
     INATIVIDADE(20, "Contatar o atleta: sem atividade na janela; verificar status e engajamento."),
