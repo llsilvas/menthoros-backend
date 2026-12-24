@@ -471,9 +471,74 @@ class AtletaProgressServiceImplTest {
             assertThat(r.nota()).isNotBlank();
         }
 
+        @Test
+        @DisplayName("1.12 — vários realizados no mesmo dia: RPE do último registrado com RPE, sem olhar o sem RPE")
+        void variosRealizadosNoDiaLeUltimoComRpe() {
+            LocalDate ontem = HOJE.minusDays(1);
+            TreinoRealizado manha = realizadoDoDia(ontem, 5, ontem.atTime(7, 0));
+            TreinoRealizado tarde = realizadoDoDia(ontem, 9, ontem.atTime(18, 0));
+            TreinoRealizado noiteSemRpe = realizadoDoDia(ontem, null, ontem.atTime(21, 0));
+            when(planoMetadadosRepository.findByAtletaId(atletaId)).thenReturn(Optional.of(meta(10.0, 50.0, 44.0)));
+            when(treinoRealizadoRepository.findTopByAtletaIdOrderByDataTreinoDesc(atletaId)).thenReturn(Optional.of(manha));
+            when(treinoRealizadoRepository.findByAtletaIdAndDataTreinoBetween(atletaId, ontem, ontem))
+                    .thenReturn(List.of(manha, noiteSemRpe, tarde));
+
+            ReadinessDto r = service.getReadinessAtual(atletaId);
+
+            assertThat(r.fatores().ultimoRpe()).isEqualTo(9);
+        }
+
+        @Test
+        @DisplayName("1.12 — mesmo criadoEm: desempata pelo id, independente da ordem da consulta")
+        void desempatePorId() {
+            LocalDate ontem = HOJE.minusDays(1);
+            TreinoRealizado a = realizadoDoDia(ontem, 4, ontem.atTime(8, 0));
+            a.setId(UUID.fromString("00000000-0000-0000-0000-000000000001"));
+            TreinoRealizado b = realizadoDoDia(ontem, 7, ontem.atTime(8, 0));
+            b.setId(UUID.fromString("00000000-0000-0000-0000-000000000002"));
+            when(planoMetadadosRepository.findByAtletaId(atletaId)).thenReturn(Optional.empty());
+            when(treinoRealizadoRepository.findTopByAtletaIdOrderByDataTreinoDesc(atletaId)).thenReturn(Optional.of(a));
+            when(treinoRealizadoRepository.findByAtletaIdAndDataTreinoBetween(atletaId, ontem, ontem))
+                    .thenReturn(List.of(b, a), List.of(a, b));
+
+            Integer primeira = service.getReadinessAtual(atletaId).fatores().ultimoRpe();
+            Integer segunda = service.getReadinessAtual(atletaId).fatores().ultimoRpe();
+
+            assertThat(primeira).isEqualTo(7);
+            assertThat(segunda).isEqualTo(7);
+        }
+
+        @Test
+        @DisplayName("1.12 / A9b — último dia sem nenhum RPE → fator ausente (null), sem herdar RPE de dia anterior")
+        void ultimoDiaSemRpeFatorAusente() {
+            LocalDate ontem = HOJE.minusDays(1);
+            TreinoRealizado concluido = realizadoDoDia(ontem, null, ontem.atTime(9, 0));
+            when(planoMetadadosRepository.findByAtletaId(atletaId)).thenReturn(Optional.of(meta(10.0, 50.0, 44.0)));
+            when(treinoRealizadoRepository.findTopByAtletaIdOrderByDataTreinoDesc(atletaId)).thenReturn(Optional.of(concluido));
+            when(treinoRealizadoRepository.findByAtletaIdAndDataTreinoBetween(atletaId, ontem, ontem))
+                    .thenReturn(List.of(concluido));
+
+            ReadinessDto r = service.getReadinessAtual(atletaId);
+
+            assertThat(r.fatores().ultimoRpe()).isNull();
+            assertThat(r.score()).isEqualTo(75); // sem RPE, nenhum ajuste: o fator falta, não vale zero
+        }
+
+        private TreinoRealizado realizadoDoDia(LocalDate data, Integer rpe, java.time.LocalDateTime criadoEm) {
+            TreinoRealizado t = new TreinoRealizado();
+            t.setId(UUID.randomUUID());
+            t.setDataTreino(data);
+            t.setPercepcaoEsforco(rpe);
+            t.setCriadoEm(criadoEm);
+            return t;
+        }
+
         private void stubReadiness(Double tsbProntidao, Integer rpe) {
             when(planoMetadadosRepository.findByAtletaId(atletaId)).thenReturn(Optional.of(meta(tsbProntidao, 50.0, 44.0)));
-            when(treinoRealizadoRepository.findTopByAtletaIdOrderByDataTreinoDesc(atletaId)).thenReturn(Optional.of(treinoRpe(rpe)));
+            TreinoRealizado ultimo = treinoRpe(rpe);
+            when(treinoRealizadoRepository.findTopByAtletaIdOrderByDataTreinoDesc(atletaId)).thenReturn(Optional.of(ultimo));
+            when(treinoRealizadoRepository.findByAtletaIdAndDataTreinoBetween(atletaId, ultimo.getDataTreino(), ultimo.getDataTreino()))
+                    .thenReturn(List.of(ultimo));
         }
 
         private CheckinProntidao checkin(LocalDate data, BigDecimal readinessScore, NivelProntidao nivelProntidao) {
@@ -747,6 +812,33 @@ class AtletaProgressServiceImplTest {
         }
 
         @Test
+        @DisplayName("1.12 — PERDIDO declarado sem motivo expõe puladoEm; PERDIDO sem declaração omite")
+        void puladoEmSoNoDeclarado() {
+            TreinoPlanejado declarado = new TreinoPlanejado();
+            declarado.setDataTreino(HOJE);
+            declarado.setTipoTreino(TipoTreino.FACIL);
+            declarado.setStatusTreino(br.com.menthoros.backend.enums.TreinoExecucaoStatus.PERDIDO);
+            declarado.setPuladoEm(HOJE.atTime(7, 30));
+            TreinoPlanejado semRegistro = new TreinoPlanejado();
+            semRegistro.setDataTreino(HOJE);
+            semRegistro.setTipoTreino(TipoTreino.FACIL);
+            semRegistro.setStatusTreino(br.com.menthoros.backend.enums.TreinoExecucaoStatus.PERDIDO);
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE, HOJE.plusDays(14)))
+                    .thenReturn(List.of(declarado), List.of(semRegistro));
+            when(metricasDiariasRepository.findLatestByAtletaId(atletaId)).thenReturn(Optional.empty());
+            when(treinoRealizadoRepository.findByAtletaIdAndDataTreino(atletaId, HOJE)).thenReturn(List.of());
+
+            AtletaHomeDto.ProximoTreino comDeclaracao = service.getHome(atletaId).proximoTreino();
+            AtletaHomeDto.ProximoTreino semDeclaracao = service.getHome(atletaId).proximoTreino();
+
+            assertThat(comDeclaracao.puladoEm()).isEqualTo(HOJE.atTime(7, 30));
+            assertThat(comDeclaracao.motivoPulo()).isNull();
+            assertThat(comDeclaracao.statusTreino()).isEqualTo("PERDIDO");
+            assertThat(semDeclaracao.puladoEm()).isNull();
+            assertThat(semDeclaracao.statusTreino()).isEqualTo("PERDIDO");
+        }
+
+        @Test
         @DisplayName("próximo treino pendente: statusTreino presente, motivoPulo ausente")
         void proximoTreinoPendente() {
             TreinoPlanejado tp = new TreinoPlanejado();
@@ -810,7 +902,7 @@ class AtletaProgressServiceImplTest {
         @Test
         @DisplayName("delega para AdherenceCalculator com o tenantId resolvido e repassa o retorno")
         void delegaParaCalculator() {
-            List<AderenciasSemanalDto> esperado = List.of(new AderenciasSemanalDto(LocalDate.of(2026, 6, 15), 2, 1, 50));
+            List<AderenciasSemanalDto> esperado = List.of(new AderenciasSemanalDto(LocalDate.of(2026, 6, 15), 2, new java.math.BigDecimal("1"), 50, 0));
             when(adherenceCalculator.getAderenciaSemanal(atletaId, tenantId, 8)).thenReturn(esperado);
 
             var resultado = service.getAderenciaSemanal(atletaId, 8);
@@ -841,7 +933,7 @@ class AtletaProgressServiceImplTest {
         @Test
         @DisplayName("delega para AdherenceCalculator com o tenantId resolvido e repassa o retorno")
         void delegaParaCalculator() {
-            Aderencia4SemanasDto esperado = new Aderencia4SemanasDto(2, 3, 67);
+            Aderencia4SemanasDto esperado = new Aderencia4SemanasDto(new java.math.BigDecimal("2"), 3, 67);
             when(adherenceCalculator.getAderencia4Semanas(atletaId, tenantId)).thenReturn(esperado);
 
             var resultado = service.getAderencia4Semanas(atletaId);
@@ -1004,6 +1096,7 @@ class AtletaProgressServiceImplTest {
 
     private TreinoRealizado treinoRpe(int rpe) {
         TreinoRealizado t = new TreinoRealizado();
+        t.setDataTreino(HOJE.minusDays(1));
         t.setPercepcaoEsforco(rpe);
         return t;
     }

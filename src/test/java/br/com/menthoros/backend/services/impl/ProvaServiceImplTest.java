@@ -946,15 +946,36 @@ class ProvaServiceImplTest {
         }
 
         @Test
-        @DisplayName("atleta muda só nome e tempo objetivo → continua revisada")
+        @DisplayName("atleta muda só o nome → continua revisada")
         void mudaSoNome() {
-            atletaAtualiza(p -> {
-                p.setNomeProva("Outro nome");
-                p.setTempoObjetivo(Duration.ofHours(3).plusMinutes(30));
-            });
+            atletaAtualiza(p -> p.setNomeProva("Outro nome"));
 
             assertThat(prova.isRevisadaPeloCoach()).isTrue();
             assertThat(prova.getMotivoRevisao()).isNull();
+        }
+
+        @Test
+        @DisplayName("P10: atleta muda só o tempo objetivo → TEMPO_ALTERADO")
+        void mudaTempoObjetivo() {
+            atletaAtualiza(p -> p.setTempoObjetivo(Duration.ofHours(3).plusMinutes(30)));
+
+            assertThat(prova.isRevisadaPeloCoach()).isFalse();
+            assertThat(prova.getMotivoRevisao()).isEqualTo(MotivoRevisaoProva.TEMPO_ALTERADO);
+        }
+
+        @Test
+        @DisplayName("P10: prova já pendente mantém motivo e alvo anterior quando só o tempo muda")
+        void tempoNaoSobrescrevePendencia() {
+            // o helper zera a pendência antes; ela é recriada junto da mudança, como veio do banco
+            atletaAtualiza(p -> {
+                p.setRevisadaPeloCoach(false);
+                p.setMotivoRevisao(MotivoRevisaoProva.ALVO_TROCADA);
+                p.setAlvoAnteriorNome("Meia do Rio");
+                p.setTempoObjetivo(Duration.ofHours(3).plusMinutes(30));
+            });
+
+            assertThat(prova.getMotivoRevisao()).isEqualTo(MotivoRevisaoProva.ALVO_TROCADA);
+            assertThat(prova.getAlvoAnteriorNome()).isEqualTo("Meia do Rio");
         }
 
         @Test
@@ -965,6 +986,7 @@ class ProvaServiceImplTest {
             org.mockito.Mockito.doAnswer(inv -> {
                 Prova p = inv.getArgument(1);
                 p.setDataProva(p.getDataProva().plusDays(7));
+                p.setTempoObjetivo(Duration.ofHours(3));
                 return null;
             }).when(provaMapper).updateEntity(eq(inputDto), eq(prova));
             when(provaRepository.save(prova)).thenReturn(prova);

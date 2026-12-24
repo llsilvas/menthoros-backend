@@ -78,6 +78,10 @@ public class TreinoPlanejado extends TreinoBase{
     @Column(name = "pulado_em")
     private LocalDateTime puladoEm;
 
+    // Fração declarada pelo atleta no PARCIAL (fix-athlete-partial-execution, D10); nula fora de PARCIAL.
+    @Column(name = "fracao_execucao", precision = 4, scale = 3)
+    private BigDecimal fracaoExecucao;
+
     // Marca da edição depois da aprovação (coach-editar-treino-aprovado, D3); nula = nunca editado.
     @Column(name = "edited_after_approval_at")
     private Instant editedAfterApprovalAt;
@@ -107,6 +111,23 @@ public class TreinoPlanejado extends TreinoBase{
     public void limparPulo() {
         this.motivoPulo = null;
         this.puladoEm = null;
+    }
+
+    /** Pulo avisado pelo atleta. PERDIDO sem carimbo veio do encerramento da semana, não do atleta. */
+    public boolean isPuloDeclarado() {
+        return statusTreino == TreinoExecucaoStatus.PERDIDO && puladoEm != null;
+    }
+
+    /**
+     * Declara o pulo, de hoje ou retroativo: PERDIDO, motivo da última declaração e carimbo da
+     * primeira (Q10). Quem chama já recusou os estados que não aceitam pulo.
+     */
+    public void declararPulo(MotivoPulo motivo, LocalDateTime agora) {
+        this.statusTreino = TreinoExecucaoStatus.PERDIDO;
+        this.motivoPulo = motivo;
+        if (this.puladoEm == null) {
+            this.puladoEm = agora;
+        }
     }
 
     /** Guarda o que o atleta vê aprovado, antes da primeira escrita oculta (add-reopened-plan-derived-views, D1). */
@@ -226,6 +247,20 @@ public class TreinoPlanejado extends TreinoBase{
     public boolean foiRealizado() {
         return statusTreino == TreinoExecucaoStatus.CONCLUIDO &&
                 treinoRealizado != null;
+    }
+
+    /** Valor de leitura do PARCIAL sem fração (D9). */
+    public static final BigDecimal FRACAO_PADRAO_PARCIAL = new BigDecimal("0.500");
+
+    /**
+     * Quanto um PARCIAL conta como cumprido nos leitores de aderência; nulo fora de PARCIAL.
+     * Fração nula vale 0,5 só na leitura, sem gravar a coluna (fix-athlete-partial-execution, D9).
+     */
+    public BigDecimal fracaoCumpridaDoParcial() {
+        if (statusTreino != TreinoExecucaoStatus.PARCIAL) {
+            return null;
+        }
+        return fracaoExecucao != null ? fracaoExecucao : FRACAO_PADRAO_PARCIAL;
     }
 
     /**

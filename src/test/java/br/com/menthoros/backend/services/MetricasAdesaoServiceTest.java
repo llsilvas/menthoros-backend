@@ -7,6 +7,7 @@ import br.com.menthoros.backend.dto.output.SemanaAdesaoDiariaDto;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.TreinoPlanejado;
 import br.com.menthoros.backend.entity.TreinoRealizado;
+import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
 import br.com.menthoros.backend.exception.ResourceNotFoundException;
 import br.com.menthoros.backend.multitenancy.TenantContext;
 import br.com.menthoros.backend.repository.AtletaRepository;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.temporal.WeekFields;
@@ -31,6 +33,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -176,6 +179,23 @@ class MetricasAdesaoServiceTest {
         }
 
         @Test
+        @DisplayName("2.10 — semana com um PARCIAL continua com contagem inteira de realizados (D13, fora do decimal)")
+        void semanaComParcialContagemInteira() {
+            LocalDate dataPassada = LocalDate.of(2026, 5, 4);
+            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+            // 2 planejados (um deles PARCIAL, sem realizado — D11) e 1 realizado contado pela consulta
+            when(treinoPlanejadoRepository.countPlannedTrainings(eq(atletaId), any(), any())).thenReturn(2);
+            when(treinoRealizadoRepository.countRealizedTrainings(eq(atletaId), any(), any())).thenReturn(1);
+            when(treinoRealizadoRepository.findRealizedTrainingsByWeek(eq(atletaId), any(), any()))
+                    .thenReturn(List.of(treinoRealizado(dataPassada)));
+
+            var semana = service.getAdesaoSemana(atletaId.toString(), dataPassada);
+
+            assertEquals(Integer.valueOf(1), semana.treinosRealizados());
+            assertEquals(50.0, semana.percentualRealizacao());
+        }
+
+        @Test
         @DisplayName("lança ResourceNotFoundException quando o atleta não existe no tenant")
         void atletaInexistente() {
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
@@ -207,7 +227,7 @@ class MetricasAdesaoServiceTest {
             DiaAdesaoDto diaHoje = encontrarDia(dto, hoje);
             assertNotNull(diaHoje);
             assertEquals(1, diaHoje.treinosPlanejados());
-            assertEquals(1, diaHoje.treinosRealizados());
+            assertEquals(new BigDecimal("1.000"), diaHoje.treinosRealizados());
             assertEquals(100.0, diaHoje.percentual());
         }
 
@@ -243,7 +263,7 @@ class MetricasAdesaoServiceTest {
 
             DiaAdesaoDto diaHoje = encontrarDia(dto, hoje);
             assertNotNull(diaHoje);
-            assertEquals(2, diaHoje.treinosRealizados());
+            assertEquals(new BigDecimal("2.000"), diaHoje.treinosRealizados());
             assertEquals(100.0, diaHoje.percentual());   // 200% → limitado a 100
         }
 
@@ -272,6 +292,79 @@ class MetricasAdesaoServiceTest {
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
 
             assertThrows(ResourceNotFoundException.class, () -> service.getAdesaoDiaria(atletaId.toString()));
+        }
+
+        @Test
+        @DisplayName("1.15 — único planejado do dia em PARCIAL com fração nula vale 0,5 (50%) e a coluna continua nula")
+        void parcialSemFracaoValeMeio() {
+            LocalDate hoje = LocalDate.now();
+            TreinoPlanejado parcial = treinoParcial(hoje, null);
+            stubDiaria(List.of(parcial), List.of());
+
+            DiaAdesaoDto dia = encontrarDia(service.getAdesaoDiaria(atletaId.toString()), hoje);
+
+            assertEquals(new BigDecimal("0.500"), dia.treinosRealizados());
+            assertEquals(50.0, dia.percentual());
+            assertNull(parcial.getFracaoExecucao());
+        }
+
+        @Test
+        @DisplayName("1.19 — PARCIAL 0,5 + avulso manual no mesmo dia continua 0,5 (o avulso não completa o parcial)")
+        void parcialComAvulsoNoMesmoDia() {
+            LocalDate hoje = LocalDate.now();
+            stubDiaria(List.of(treinoParcial(hoje, new BigDecimal("0.500"))), List.of(treinoRealizado(hoje)));
+
+            DiaAdesaoDto dia = encontrarDia(service.getAdesaoDiaria(atletaId.toString()), hoje);
+
+            assertEquals(new BigDecimal("0.500"), dia.treinosRealizados());
+            assertEquals(50.0, dia.percentual());
+        }
+
+        @Test
+        @DisplayName("1.27 — PARCIAL 0,5 + planejado com vinculado + avulso → 1.5 de 2 (75%)")
+        void doisPlanejadosUmParcialComAvulso() {
+            LocalDate hoje = LocalDate.now();
+            stubDiaria(List.of(treinoParcial(hoje, new BigDecimal("0.500")), treinoPlanejado(hoje)),
+                    List.of(treinoRealizado(hoje), treinoRealizado(hoje)));
+
+            DiaAdesaoDto dia = encontrarDia(service.getAdesaoDiaria(atletaId.toString()), hoje);
+
+            assertEquals(new BigDecimal("1.500"), dia.treinosRealizados());
+            assertEquals(75.0, dia.percentual());
+        }
+
+        @Test
+        @DisplayName("1.27 — sem o avulso, o mesmo dia vale o mesmo 1.5 de 2 (75%)")
+        void doisPlanejadosUmParcialSemAvulso() {
+            LocalDate hoje = LocalDate.now();
+            stubDiaria(List.of(treinoParcial(hoje, new BigDecimal("0.500")), treinoPlanejado(hoje)),
+                    List.of(treinoRealizado(hoje)));
+
+            DiaAdesaoDto dia = encontrarDia(service.getAdesaoDiaria(atletaId.toString()), hoje);
+
+            assertEquals(new BigDecimal("1.500"), dia.treinosRealizados());
+            assertEquals(75.0, dia.percentual());
+        }
+
+        @Test
+        @DisplayName("percentual geral da semana soma a fração do PARCIAL")
+        void percentualGeralComParcial() {
+            LocalDate hoje = LocalDate.now();
+            stubDiaria(List.of(treinoParcial(hoje, new BigDecimal("0.500")), treinoPlanejado(hoje)),
+                    List.of(treinoRealizado(hoje)));
+
+            AdesaoDiariaDto dto = service.getAdesaoDiaria(atletaId.toString());
+
+            SemanaAdesaoDiariaDto semanaHoje = dto.semanas().get(dto.semanas().size() - 1);
+            assertEquals(75.0, semanaHoje.percentualGeral());
+        }
+
+        private void stubDiaria(List<TreinoPlanejado> planejados, List<TreinoRealizado> realizados) {
+            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(eq(atletaId), any(), any()))
+                    .thenReturn(planejados);
+            when(treinoRealizadoRepository.findByAtletaIdAndDataTreinoBetween(eq(atletaId), any(), any()))
+                    .thenReturn(realizados);
         }
     }
 
@@ -340,6 +433,13 @@ class MetricasAdesaoServiceTest {
     private TreinoPlanejado treinoPlanejado(LocalDate data) {
         TreinoPlanejado tp = new TreinoPlanejado();
         tp.setDataTreino(data);
+        return tp;
+    }
+
+    private TreinoPlanejado treinoParcial(LocalDate data, BigDecimal fracao) {
+        TreinoPlanejado tp = treinoPlanejado(data);
+        tp.setStatusTreino(TreinoExecucaoStatus.PARCIAL);
+        tp.setFracaoExecucao(fracao);
         return tp;
     }
 

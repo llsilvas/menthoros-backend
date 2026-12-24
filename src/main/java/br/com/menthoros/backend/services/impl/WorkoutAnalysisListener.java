@@ -8,6 +8,7 @@ import br.com.menthoros.backend.dto.llm.AthleteMessageDto;
 import br.com.menthoros.backend.entity.AnaliseWorkout;
 import br.com.menthoros.backend.entity.TreinoRealizado;
 import br.com.menthoros.backend.enums.AnaliseStatus;
+import br.com.menthoros.backend.enums.AtletaDesfecho;
 import br.com.menthoros.backend.enums.PrimaryAnalysisCause;
 import br.com.menthoros.backend.events.TreinoRegistradoEvent;
 import br.com.menthoros.backend.repository.AiWorkoutAnalysisRepository;
@@ -34,11 +35,16 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import jakarta.annotation.PostConstruct;
 
 import java.nio.charset.StandardCharsets;
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -65,6 +71,9 @@ public class WorkoutAnalysisListener {
     private final MeterRegistry meterRegistry;
 
     private static final String SKILL_PATH = "classpath:skills/analise/workout-analyzer/SKILL.md";
+
+    // Fuso de servidor do backend (SeasonWeekLock.FUSO): o mês do teto é o civil de Brasília (D5, N11).
+    private static final ZoneId FUSO_TETO = ZoneId.of("America/Sao_Paulo");
 
     // Saída estruturada com temperatura alta repetia chaves no JSON (fix-workout-analysis-duplicate-keys).
     // Vale só para esta chamada: a rota COMPLEX segue com a temperatura configurada.
@@ -123,6 +132,7 @@ public class WorkoutAnalysisListener {
             }
 
             AnaliseWorkout analise = createPending(treinoId, tenantId);
+            registrarAlertaDeTeto(tenantId, treino, analise);
 
             try {
                 String skillContent = cachedSkillContent;
@@ -148,9 +158,18 @@ public class WorkoutAnalysisListener {
                 }
 
                 // Chamada 2 (D2): bloco do atleta em PT-BR, com o primary_cause resultante da
-                // chamada 1. Falha vira Optional.empty() dentro do gerador — o COMPLETED do coach
-                // nunca depende dela.
-                Optional<AthleteMessageDto> bloco = athleteMessageGenerator.gerar(promptData, raw.primaryCause());
+                // chamada 1. A falha é capturada aqui, e não no catch de fora, para o COMPLETED do
+                // coach não depender dela; vira o desfecho FALHA (fix-analysis-block-reason, 2.6).
+                Optional<AthleteMessageDto> bloco;
+                boolean geradorFalhou = false;
+                try {
+                    bloco = athleteMessageGenerator.gerar(promptData, raw.primaryCause());
+                } catch (Exception e) {
+                    log.warn("Falha ao gerar bloco do atleta (análise do coach segue intacta): treinoRealizadoId={}: {}",
+                            treinoId, e.getMessage());
+                    bloco = Optional.empty();
+                    geradorFalhou = true;
+                }
 
                 // Métrica de sustentação da cláusula de reversão do gate (product review): quantas
                 // vezes o retorno do atleta nasce remetendo ao coach.
@@ -162,7 +181,7 @@ public class WorkoutAnalysisListener {
                             .increment();
                 }
 
-                applyResult(analise, translated, translationFailed, bloco);
+                applyResult(analise, translated, translationFailed, bloco, geradorFalhou);
                 log.info("Análise concluída: treinoRealizadoId={}, score={}", treinoId, analise.getExecutionScore());
 
             } catch (Exception e) {
@@ -177,6 +196,7 @@ public class WorkoutAnalysisListener {
                 analise.setExecutionScore(null);
                 analise.setRationalePt(null);
                 limparBlocoAtleta(analise);
+                analise.setAtletaDesfecho(AtletaDesfecho.FALHA);
                 analise.setTranslationFailed(false);
                 analise.setErrorMessage(e.getMessage());
                 analise.setAnalyzedAt(Instant.now());
@@ -197,8 +217,63 @@ public class WorkoutAnalysisListener {
                     return novo;
                 });
         analise.setStatus(AnaliseStatus.PENDING);
+        // Reanálise reaproveita a linha: PENDING nunca carrega o desfecho da tentativa anterior.
+        limparBlocoAtleta(analise);
         return analiseRepository.save(analise);
     }
+
+    /**
+     * Teto de custo por atleta (D5): a contagem roda depois do commit, fora da transação da análise —
+     * uma consulta que falhasse aqui dentro marcaria a transação rollback-only e a análise se perderia,
+     * e duas análises concorrentes do mesmo atleta só se veem depois do commit. Rollback não dispara.
+     */
+    private void registrarAlertaDeTeto(UUID tenantId, TreinoRealizado treino, AnaliseWorkout analise) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive() || treino.getAtleta() == null) {
+            return;
+        }
+        UUID atletaId = treino.getAtleta().getId();
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                // Lê o analyzedAt já gravado: o mês é o da conclusão, não o do disparo (N11).
+                verificarTetoDeCusto(tenantId, atletaId, analise.getAnalyzedAt());
+            }
+        });
+    }
+
+    /** Só lê. Nunca corta a análise: qualquer erro é logado e engolido (N9). */
+    private void verificarTetoDeCusto(UUID tenantId, UUID atletaId, Instant analyzedAt) {
+        if (analyzedAt == null) {
+            return;
+        }
+        try {
+            LimitesDoMes mes = limitesDoMes(analyzedAt);
+            long analises = analiseRepository.contarAnalisesDoAtletaNoPeriodo(tenantId, atletaId, mes.inicio(), mes.fim());
+            WorkoutAnalysisProperties.Custo custo = workoutAnalysisProperties.getCusto();
+            BigDecimal estimado = custo.getReferenciaUsd().multiply(BigDecimal.valueOf(analises));
+            if (estimado.compareTo(custo.getTetoAtletaMesUsd()) <= 0) {
+                return;
+            }
+            // Sem tag de atleta: abriria cardinalidade por atleta no Prometheus.
+            Counter.builder("atleta_analise_teto_custo_excedido_total")
+                    .description("Análises que levaram o atleta acima do teto mensal de custo estimado")
+                    .tag("tenant", tenantId.toString())
+                    .register(meterRegistry)
+                    .increment();
+            log.warn("Teto de custo de análise excedido: tenantId={}, atletaId={}, analisesNoMes={}, estimadoUsd={}",
+                    tenantId, atletaId, analises, estimado);
+        } catch (Exception e) {
+            log.error("Falha ao verificar o teto de custo: tenantId={}, atletaId={}: {}", tenantId, atletaId, e.getMessage(), e);
+        }
+    }
+
+    /** {@code [inicio, fim)} do mês civil de Brasília que contém {@code instante}. */
+    static LimitesDoMes limitesDoMes(Instant instante) {
+        ZonedDateTime inicio = instante.atZone(FUSO_TETO).withDayOfMonth(1).toLocalDate().atStartOfDay(FUSO_TETO);
+        return new LimitesDoMes(inicio.toInstant(), inicio.plusMonths(1).toInstant());
+    }
+
+    record LimitesDoMes(Instant inicio, Instant fim) {}
 
     private String loadSkill() {
         try {
@@ -210,7 +285,7 @@ public class WorkoutAnalysisListener {
     }
 
     private void applyResult(AnaliseWorkout analise, AnaliseWorkoutRawDto dto, boolean translationFailed,
-                             Optional<AthleteMessageDto> bloco) {
+                             Optional<AthleteMessageDto> bloco, boolean geradorFalhou) {
         analise.setStatus(AnaliseStatus.COMPLETED);
         analise.setSummaryPt(dto.summary());
         analise.setTechnicalInterpretationPt(dto.technicalInterpretation());
@@ -222,6 +297,9 @@ public class WorkoutAnalysisListener {
         analise.setTranslationFailed(translationFailed);
         analise.setErrorMessage(null);
         aplicarBlocoAtleta(analise, bloco);
+        if (geradorFalhou) {
+            analise.setAtletaDesfecho(AtletaDesfecho.FALHA);
+        }
         analise.setAnalyzedAt(Instant.now());
         analiseRepository.save(analise);
     }
@@ -233,13 +311,18 @@ public class WorkoutAnalysisListener {
         analise.setAtletaEsforco(null);
         analise.setAtletaProximoTreino(null);
         analise.setAtletaBloqueadoMotivo(null);
+        analise.setAtletaDesfecho(null);
     }
 
-    /** Bloco ausente/incompleto → campos nulos sem motivo; bloqueado pelo validador → nulos com motivo. */
+    /**
+     * Bloco ausente/incompleto → VAZIO; bloqueado → nulos com motivo e BLOQUEADO; válido → PUBLICADO.
+     * Ignora o kill switch de propósito (D1): ele corta só a leitura do atleta.
+     */
     private void aplicarBlocoAtleta(AnaliseWorkout analise, Optional<AthleteMessageDto> bloco) {
         limparBlocoAtleta(analise);
 
         if (bloco.isEmpty() || !athleteMessageValidator.completo(bloco.get())) {
+            analise.setAtletaDesfecho(AtletaDesfecho.VAZIO);
             return;
         }
         AthleteMessageDto dto = bloco.get();
@@ -248,6 +331,7 @@ public class WorkoutAnalysisListener {
             log.warn("Bloco do atleta bloqueado pelo validador ({}): treinoRealizadoId={}",
                     motivo.get(), analise.getTreinoRealizadoId());
             analise.setAtletaBloqueadoMotivo(motivo.get());
+            analise.setAtletaDesfecho(AtletaDesfecho.BLOQUEADO);
             return;
         }
         // Barreira semântica (decisão 0.3): o regex pega jargão, não intenção. Fail-open no
@@ -256,11 +340,13 @@ public class WorkoutAnalysisListener {
             log.warn("Bloco do atleta bloqueado pelo classificador: treinoRealizadoId={}",
                     analise.getTreinoRealizadoId());
             analise.setAtletaBloqueadoMotivo(AthleteMessageClassifier.MOTIVO_CLASSIFICADOR);
+            analise.setAtletaDesfecho(AtletaDesfecho.BLOQUEADO);
             return;
         }
         analise.setAtletaReconhecimento(dto.recognition());
         analise.setAtletaComoFoi(dto.howItWent());
         analise.setAtletaEsforco(dto.effortReading());
         analise.setAtletaProximoTreino(dto.nextWorkoutTip());
+        analise.setAtletaDesfecho(AtletaDesfecho.PUBLICADO);
     }
 }

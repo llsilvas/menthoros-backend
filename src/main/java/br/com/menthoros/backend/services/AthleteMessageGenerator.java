@@ -7,7 +7,6 @@ import br.com.menthoros.backend.routing.TaskComplexity;
 import br.com.menthoros.backend.services.prompt.PromptTemplateLoader;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Component;
@@ -21,10 +20,9 @@ import java.util.Optional;
  * numérico mais o {@code primary_cause} resultante, e usa a rota {@code SIMPLE} —
  * quatro frases curtas não precisam de raciocínio complexo.
  *
- * <p>Falha aqui NUNCA falha a análise do coach: qualquer exceção vira {@link Optional#empty()}
- * e o atleta apenas não vê o card.
+ * <p>Falha aqui NUNCA falha a análise do coach, mas propaga (fix-analysis-block-reason, 2.6): o
+ * listener a captura e grava o desfecho {@code FALHA}, distinto de {@code VAZIO}.
  */
-@Slf4j
 @Component
 @RequiredArgsConstructor
 public class AthleteMessageGenerator {
@@ -55,24 +53,20 @@ public class AthleteMessageGenerator {
      *
      * @param promptData   JSON numérico do treino ({@link WorkoutAnalysisPromptDataBuilder})
      * @param primaryCause causa resultante da análise do coach (chamada 1)
-     * @return o bloco do atleta, ou vazio quando a chamada falha ou devolve nada
+     * @return o bloco do atleta, ou vazio quando o modelo devolve nada
+     * @throws RuntimeException quando a chamada falha — o chamador grava o desfecho {@code FALHA}
      */
     public Optional<AthleteMessageDto> gerar(String promptData, PrimaryAnalysisCause primaryCause) {
-        try {
-            String userPrompt = templateLoader.loadAndFormat(
-                    USER_PROMPT_TEMPLATE, promptData, String.valueOf(primaryCause));
+        String userPrompt = templateLoader.loadAndFormat(
+                USER_PROMPT_TEMPLATE, promptData, String.valueOf(primaryCause));
 
-            ChatClient simple = modelRouter.route(TaskComplexity.SIMPLE);
-            AthleteMessageDto dto = simple.prompt()
-                    .system(cachedSkillContent)
-                    .user(userPrompt)
-                    .call()
-                    .entity(AthleteMessageDto.class);
+        ChatClient simple = modelRouter.route(TaskComplexity.SIMPLE);
+        AthleteMessageDto dto = simple.prompt()
+                .system(cachedSkillContent)
+                .user(userPrompt)
+                .call()
+                .entity(AthleteMessageDto.class);
 
-            return Optional.ofNullable(dto);
-        } catch (Exception e) {
-            log.warn("Falha ao gerar bloco do atleta (análise do coach segue intacta): {}", e.getMessage());
-            return Optional.empty();
-        }
+        return Optional.ofNullable(dto);
     }
 }

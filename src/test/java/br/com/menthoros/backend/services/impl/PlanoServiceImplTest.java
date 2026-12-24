@@ -78,6 +78,9 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class PlanoServiceImplTest {
 
+    /** Relógio do AtletaHojeResolver; hoje = 2026-11-05 por padrão, trocado pelos testes de 1.17/1.18. */
+    private java.time.Clock relogioDoAtleta = java.time.Clock.fixed(java.time.Instant.parse("2026-11-05T15:00:00Z"), java.time.ZoneOffset.UTC);
+
     @Mock
     private IaService iaService;
     @Mock
@@ -174,7 +177,12 @@ class PlanoServiceImplTest {
                         new br.com.menthoros.backend.services.helper.AtletaHojeResolver(java.time.Clock.fixed(
                                 java.time.Instant.parse("2026-11-05T15:00:00Z"), java.time.ZoneOffset.UTC)),
                         new br.com.menthoros.backend.services.helper.ApprovedWorkoutEditPolicy(),
-                        integracaoExternaRepository));
+                        integracaoExternaRepository),
+                new br.com.menthoros.backend.services.helper.AtletaHojeResolver(new java.time.Clock() {
+                    @Override public java.time.ZoneId getZone() { return java.time.ZoneOffset.UTC; }
+                    @Override public java.time.Clock withZone(java.time.ZoneId zona) { return relogioDoAtleta.withZone(zona); }
+                    @Override public java.time.Instant instant() { return relogioDoAtleta.instant(); }
+                }));
 
         tenantId = UUID.randomUUID();
         TenantContext.setTenantId(tenantId);
@@ -2097,6 +2105,98 @@ class PlanoServiceImplTest {
     @Nested
     @DisplayName("buscarPlanoPorAtleta")
     class BuscarPlanoPorAtleta {
+
+        @Test
+        @DisplayName("1.17 — atleta recebe hoje no fuso dele: segunda 01:00 UTC em São Paulo ainda é domingo")
+        void hojeNoFusoDoAtleta() {
+            relogioDoAtleta = java.time.Clock.fixed(java.time.Instant.parse("2026-12-21T01:00:00Z"), java.time.ZoneOffset.UTC);
+            Atleta dono = new Atleta();
+            dono.setTimezone("America/Sao_Paulo");
+            PlanoSemanal plano = semana(dono, java.time.LocalDate.of(2026, 12, 14));
+
+            PlanoSemanalOutputDto resultado = atletaVe(UUID.randomUUID(), plano);
+
+            assertThat(resultado.hoje()).isEqualTo(java.time.LocalDate.of(2026, 12, 20));
+        }
+
+        @Test
+        @DisplayName("1.17 — leitura do treinador não ganha hoje")
+        void treinadorSemHoje() {
+            UUID atletaId = UUID.randomUUID();
+            PlanoSemanal plano = criarPlanoSemanalMock();
+            when(planoSemanalRepository.findAtivosPorAtleta(atletaId, tenantId)).thenReturn(List.of(plano));
+            stubSaida(plano);
+
+            assertThat(planoService.buscarPlanoPorAtleta(atletaId, false).hoje()).isNull();
+        }
+
+        @Test
+        @DisplayName("1.18 — sábado com a semana seguinte já aprovada: atleta continua na corrente")
+        void sabadoFicaNaSemanaCorrente() {
+            relogioDoAtleta = java.time.Clock.fixed(java.time.Instant.parse("2026-12-19T15:00:00Z"), java.time.ZoneOffset.UTC);
+            Atleta dono = new Atleta();
+            PlanoSemanal seguinte = semana(dono, java.time.LocalDate.of(2026, 12, 21));
+            PlanoSemanal corrente = semana(dono, java.time.LocalDate.of(2026, 12, 14));
+            UUID atletaId = UUID.randomUUID();
+            when(planoSemanalRepository.findVisiveisParaAtletaOrderBySemanaInicioDesc(atletaId, tenantId))
+                    .thenReturn(List.of(seguinte, corrente));
+            stubSaida(corrente);
+
+            assertThat(planoService.buscarPlanoPorAtleta(atletaId, true).id()).isEqualTo(corrente.getId().toString());
+        }
+
+        @Test
+        @DisplayName("1.18 — segunda: atleta vai para a semana nova")
+        void segundaVaiParaASemanaNova() {
+            relogioDoAtleta = java.time.Clock.fixed(java.time.Instant.parse("2026-12-21T15:00:00Z"), java.time.ZoneOffset.UTC);
+            Atleta dono = new Atleta();
+            PlanoSemanal seguinte = semana(dono, java.time.LocalDate.of(2026, 12, 21));
+            PlanoSemanal corrente = semana(dono, java.time.LocalDate.of(2026, 12, 14));
+            UUID atletaId = UUID.randomUUID();
+            when(planoSemanalRepository.findVisiveisParaAtletaOrderBySemanaInicioDesc(atletaId, tenantId))
+                    .thenReturn(List.of(seguinte, corrente));
+            stubSaida(seguinte);
+
+            assertThat(planoService.buscarPlanoPorAtleta(atletaId, true).id()).isEqualTo(seguinte.getId().toString());
+        }
+
+        @Test
+        @DisplayName("1.18 — nenhum visível contém o hoje: devolve o mais recente, como antes")
+        void semSemanaDoHojeCaiNoMaisRecente() {
+            relogioDoAtleta = java.time.Clock.fixed(java.time.Instant.parse("2027-01-10T15:00:00Z"), java.time.ZoneOffset.UTC);
+            Atleta dono = new Atleta();
+            PlanoSemanal recente = semana(dono, java.time.LocalDate.of(2026, 12, 21));
+            PlanoSemanal antiga = semana(dono, java.time.LocalDate.of(2026, 12, 14));
+            UUID atletaId = UUID.randomUUID();
+            when(planoSemanalRepository.findVisiveisParaAtletaOrderBySemanaInicioDesc(atletaId, tenantId))
+                    .thenReturn(List.of(recente, antiga));
+            stubSaida(recente);
+
+            assertThat(planoService.buscarPlanoPorAtleta(atletaId, true).id()).isEqualTo(recente.getId().toString());
+        }
+
+        private PlanoSemanal semana(Atleta dono, java.time.LocalDate segunda) {
+            PlanoSemanal plano = criarPlanoSemanalMock();
+            plano.setAtleta(dono);
+            plano.setReviewStatus(PlanoReviewStatus.APROVADO);
+            plano.setSemanaInicio(segunda);
+            plano.setSemanaFim(segunda.plusDays(6));
+            return plano;
+        }
+
+        private PlanoSemanalOutputDto atletaVe(UUID atletaId, PlanoSemanal plano) {
+            when(planoSemanalRepository.findVisiveisParaAtletaOrderBySemanaInicioDesc(atletaId, tenantId))
+                    .thenReturn(List.of(plano));
+            stubSaida(plano);
+            return planoService.buscarPlanoPorAtleta(atletaId, true);
+        }
+
+        private void stubSaida(PlanoSemanal plano) {
+            when(treinoRealizadoRepository.findByAtletaIdAndTenantIdAndDataTreinoBetween(
+                    any(), any(), any(), any())).thenReturn(List.of());
+            when(planoSemanalMapper.toOutputDto(plano)).thenReturn(planoSemanalOutputDtoStub(0.0).toBuilder()
+                    .id(plano.getId().toString()).treinosPlanejados(List.of()).build());
+        }
 
         private br.com.menthoros.backend.dto.output.TreinoPlanejadoOutputDto treinoDto(UUID realizadoId) {
             return br.com.menthoros.backend.dto.output.TreinoPlanejadoOutputDto.builder()

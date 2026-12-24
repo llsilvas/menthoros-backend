@@ -18,6 +18,8 @@ import br.com.menthoros.backend.enums.ClearanceSignal;
 import br.com.menthoros.backend.enums.InjuryAuthorRole;
 import br.com.menthoros.backend.enums.InjuryEventKind;
 import br.com.menthoros.backend.enums.MotivoAtencao;
+import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
+import br.com.menthoros.backend.entity.TreinoPlanejado;
 import br.com.menthoros.backend.enums.Sensacao;
 import br.com.menthoros.backend.enums.Severidade;
 import br.com.menthoros.backend.enums.TipoTreino;
@@ -203,6 +205,107 @@ class CoachAttentionQueueServiceImplTest {
             service.getAttentionQueue();
 
             verify(atletaRepository).findAtivosByTenantIdOrderByNome(tenantId);
+        }
+
+        @Test
+        @DisplayName("1.6 — 2 PERDIDO + 1 PARCIAL → sem item ADERENCIA (o PARCIAL não soma; MEDIA não chega à fila)")
+        void doisPerdidosUmParcialSemItem() {
+            Atleta atleta = atletaAtivo("Gil", true);
+            roster(atleta);
+            semTsb(atleta);
+            comPlanoSemAlertas(atleta);
+            comPlanejados(atleta, TreinoExecucaoStatus.PERDIDO, TreinoExecucaoStatus.PERDIDO, TreinoExecucaoStatus.PARCIAL);
+            semAtividade(atleta);
+
+            assertThat(service.getAttentionQueue()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("1.19 — só PARCIAL na janela → sem item ADERENCIA")
+        void soParcialSemItem() {
+            Atleta atleta = atletaAtivo("Ivo", true);
+            roster(atleta);
+            semTsb(atleta);
+            comPlanoSemAlertas(atleta);
+            comPlanejados(atleta, TreinoExecucaoStatus.PARCIAL);
+            semAtividade(atleta);
+
+            assertThat(service.getAttentionQueue()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("1.6 — 3 PERDIDO + 1 PARCIAL → item ALTA com perdidos = 3, parciais = 1 e sourceRules sem PARCIAL")
+        void tresPerdidosUmParcialItemAlta() {
+            Atleta atleta = atletaAtivo("Hel", true);
+            roster(atleta);
+            semTsb(atleta);
+            comPlanoSemAlertas(atleta);
+            comPlanejados(atleta, TreinoExecucaoStatus.PERDIDO, TreinoExecucaoStatus.PERDIDO,
+                    TreinoExecucaoStatus.PERDIDO, TreinoExecucaoStatus.PARCIAL, TreinoExecucaoStatus.REALIZADO);
+            semAtividade(atleta);
+
+            assertThat(service.getAttentionQueue()).singleElement().satisfies(item -> {
+                assertThat(item.primaryReason()).isEqualTo(MotivoAtencao.ADERENCIA);
+                assertThat(item.severity()).isEqualTo(Severidade.ALTA);
+                assertThat(item.evidence()).contains(
+                        new CoachAttentionItemOutputDto.Evidencia("Treinos perdidos (14d)", "3"),
+                        new CoachAttentionItemOutputDto.Evidencia("Treinos parciais (14d)", "1"));
+                assertThat(item.explanation().sourceRules()).noneMatch(r -> r.contains("PARCIAL"));
+            });
+        }
+
+        @Test
+        @DisplayName("1.13/1.10 — 1 pulo com DOR + 1 falta → item ALTA PULO_DOR, ADERENCIA em motivos, data do pulo uma vez")
+        void puloComDorChegaAFila() {
+            Atleta atleta = atletaAtivo("Ivo", true);
+            roster(atleta);
+            semTsb(atleta);
+            comPlanoSemAlertas(atleta);
+            LocalDate dia = LocalDate.now(CLOCK).minusDays(2);
+            comPlanejados(atleta, declarado(dia, br.com.menthoros.backend.enums.MotivoPulo.DOR), perdido());
+            semAtividade(atleta);
+
+            assertThat(service.getAttentionQueue()).singleElement().satisfies(item -> {
+                assertThat(item.severity()).isEqualTo(Severidade.ALTA);
+                assertThat(item.primaryReason()).isEqualTo(MotivoAtencao.PULO_DOR);
+                assertThat(item.motivos()).contains(MotivoAtencao.ADERENCIA);
+                assertThat(item.evidence()).filteredOn(e -> e.value().equals(dia.toString())).hasSize(1);
+                assertThat(item.evidence()).contains(new CoachAttentionItemOutputDto.Evidencia("Treinos perdidos (14d)", "1"));
+            });
+        }
+
+        @org.junit.jupiter.params.ParameterizedTest
+        @org.junit.jupiter.params.provider.EnumSource(value = br.com.menthoros.backend.enums.MotivoPulo.class, names = {"CANSADO"})
+        @org.junit.jupiter.params.provider.NullSource
+        @DisplayName("1.13/1.10 — pulo sem DOR (ou sem motivo) + 1 falta → só aderência MEDIA, fora da fila")
+        void puloSemDorFicaForaDaFila(br.com.menthoros.backend.enums.MotivoPulo motivo) {
+            Atleta atleta = atletaAtivo("Juca", true);
+            roster(atleta);
+            semTsb(atleta);
+            comPlanoSemAlertas(atleta);
+            comPlanejados(atleta, declarado(LocalDate.now(CLOCK).minusDays(2), motivo), perdido());
+            semAtividade(atleta);
+
+            assertThat(service.getAttentionQueue()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("1.10 — declarado sem motivo é lido como pulo pelo carimbo, não pelo motivo")
+        void declaradoSemMotivoLidoPeloCarimbo() {
+            Atleta atleta = atletaAtivo("Lia", true);
+            roster(atleta);
+            semTsb(atleta);
+            comPlanoSemAlertas(atleta);
+            LocalDate dia = LocalDate.now(CLOCK).minusDays(2);
+            comPlanejados(atleta, declarado(dia, null), declarado(dia, null), perdido());
+            semAtividade(atleta);
+
+            assertThat(service.getAttentionQueue()).singleElement().satisfies(item -> {
+                assertThat(item.primaryReason()).isEqualTo(MotivoAtencao.ADERENCIA);
+                assertThat(item.evidence()).contains(
+                        new CoachAttentionItemOutputDto.Evidencia("Treinos perdidos (14d)", "1"),
+                        new CoachAttentionItemOutputDto.Evidencia("Pulos declarados (14d)", "2 (sem motivo, sem motivo)"));
+            });
         }
 
         @Test
@@ -663,6 +766,37 @@ class CoachAttentionQueueServiceImplTest {
     private void semPerdidos(Atleta atleta) {
         when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(eq(atleta.getId()), any(), any()))
                 .thenReturn(List.of());
+    }
+
+    private void comPlanejados(Atleta atleta, TreinoPlanejado... planejados) {
+        when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(eq(atleta.getId()), any(), any()))
+                .thenReturn(List.of(planejados));
+    }
+
+    private static TreinoPlanejado declarado(LocalDate dia, br.com.menthoros.backend.enums.MotivoPulo motivo) {
+        TreinoPlanejado tp = perdido();
+        tp.setDataTreino(dia);
+        tp.setPuladoEm(dia.atTime(8, 0));
+        tp.setMotivoPulo(motivo);
+        return tp;
+    }
+
+    private static TreinoPlanejado perdido() {
+        TreinoPlanejado tp = new TreinoPlanejado();
+        tp.setDataTreino(LocalDate.now(CLOCK).minusDays(1));
+        tp.setStatusTreino(TreinoExecucaoStatus.PERDIDO);
+        return tp;
+    }
+
+    private void comPlanejados(Atleta atleta, TreinoExecucaoStatus... status) {
+        List<TreinoPlanejado> planejados = java.util.Arrays.stream(status).map(st -> {
+            TreinoPlanejado tp = new TreinoPlanejado();
+            tp.setDataTreino(LocalDate.now(CLOCK).minusDays(1));
+            tp.setStatusTreino(st);
+            return tp;
+        }).toList();
+        when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(eq(atleta.getId()), any(), any()))
+                .thenReturn(planejados);
     }
 
     private void semAtividade(Atleta atleta) {

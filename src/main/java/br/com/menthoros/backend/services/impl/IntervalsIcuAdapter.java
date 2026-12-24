@@ -150,7 +150,9 @@ public class IntervalsIcuAdapter implements WorkoutChannel {
             IcuEventDto atualizado = client.atualizarEvento(token, externalAthleteId, eventId, payload);
             return PushResult.okAtualizado(atualizado.id());
         } catch (IntervalsIcuApiException e) {
-            if (isStatus(e, 404)) {
+            // 404: evento apagado. 403: o id veio do outro canal (troca de canal) e o evento não é
+            // deste atleta. Nos dois cria de novo; o erro da criação, se houver, é o desfecho.
+            if (isStatus(e, 404) || isStatus(e, 403)) {
                 IcuEventDto criado = client.criarEvento(token, externalAthleteId, payload);
                 return PushResult.okCriado(criado.id());
             }

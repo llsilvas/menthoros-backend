@@ -656,6 +656,28 @@ class CoachAthleteProfileServiceImplTest {
         }
 
         @Test
+        @DisplayName("P3: plano em revisão: treino de prova vinculado não é editável e os demais continuam")
+        void provaVinculadaEmRevisao() {
+            PlanoSemanal plano = planoAprovadoComTreinos();
+            plano.setReviewStatus(PlanoReviewStatus.AGUARDANDO_REVISAO);
+            plano.getTreinosPlanejados().get(0).setTipoTreino(TipoTreino.PROVA);
+            plano.getTreinosPlanejados().get(0).setProva(new br.com.menthoros.backend.entity.Prova());
+            stubPerfilComPlano(plano);
+            when(intervalsIcuConnectionService.conexaoAtiva(atletaId, tenantId)).thenReturn(Optional.empty());
+
+            List<AtletaPerfilCoachOutputDto.TreinoPlanejadoResumoDto> treinos =
+                    service.buscarPerfil(atletaId).planoVigente().treinos();
+
+            assertThat(treinos.get(0).editable()).isFalse();
+            assertThat(treinos.get(0).editRejection()).isEqualTo("PROVA_VINCULADA");
+            assertThat(treinos.get(1).editable()).isTrue();
+
+            plano.getTreinosPlanejados().get(0).setStatusTreino(TreinoExecucaoStatus.REALIZADO);
+            assertThat(service.buscarPerfil(atletaId).planoVigente().treinos().get(0).editRejection())
+                    .isEqualTo("NOT_PENDING");
+        }
+
+        @Test
         @DisplayName("plano em revisão: todo treino é editável, inclusive de dia passado")
         void editableEmRevisao() {
             PlanoSemanal plano = planoAprovadoComTreinos();
@@ -1146,7 +1168,7 @@ class CoachAthleteProfileServiceImplTest {
 
     private void stubAderencia() {
         when(atletaProgressService.getAderenciaSemanal(atletaId, 8))
-                .thenReturn(List.of(new AderenciasSemanalDto(LocalDate.of(2026, 6, 16), 5, 4, 80)));
+                .thenReturn(List.of(new AderenciasSemanalDto(LocalDate.of(2026, 6, 16), 5, new java.math.BigDecimal("4"), 80, 0)));
     }
 
     private void stubRecordes() {

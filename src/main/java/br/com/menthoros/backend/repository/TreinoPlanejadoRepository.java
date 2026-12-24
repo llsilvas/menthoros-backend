@@ -88,6 +88,39 @@ public interface TreinoPlanejadoRepository extends BaseRepository<TreinoPlanejad
                                                           @Param("dataFim") LocalDate dataFim);
 
     /**
+     * Treino do atleta por id, só se o plano é visível a ele e o treino não está congelado (mesmos
+     * predicados de {@link #findVisiveisParaAtletaNoPeriodo}). Vazio não diz se o treino existe.
+     *
+     * Idempotent: YES — leitura pura.
+     * Side Effects: NONE
+     * Tenant-aware: YES — filtra por assessoria do plano explicitamente
+     */
+    @Query("""
+       select tp from TreinoPlanejado tp
+       join fetch tp.planoSemanal ps
+       where tp.id = :treinoId
+         and tp.atleta.id = :atletaId
+         and ps.assessoria.id = :tenantId
+         and """ + PlanoSemanalRepository.VISIVEL_AO_ATLETA + """
+         and """ + TREINO_VISIVEL_AO_ATLETA + """
+       """)
+    Optional<TreinoPlanejado> findVisivelParaAtleta(@Param("treinoId") UUID treinoId,
+                                                    @Param("atletaId") UUID atletaId,
+                                                    @Param("tenantId") UUID tenantId);
+
+    /**
+     * Só trava a linha do planejado ({@code FOR NO KEY UPDATE}), sem carregar nada, para quem já tem
+     * o {@code TreinoPlanejado} no contexto e precisa relê-lo depois da trava com
+     * {@code EntityManager.refresh(tp)} (fix-athlete-partial-execution, D18; mesmo padrão de
+     * {@code AtletaRepository.lockRow}). A ordem é o ponto: trava, e só então o refresh lê o estado
+     * commitado. Sem {@code @Transactional}: só trava dentro de uma transação do chamador.
+     * Tenant-aware: YES.
+     */
+    @Query(value = "select id from tb_treino_planejado where id = :id and tenant_id = :tenantId for no key update",
+            nativeQuery = true)
+    Optional<UUID> lockRow(@Param("id") UUID id, @Param("tenantId") UUID tenantId);
+
+    /**
      * {@code true} se o treino existe no tenant e o plano dele é visível ao atleta
      * ({@link PlanoSemanalRepository#VISIVEL_AO_ATLETA}). Gate das escritas por ID de quem não é
      * treinador (fix-athlete-visibility-predicate D6).

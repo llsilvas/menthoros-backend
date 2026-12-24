@@ -356,14 +356,14 @@ public class CoachAthleteProfileServiceImpl implements CoachAthleteProfileServic
     }
 
     /**
-     * Mesma regra do PATCH (coach-editar-treino-aprovado, D1) para o lápis do front. Em revisão tudo
-     * é editável; em plano aprovado, uma consulta de relógio por perfil, nunca por treino. A recusa
+     * Mesma regra do PATCH (coach-editar-treino-aprovado, D1) para o lápis do front. Fora de plano
+     * aprovado só o treino da prova trava (o DTO não leva provaId, este é o sinal); em plano aprovado, uma consulta de relógio por perfil, nunca por treino. A recusa
      * vai ao front para o rótulo do cadeado: ele não deduz o dia, que é o do atleta.
      */
     private Function<TreinoPlanejado, Optional<EditRejection>> recusaDeEdicao(
             PlanoSemanal plano, Atleta atleta, UUID tenantId) {
         if (plano.getReviewStatus() != PlanoReviewStatus.APROVADO) {
-            return tp -> Optional.empty();
+            return approvedWorkoutEditContext::recusaDeTreinoDeProva;
         }
         // Sem a guarda de plano CONCLUIDO da listagem (D1): o perfil mantém o comportamento anterior.
         ApprovedWorkoutEditContext.Resolved ctx = approvedWorkoutEditContext.forHasWatch(

@@ -43,6 +43,8 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
 
     private static final int LIMITE_TREINOS_POR_SEMANA = 14;
     static final String METRICA_REVISAO_MARCADA = "plano_treino_revisao_marcado_total";
+    static final String MENSAGEM_TREINO_DE_PROVA = "O treino da prova é gerado pelo cadastro da prova. "
+            + "Para mudar ou remover, edite ou cancele a prova.";
     static final String MENSAGEM_EXCLUSAO_PLANO_REABERTO =
             "Não dá para excluir treinos enquanto o plano está em revisão. Edite o treino (para tirar a carga, "
                     + "troque por descanso); o atleta vê a mudança quando você aprovar.";
@@ -103,6 +105,13 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
         return output;
     }
 
+    // O treino da prova é espelho do registro da Prova: só muda por ela.
+    private void recusarTreinoDeProva(TreinoPlanejado treino) {
+        if (treino.isVinculadoAProva()) {
+            throw new DomainRuleViolationException(MENSAGEM_TREINO_DE_PROVA);
+        }
+    }
+
     /**
      * Edita campos prescritos de um TreinoPlanejado de um plano AGUARDANDO_REVISAO ou APROVADO.
      * Aplica patch semântico: apenas os campos não-nulos do DTO são alterados. Em plano APROVADO
@@ -145,6 +154,8 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
         TreinoPlanejado treino = treinoPlanejadoRepository
                 .findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Treino não encontrado: " + treinoId));
+
+        recusarTreinoDeProva(treino);
 
         LocalDate novaData = patch.dataTreino() != null && !patch.dataTreino().equals(treino.getDataTreino())
                 ? patch.dataTreino() : null;
@@ -209,16 +220,16 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
         if (plano.getReviewStatus() == PlanoReviewStatus.APROVADO) {
             throw new DomainRuleViolationException("Treino de plano aprovado não pode ser excluído.");
         }
+        TreinoPlanejado treinoPlanejado = treinoPlanejadoRepository
+                .findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId)
+                .orElseThrow(() -> new DomainNotFoundException("Treino não encontrado: " + treinoId));
+        recusarTreinoDeProva(treinoPlanejado);
         // Sem marcador para esconder uma ausência: o treino sumiria do atleta na hora (D9).
         if (plano.isReaberto()) {
             throw new DomainRuleViolationException(MENSAGEM_EXCLUSAO_PLANO_REABERTO);
         }
 
         log.info("Excluindo treino: planoId={}, treinoId={}", planoId, treinoId);
-
-        TreinoPlanejado treinoPlanejado = treinoPlanejadoRepository
-                .findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId)
-                .orElseThrow(() -> new DomainNotFoundException("Treino não encontrado: " + treinoId));
 
         treinoPlanejadoRepository.delete(treinoPlanejado);
         // Sem isto, save(plano) faz merge em cascata do filho removido ainda presente na coleção

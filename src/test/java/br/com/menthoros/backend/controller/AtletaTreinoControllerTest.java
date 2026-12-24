@@ -59,6 +59,7 @@ class AtletaTreinoControllerTest {
     @MockitoBean private TreinoService treinoService;
     @MockitoBean private AtletaProgressService atletaProgressService;
     @MockitoBean private AtletaTreinoHojeService treinoHojeService;
+    @MockitoBean private br.com.menthoros.backend.services.AtletaPuloRetroativoService puloRetroativoService;
     @MockitoBean private AtletaTreinoFeedbackService treinoFeedbackService;
     @MockitoBean private AtletaWorkoutAnalysisService atletaWorkoutAnalysisService;
     @MockitoBean private br.com.menthoros.backend.services.MelhorEsforcoService melhorEsforcoService;
@@ -255,7 +256,7 @@ class AtletaTreinoControllerTest {
                     LocalDate.of(2026, 8, 27), treinoId, "INTERVALADO", "2x(4' forte)", 45, "Z4", 70, "PENDENTE",
                     null, null,
                     List.of(new TreinoHojeDto.EtapaAlvoDto(1, "INTERVALADO", "Tiro", 4, null, null, null,
-                            AlvoPrimario.FC, 145, 151, null, "4:30-4:45")))));
+                            AlvoPrimario.FC, 145, 151, null, "4:30-4:45")), null, null)));
 
             mockMvc.perform(get("/api/v1/atletas/me/treinos/hoje"))
                     .andExpect(status().isOk())
@@ -278,12 +279,104 @@ class AtletaTreinoControllerTest {
     }
 
     @Nested
+    @DisplayName("POST /api/v1/atletas/me/treinos/hoje/concluir")
+    class PostConcluirHoje {
+
+        @Test
+        @DisplayName("1.24/C1: 200 com REALIZADO e treinoRealizadoId, sem corpo")
+        void conclui() throws Exception {
+            UUID realizadoId = UUID.randomUUID();
+            when(treinoHojeService.concluirHoje(atletaId)).thenReturn(new TreinoHojeDto(
+                    LocalDate.of(2026, 8, 27), UUID.randomUUID(), "FACIL", null, 40, null, null,
+                    "REALIZADO", null, null, null, null, realizadoId));
+
+            mockMvc.perform(post("/api/v1/atletas/me/treinos/hoje/concluir"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.statusTreino").value("REALIZADO"))
+                    .andExpect(jsonPath("$.treinoRealizadoId").value(realizadoId.toString()))
+                    .andExpect(jsonPath("$.fracaoExecucao").doesNotExist());
+        }
+
+        @Test
+        @DisplayName("1.24/C3: regra de domínio → 422 com a mensagem do serviço")
+        void regraDeNegocio() throws Exception {
+            when(treinoHojeService.concluirHoje(atletaId))
+                    .thenThrow(new DomainRuleViolationException("Execução parcial já declarada"));
+
+            mockMvc.perform(post("/api/v1/atletas/me/treinos/hoje/concluir"))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.message").value("Execução parcial já declarada"));
+        }
+    }
+
+    @Nested
+    @DisplayName("POST /api/v1/atletas/me/treinos/hoje/parcial")
+    class PostParcialHoje {
+
+        @Test
+        @DisplayName("1.24/C2: 200 com PARCIAL, fracaoExecucao e sem treinoRealizadoId")
+        void parcial() throws Exception {
+            when(treinoHojeService.declararParcialHoje(atletaId,
+                    new br.com.menthoros.backend.dto.input.ExecucaoParcialInputDto(2, null)))
+                    .thenReturn(new TreinoHojeDto(LocalDate.of(2026, 8, 27), UUID.randomUUID(), "INTERVALADO",
+                            null, 40, null, null, "PARCIAL", null, null, null,
+                            new java.math.BigDecimal("0.500"), null));
+
+            mockMvc.perform(post("/api/v1/atletas/me/treinos/hoje/parcial")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"etapasConcluidas\":2}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.statusTreino").value("PARCIAL"))
+                    .andExpect(jsonPath("$.fracaoExecucao").value(0.5))
+                    .andExpect(jsonPath("$.treinoRealizadoId").doesNotExist());
+        }
+
+        @Test
+        @DisplayName("200 sem corpo (prescrito zero): o serviço recebe nulo")
+        void semCorpo() throws Exception {
+            when(treinoHojeService.declararParcialHoje(atletaId, null)).thenReturn(new TreinoHojeDto(
+                    LocalDate.of(2026, 8, 27), UUID.randomUUID(), "FACIL", null, null, null, null,
+                    "PARCIAL", null, null, null, null, null));
+
+            mockMvc.perform(post("/api/v1/atletas/me/treinos/hoje/parcial"))
+                    .andExpect(status().isOk());
+        }
+
+        @Test
+        @DisplayName("1.24/C3: etapasConcluidas ou duracaoFeitaMin negativos → 400 sem chamar o serviço")
+        void negativo() throws Exception {
+            mockMvc.perform(post("/api/v1/atletas/me/treinos/hoje/parcial")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"etapasConcluidas\":-1}"))
+                    .andExpect(status().isBadRequest());
+            mockMvc.perform(post("/api/v1/atletas/me/treinos/hoje/parcial")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"duracaoFeitaMin\":-1}"))
+                    .andExpect(status().isBadRequest());
+            verify(treinoHojeService, never()).declararParcialHoje(any(), any());
+        }
+
+        @Test
+        @DisplayName("1.24/C3: fração fora de (0, 1) → 422 com a mensagem")
+        void foraDoIntervalo() throws Exception {
+            when(treinoHojeService.declararParcialHoje(eq(atletaId), any()))
+                    .thenThrow(new DomainRuleViolationException("Fração fora de (0, 1)"));
+
+            mockMvc.perform(post("/api/v1/atletas/me/treinos/hoje/parcial")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"etapasConcluidas\":0}"))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.message").value("Fração fora de (0, 1)"));
+        }
+    }
+
+    @Nested
     @DisplayName("POST /api/v1/atletas/me/treinos/hoje/pular")
     class PostPularHoje {
 
         private TreinoHojeDto pulado(String motivo) {
             return new TreinoHojeDto(LocalDate.of(2026, 8, 27), UUID.randomUUID(), "FACIL", null, 40, null, null,
-                    "PERDIDO", motivo, java.time.LocalDateTime.of(2026, 8, 27, 7, 0), null);
+                    "PERDIDO", motivo, java.time.LocalDateTime.of(2026, 8, 27, 7, 0), null, null, null);
         }
 
         @Test
@@ -334,6 +427,81 @@ class AtletaTreinoControllerTest {
     }
 
     @Nested
+    @DisplayName("POST /api/v1/atletas/me/treinos/{treinoPlanejadoId}/pular")
+    class PostPularTreino {
+
+        private final UUID treinoId = UUID.randomUUID();
+        private static final String URL = "/api/v1/atletas/me/treinos/{id}/pular";
+
+        private br.com.menthoros.backend.dto.output.TreinoPlanejadoOutputDto declarado(MotivoPulo motivo) {
+            return br.com.menthoros.backend.dto.output.TreinoPlanejadoOutputDto.builder()
+                    .id(treinoId)
+                    .statusTreino(br.com.menthoros.backend.enums.TreinoExecucaoStatus.PERDIDO)
+                    .motivoPulo(motivo)
+                    .puladoEm(java.time.LocalDateTime.of(2026, 12, 20, 12, 0))
+                    .build();
+        }
+
+        @Test
+        @DisplayName("1.16: 200 com motivo, atleta do token e treino da rota")
+        void comMotivo() throws Exception {
+            when(puloRetroativoService.pular(atletaId, treinoId, MotivoPulo.DOR)).thenReturn(declarado(MotivoPulo.DOR));
+
+            mockMvc.perform(post(URL, treinoId).contentType(MediaType.APPLICATION_JSON).content("{\"motivo\":\"DOR\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.id").value(treinoId.toString()))
+                    .andExpect(jsonPath("$.motivoPulo").value("DOR"))
+                    .andExpect(jsonPath("$.puladoEm").exists());
+        }
+
+        @Test
+        @DisplayName("1.16: 200 sem corpo, motivo nulo")
+        void semCorpo() throws Exception {
+            when(puloRetroativoService.pular(atletaId, treinoId, null)).thenReturn(declarado(null));
+
+            mockMvc.perform(post(URL, treinoId)).andExpect(status().isOk());
+
+            verify(puloRetroativoService).pular(atletaId, treinoId, null);
+        }
+
+        @Test
+        @DisplayName("1.16: 400 com motivo fora da lista, sem chamar o serviço")
+        void motivoInvalido() throws Exception {
+            mockMvc.perform(post(URL, treinoId).contentType(MediaType.APPLICATION_JSON).content("{\"motivo\":\"PREGUICA\"}"))
+                    .andExpect(status().isBadRequest());
+            verify(puloRetroativoService, never()).pular(any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("1.16: 404 para treino não visível ou de outro atleta")
+        void naoEncontrado() throws Exception {
+            when(puloRetroativoService.pular(any(), any(), any()))
+                    .thenThrow(new br.com.menthoros.backend.exception.DomainNotFoundException("Treino não encontrado"));
+
+            mockMvc.perform(post(URL, treinoId)).andExpect(status().isNotFound());
+        }
+
+        @Test
+        @DisplayName("1.16: 422 fora da janela, futuro ou estado recusado")
+        void regra() throws Exception {
+            when(puloRetroativoService.pular(any(), any(), any()))
+                    .thenThrow(new DomainRuleViolationException("A semana deste treino já fechou"));
+
+            mockMvc.perform(post(URL, treinoId)).andExpect(status().isUnprocessableEntity());
+        }
+
+        @Test
+        @DisplayName("1.16: 409 na segunda perda do conflito")
+        void conflito() throws Exception {
+            when(puloRetroativoService.pular(any(), any(), any()))
+                    .thenThrow(new org.springframework.orm.ObjectOptimisticLockingFailureException(
+                            br.com.menthoros.backend.entity.TreinoPlanejado.class, treinoId));
+
+            mockMvc.perform(post(URL, treinoId)).andExpect(status().isConflict());
+        }
+    }
+
+    @Nested
     @DisplayName("POST /api/v1/atletas/me/realizados/{id}/feedback")
     class PostFeedback {
 
@@ -370,6 +538,20 @@ class AtletaTreinoControllerTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(mapper.writeValueAsString(Map.of("percepcaoEsforco", 11))))
                     .andExpect(status().isBadRequest());
+        }
+
+        @org.junit.jupiter.params.ParameterizedTest
+        @org.junit.jupiter.params.provider.CsvSource({
+                "nivelDor,0", "nivelDor,11", "nivelFadiga,0", "nivelFadiga,11",
+                "qualidadeSonoNoiteAnterior,0", "qualidadeSonoNoiteAnterior,11",
+                "nivelRecuperacao,0", "nivelRecuperacao,11"})
+        @DisplayName("1.26/C6 — 400 quando dor, fadiga, sono ou recuperação saem de 1 a 10")
+        void retorna400SinalForaDaFaixa(String campo, int valor) throws Exception {
+            mockMvc.perform(post("/api/v1/atletas/me/realizados/{id}/feedback", treinoId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(mapper.writeValueAsString(Map.of("percepcaoEsforco", 6, campo, valor))))
+                    .andExpect(status().isBadRequest());
+            verify(treinoFeedbackService, never()).registrarFeedback(any(), any(), any());
         }
 
         @Test

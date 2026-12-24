@@ -11,6 +11,7 @@ import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -43,6 +44,7 @@ public class AdherenceCalculator {
 
     private static final double TETO_PENDENCIA = 0.25;
     private static final String ATOR_SISTEMA = "SYSTEM";
+    private static final int ESCALA_CONTAGEM = 3;
 
     private final TreinoPlanejadoRepository treinoPlanejadoRepository;
     private final TreinoRealizadoRepository treinoRealizadoRepository;
@@ -65,14 +67,12 @@ public class AdherenceCalculator {
                 .findComRealizadoByAtletaAndPeriodoAteData(atletaId, tenantId, dataInicio, fimSemanaAtual);
 
         if (treinos.isEmpty()) {
-            return new Aderencia4SemanasDto(0, 0, 0);
+            return new Aderencia4SemanasDto(BigDecimal.ZERO.setScale(ESCALA_CONTAGEM), 0, 0);
         }
 
         int planejado = treinos.size();
-        int realizado = (int) treinos.stream()
-                .filter(tp -> tp.getTreinoRealizado() != null && tp.getTreinoRealizado().contaNaCarga())
-                .count();
-        int percentual = (int) Math.round(realizado * 100.0 / planejado);
+        BigDecimal realizado = somarCumpridos(treinos);
+        int percentual = (int) Math.round(realizado.doubleValue() * 100.0 / planejado);
         return new Aderencia4SemanasDto(realizado, planejado, percentual);
     }
 
@@ -103,11 +103,12 @@ public class AdherenceCalculator {
         List<AderenciasSemanalDto> resultado = porSemana.entrySet().stream()
                 .map(e -> {
                     int total = e.getValue().size();
-                    int realizado = (int) e.getValue().stream()
-                            .filter(tp -> tp.getTreinoRealizado() != null && tp.getTreinoRealizado().contaNaCarga())
+                    BigDecimal realizado = somarCumpridos(e.getValue());
+                    int percentual = total > 0 ? (int) Math.round(realizado.doubleValue() * 100.0 / total) : 0;
+                    int declarados = (int) e.getValue().stream()
+                            .filter(TreinoPlanejado::isPuloDeclarado)
                             .count();
-                    int percentual = total > 0 ? (int) Math.round(realizado * 100.0 / total) : 0;
-                    return new AderenciasSemanalDto(e.getKey(), total, realizado, percentual);
+                    return new AderenciasSemanalDto(e.getKey(), total, realizado, percentual, declarados);
                 })
                 .sorted(Comparator.comparing(AderenciasSemanalDto::semanaInicio))
                 .toList();
@@ -142,12 +143,18 @@ public class AdherenceCalculator {
                 .filter(TreinoRealizado::contaNaCarga)
                 .collect(Collectors.groupingBy(TreinoRealizado::getDataTreino));
 
-        int cumpridos = 0;
+        double cumpridos = 0;
         int faltas = 0;
         int pendentes = 0;
         for (TreinoPlanejado planejado : planejadosJanela) {
             if (!isDevido(planejado)) {
                 continue; // DESCANSO fora da conta (D2)
+            }
+            BigDecimal fracaoParcial = planejado.fracaoCumpridaDoParcial();
+            if (fracaoParcial != null) {
+                // PARCIAL não tem realizado (D11): sem este desvio cairia em falta ou pendência (D14).
+                cumpridos += fracaoParcial.doubleValue();
+                continue;
             }
             TreinoRealizado vinculado = planejado.getTreinoRealizado();
             if (vinculado != null) {
@@ -207,12 +214,28 @@ public class AdherenceCalculator {
     }
 
     /** null (ausente) quando não há devido na janela ou a pendência passa de 25% dos devidos (D2). */
-    private static Double calcularAderenciaComTeto(int cumpridos, int faltas, int pendentes) {
-        int devidos = cumpridos + faltas + pendentes;
+    private static Double calcularAderenciaComTeto(double cumpridos, int faltas, int pendentes) {
+        double devidos = cumpridos + faltas + pendentes;
         if (devidos == 0) return null;
         if ((double) pendentes / devidos > TETO_PENDENCIA) return null;
-        return (double) cumpridos / (cumpridos + faltas);
+        return cumpridos / (cumpridos + faltas);
     }
 
-    public record AderenciaJanela(int cumpridos, int faltas, int pendentes, Double aderencia) {}
+    /**
+     * Soma do cumprido em escala 3, a da fração (D13): PARCIAL vale a fração antes do teste de
+     * vínculo (D11); os demais valem 1 quando o vinculado conta na carga.
+     */
+    private static BigDecimal somarCumpridos(List<TreinoPlanejado> treinos) {
+        return treinos.stream()
+                .map(tp -> {
+                    BigDecimal fracaoParcial = tp.fracaoCumpridaDoParcial();
+                    if (fracaoParcial != null) return fracaoParcial;
+                    return tp.getTreinoRealizado() != null && tp.getTreinoRealizado().contaNaCarga()
+                            ? BigDecimal.ONE : BigDecimal.ZERO;
+                })
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(ESCALA_CONTAGEM);
+    }
+
+    public record AderenciaJanela(double cumpridos, int faltas, int pendentes, Double aderencia) {}
 }

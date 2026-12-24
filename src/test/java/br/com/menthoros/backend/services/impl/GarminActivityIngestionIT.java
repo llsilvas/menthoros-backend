@@ -278,6 +278,44 @@ class GarminActivityIngestionIT extends AbstractIntegrationTest {
     }
 
     @Test
+    @DisplayName("1.9/A8b: reimportar o mesmo FIT já vinculado não cria segundo realizado nem segundo vínculo")
+    void reimportarFitVinculadoNaoDuplica() throws Exception {
+        TreinoPlanejado planejado = planejadoIgualAoFit();
+        UUID treinoId = importarViaPing();
+
+        mockMvc.perform(multipart("/api/v1/atletas/me/treinos/importar-fit")
+                        .file(new MockMultipartFile("arquivo", "corrida.fit",
+                                MediaType.APPLICATION_OCTET_STREAM_VALUE, arquivoFit()))
+                        .with(jwtAtleta()))
+                .andExpect(status().isOk());
+
+        assertThat(treinoRepository.findByAtletaIdOrderByDataTreinoAsc(atleta.getId()))
+                .extracting(TreinoRealizado::getId).containsExactly(treinoId);
+        assertThat(carregar(treinoId).getReconciliationStatus()).isEqualTo(ReconciliationStatus.VINCULADO_AUTOMATICO);
+        assertThat(treinoPlanejadoRepository.findById(planejado.getId()).orElseThrow().getStatusTreino())
+                .isEqualTo(TreinoExecucaoStatus.REALIZADO);
+        assertThat(auditoriaDe(treinoId)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("1.21/N11: FIT no dia de um PARCIAL 0,5 único fica NAO_PLANEJADO e o PARCIAL não muda")
+    void fitNoDiaDeParcialNaoVincula() throws Exception {
+        TreinoPlanejado planejado = planejadoIgualAoFit();
+        planejado.setStatusTreino(TreinoExecucaoStatus.PARCIAL);
+        planejado.setFracaoExecucao(new BigDecimal("0.500"));
+        treinoPlanejadoRepository.save(planejado);
+
+        UUID treinoId = importarViaPing();
+
+        TreinoRealizado realizado = carregar(treinoId);
+        assertThat(realizado.getReconciliationStatus()).isEqualTo(ReconciliationStatus.NAO_PLANEJADO);
+        assertThat(realizado.getTreinoPlanejado()).isNull();
+        TreinoPlanejado relido = treinoPlanejadoRepository.findById(planejado.getId()).orElseThrow();
+        assertThat(relido.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.PARCIAL);
+        assertThat(relido.getFracaoExecucao()).isEqualByComparingTo("0.500");
+    }
+
+    @Test
     @DisplayName("FIT sem planejado na janela ±1 dia fica NAO_PLANEJADO e entra na fila do treinador (CA2)")
     void fitSemPlanejadoVaiParaFila() throws Exception {
         UUID treinoId = importarViaPing();

@@ -135,7 +135,7 @@ public record TreinoPlanejadoOutputDto(
         Boolean editable,
 
         @Schema(description = "Motivo da recusa quando editable=false", example = "PAST_DAY",
-                allowableValues = {"NOT_PENDING", "PAST_DAY", "TODAY_ON_WATCH"})
+                allowableValues = {"NOT_PENDING", "PROVA_VINCULADA", "PAST_DAY", "TODAY_ON_WATCH"})
         String editRejection,
 
         @Schema(description = "Quando o treino foi editado após a aprovação; só em plano APROVADO", example = "2026-11-04T10:00:00Z")

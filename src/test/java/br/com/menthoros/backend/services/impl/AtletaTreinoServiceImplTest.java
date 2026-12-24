@@ -477,6 +477,85 @@ class AtletaTreinoServiceImplTest {
         }
     }
 
+    @Nested
+    @DisplayName("registrarConclusaoDoPlanejado")
+    class RegistrarConclusaoDoPlanejado {
+
+        @Test
+        @DisplayName("1.1: cria o realizado com o prescrito e fecha o planejado com vínculo (A1, A6)")
+        void criaRealizadoEVincula() {
+            LocalDate hoje = LocalDate.of(2026, 12, 22);
+            TreinoPlanejado tp = stubTreinoPlanejado(TreinoExecucaoStatus.PENDENTE);
+            tp.setTipoTreino(TipoTreino.CONTINUO);
+            tp.setDuracaoMin(java.time.Duration.ofMinutes(40));
+            tp.setDistanciaKm(new BigDecimal("8.000"));
+            tp.setMotivoPulo(br.com.menthoros.backend.enums.MotivoPulo.DOR);
+            TreinoRealizado salvo = stubTreinoRealizado();
+            when(ingestaoTreinoRealizadoService.registrar(any(TreinoRealizado.class), isNull()))
+                    .thenReturn(new TreinoDedupHelper.SaveResult(salvo, true));
+
+            TreinoRealizado resultado = service.registrarConclusaoDoPlanejado(atleta, tp, hoje);
+
+            ArgumentCaptor<TreinoRealizado> captor = forClass(TreinoRealizado.class);
+            verify(ingestaoTreinoRealizadoService).registrar(captor.capture(), isNull());
+            TreinoRealizado novo = captor.getValue();
+            assertThat(novo.getAtleta()).isSameAs(atleta);
+            assertThat(novo.getTenantId()).isEqualTo(tenantId);
+            assertThat(novo.getDataTreino()).isEqualTo(hoje);
+            assertThat(novo.getDiaSemana()).isEqualTo(br.com.menthoros.backend.enums.DiaSemana.TERCA);
+            assertThat(novo.getTipoTreino()).isEqualTo(TipoTreino.CONTINUO);
+            assertThat(novo.getDuracaoMin()).isEqualTo(java.time.Duration.ofMinutes(40));
+            assertThat(novo.getDistanciaKm()).isEqualByComparingTo("8.000");
+            assertThat(novo.getFonteDados()).isEqualTo(FonteDados.MANUAL);
+            assertThat(novo.getStatus()).isEqualTo(TreinoExecucaoStatus.REALIZADO);
+            assertThat(novo.getCriadoPor()).isEqualTo("ATLETA");
+            assertThat(novo.getTreinoPlanejado()).isSameAs(tp);
+            assertThat(novo.getPercepcaoEsforco()).isNull();
+
+            assertThat(resultado).isSameAs(salvo);
+            assertThat(tp.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.REALIZADO);
+            assertThat(tp.getTreinoRealizado()).isSameAs(salvo);
+            assertThat(tp.getMotivoPulo()).isNull();
+            verify(treinoPlanejadoRepository).save(tp);
+        }
+
+        @Test
+        @DisplayName("N7: treino de prova fecha o resultado da prova pelo mesmo syncer do registro manual")
+        void provaFechaResultado() {
+            TreinoPlanejado tp = stubTreinoPlanejado(TreinoExecucaoStatus.PENDENTE);
+            tp.setTipoTreino(TipoTreino.PROVA);
+            tp.setDuracaoMin(java.time.Duration.ofMinutes(105));
+            TreinoRealizado salvo = stubTreinoRealizado();
+            when(ingestaoTreinoRealizadoService.registrar(any(TreinoRealizado.class), isNull()))
+                    .thenReturn(new TreinoDedupHelper.SaveResult(salvo, true));
+
+            service.registrarConclusaoDoPlanejado(atleta, tp, LocalDate.of(2026, 12, 22));
+
+            verify(provaResultadoSyncer).aoVincular(tp, salvo);
+        }
+    }
+
+    @Nested
+    @DisplayName("vincularPlanejado")
+    class VincularPlanejado {
+
+        @Test
+        @DisplayName("liga o realizado existente ao planejado sem criar outro realizado")
+        void vinculaExistente() {
+            TreinoPlanejado tp = stubTreinoPlanejado(TreinoExecucaoStatus.PENDENTE);
+            TreinoRealizado avulso = stubTreinoRealizado();
+
+            service.vincularPlanejado(tp, avulso);
+
+            assertThat(avulso.getTreinoPlanejado()).isSameAs(tp);
+            assertThat(tp.getTreinoRealizado()).isSameAs(avulso);
+            assertThat(tp.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.REALIZADO);
+            verify(treinoPlanejadoRepository).save(tp);
+            verify(provaResultadoSyncer).aoVincular(tp, avulso);
+            verifyNoInteractions(ingestaoTreinoRealizadoService);
+        }
+    }
+
     // -------------------------------------------------------------------------
 
     private TreinoManualInputDto novoInput(LocalDate data) {

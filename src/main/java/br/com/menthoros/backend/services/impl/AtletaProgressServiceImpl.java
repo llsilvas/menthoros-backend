@@ -161,6 +161,22 @@ public class AtletaProgressServiceImpl implements AtletaProgressService {
     }
 
     /**
+     * R7 (fix-athlete-partial-execution): só o último dia com treino conta; nele, o RPE do realizado
+     * mais recente que tem RPE (criadoEm, depois id). Dia sem RPE nenhum deixa o fator ausente em vez
+     * de herdar o RPE de um dia anterior (A9b).
+     */
+    private Integer rpeDoUltimoDia(UUID atletaId) {
+        return treinoRealizadoRepository.findTopByAtletaIdOrderByDataTreinoDesc(atletaId)
+                .map(TreinoRealizado::getDataTreino)
+                .flatMap(dia -> treinoRealizadoRepository.findByAtletaIdAndDataTreinoBetween(atletaId, dia, dia).stream()
+                        .filter(t -> t.getPercepcaoEsforco() != null)
+                        .max(Comparator.comparing(TreinoRealizado::getCriadoEm, Comparator.nullsFirst(Comparator.naturalOrder()))
+                                .thenComparing(TreinoRealizado::getId, Comparator.nullsFirst(Comparator.naturalOrder()))))
+                .map(TreinoRealizado::getPercepcaoEsforco)
+                .orElse(null);
+    }
+
+    /**
      * Idempotent: YES — leitura. Side Effects: NONE. Tenant-aware: YES.
      * Usa readinessScore/nivelProntidao do check-in de hoje quando existe (fonte única de
      * verdade); caso contrário, degrada para a heurística objetiva a partir do TSB de prontidão,
@@ -177,8 +193,7 @@ public class AtletaProgressServiceImpl implements AtletaProgressService {
                 .orElse(null);
 
         PlanoMetaDados meta = planoMetadadosRepository.findByAtletaId(atletaId).orElse(null);
-        Integer ultimoRpe = treinoRealizadoRepository.findTopByAtletaIdOrderByDataTreinoDesc(atletaId)
-                .map(TreinoRealizado::getPercepcaoEsforco).orElse(null);
+        Integer ultimoRpe = rpeDoUltimoDia(atletaId);
 
         Double tsbProntidao = meta != null ? meta.getTsbProntidaoAtual() : null;
         Double ctl = meta != null ? meta.getCtlAtual() : null;
@@ -289,7 +304,8 @@ public class AtletaProgressServiceImpl implements AtletaProgressService {
                 tp.getIntensidadePlanejada(),
                 etapas,
                 tp.getStatusTreino() != null ? tp.getStatusTreino().name() : null,
-                tp.getMotivoPulo() != null ? tp.getMotivoPulo().name() : null);
+                tp.getMotivoPulo() != null ? tp.getMotivoPulo().name() : null,
+                tp.isPuloDeclarado() ? tp.getPuladoEm() : null);
     }
 
     /**

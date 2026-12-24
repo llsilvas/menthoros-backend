@@ -261,8 +261,8 @@ public record AtletaPerfilCoachOutputDto(
                     + "pendente, de hoje ou futuro no fuso do atleta, e o de hoje só sem relógio. O PATCH segue sendo a autoridade")
             Boolean editable,
 
-            @Schema(description = "Por que o treino não é editável em plano aprovado (NOT_PENDING, PAST_DAY, TODAY_ON_WATCH); "
-                    + "ausente quando editável ou em revisão", example = "TODAY_ON_WATCH")
+            @Schema(description = "Por que o treino não é editável (NOT_PENDING, PROVA_VINCULADA, PAST_DAY, TODAY_ON_WATCH); "
+                    + "fora de plano aprovado só o treino da prova é recusado", example = "TODAY_ON_WATCH")
             String editRejection
     ) {}
 

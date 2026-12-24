@@ -38,6 +38,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -311,6 +312,41 @@ class IntervalsIcuAdapterTest {
             verify(client).criarEvento(eq(API_KEY), eq(ATHLETE_ID), any());
         }
 
+        @Test
+        @DisplayName("PUT 403 (id gravado pelo Garmin, troca de canal) cria o evento, sem erro (1.13)")
+        void put403DeOutroCanalCria() {
+            StructuredWorkout workout = workoutSimples("menthoros-7");
+            when(client.atualizarEvento(eq(API_KEY), eq(ATHLETE_ID), eq(1000042L), any()))
+                    .thenThrow(new IntervalsIcuApiException(HttpStatus.FORBIDDEN, "proibido"));
+            when(client.criarEvento(eq(API_KEY), eq(ATHLETE_ID), any()))
+                    .thenReturn(new IcuEventDto(89L, "menthoros-7", "X", "2026-07-15T00:00:00"));
+
+            PushResult resultado = adapter.push(conexao, workout, 1000042L);
+
+            assertThat(resultado.sucesso()).isTrue();
+            assertThat(resultado.eventId()).isEqualTo(89L);
+            assertThat(resultado.criadoNovo()).isTrue();
+            verify(client, times(1)).criarEvento(eq(API_KEY), eq(ATHLETE_ID), any());
+        }
+
+        @Test
+        @DisplayName("segundo envio com o id do primeiro atualiza pelo eventId e não cria outro evento (1.10)")
+        void segundoEnvioNaoCriaOutroEvento() {
+            StructuredWorkout workout = workoutSimples("menthoros-8");
+            when(client.listarEventos(any(), any(), any(), any())).thenReturn(List.of());
+            when(client.criarEvento(eq(API_KEY), eq(ATHLETE_ID), any()))
+                    .thenReturn(new IcuEventDto(90L, "menthoros-8", "X", "2026-07-15T00:00:00"));
+            when(client.atualizarEvento(eq(API_KEY), eq(ATHLETE_ID), eq(90L), any()))
+                    .thenReturn(new IcuEventDto(90L, "menthoros-8", "X", "2026-07-15T00:00:00"));
+
+            PushResult primeiro = adapter.push(conexao, workout, null);
+            PushResult segundo = adapter.push(conexao, workout, primeiro.eventId());
+
+            assertThat(segundo.eventId()).isEqualTo(90L);
+            assertThat(segundo.criadoNovo()).isFalse();
+            verify(client, times(1)).criarEvento(eq(API_KEY), eq(ATHLETE_ID), any());
+        }
+
         @ParameterizedTest(name = "status {0} -> {1}")
         @MethodSource("br.com.menthoros.backend.services.impl.IntervalsIcuAdapterTest#statusParaErro")
         @DisplayName("mapeia status HTTP para StatusSincronizacao sem lançar")
@@ -318,6 +354,11 @@ class IntervalsIcuAdapterTest {
             StructuredWorkout workout = workoutSimples("menthoros-6");
             when(client.atualizarEvento(eq(API_KEY), eq(ATHLETE_ID), eq(10L), any()))
                     .thenThrow(new IntervalsIcuApiException(status, "erro " + status.value()));
+            if (status == HttpStatus.FORBIDDEN) {
+                // 403 no PUT segue para a criação (R13); com credencial inválida ela recusa igual.
+                when(client.criarEvento(eq(API_KEY), eq(ATHLETE_ID), any()))
+                        .thenThrow(new IntervalsIcuApiException(status, "erro " + status.value()));
+            }
 
             PushResult resultado = adapter.push(conexao, workout, 10L);
 

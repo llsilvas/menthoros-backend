@@ -19,7 +19,7 @@ public record ProgressaoHistoricoResumo(
         Double ctlAtual,
         Double atlAtual,
         int semanasProgressaoContinua,
-        int treinosCumpridos,
+        double treinosCumpridos,
         int treinosFaltas,
         int treinosPendentes,
         Double aderencia
