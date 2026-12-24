@@ -35,8 +35,8 @@ public class AnaliseWorkoutController {
     @RequireTenant(resourceParamIndex = 0)
     @Operation(summary = "Busca a análise pós-treino de um treino realizado")
     @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Análise encontrada (COMPLETED ou FAILED)"),
-            @ApiResponse(responseCode = "204", description = "Análise ainda em processamento (PENDING) ou não iniciada"),
+            @ApiResponse(responseCode = "200", description = "Análise encontrada (COMPLETED ou FAILED), ou desfecho FORA_DA_JANELA sem análise"),
+            @ApiResponse(responseCode = "204", description = "Análise ainda em processamento (PENDING) ou não iniciada, dentro da janela"),
             @ApiResponse(responseCode = "401", description = "Não autenticado"),
             @ApiResponse(responseCode = "403", description = "Acesso negado — endpoint de coach (TECNICO/ADMIN)"),
             @ApiResponse(responseCode = "404", description = "Treino não encontrado ou não pertence ao tenant")

@@ -1,6 +1,7 @@
 package br.com.menthoros.backend.dto.output;
 
 import br.com.menthoros.backend.enums.AnaliseStatus;
+import br.com.menthoros.backend.enums.EstadoAnaliseAtleta;
 import br.com.menthoros.backend.enums.FonteDados;
 import br.com.menthoros.backend.enums.WorkoutPlanVerdict;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -18,7 +19,7 @@ import java.time.Instant;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @Schema(description = "Análise pós-treino em linguagem de atleta")
 public record AthleteWorkoutAnalysisOutputDto(
-        @Schema(description = "PENDING enquanto a análise processa (inclui a janela antes da linha existir); COMPLETED com os textos")
+        @Schema(description = "PENDING enquanto a análise processa (inclui a janela antes da linha existir); COMPLETED com os textos; ausente quando há estado", nullable = true)
         AnaliseStatus status,
 
         @Schema(description = "Quando a análise foi concluída", nullable = true)
@@ -46,7 +47,10 @@ public record AthleteWorkoutAnalysisOutputDto(
         WorkoutPlanVerdict veredito,
 
         @Schema(description = "true quando o treino planejado vinculado está em revisão do treinador: a comparação e o veredito são omitidos até a aprovação; ausente caso contrário", nullable = true)
-        Boolean prescricaoEmRevisao
+        Boolean prescricaoEmRevisao,
+
+        @Schema(description = "Presente só quando não há análise para mostrar: AGUARDANDO_RELATO (sem RPE na janela) ou SEM_ANALISE; aí status e textos vão ausentes", nullable = true)
+        EstadoAnaliseAtleta estado
 ) {
 
     @Schema(description = "Números do treino realizado")

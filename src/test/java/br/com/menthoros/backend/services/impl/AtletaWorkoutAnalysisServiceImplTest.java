@@ -7,6 +7,8 @@ import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.TreinoPlanejado;
 import br.com.menthoros.backend.entity.TreinoRealizado;
 import br.com.menthoros.backend.enums.AnaliseStatus;
+import br.com.menthoros.backend.enums.AtletaDesfecho;
+import br.com.menthoros.backend.enums.EstadoAnaliseAtleta;
 import br.com.menthoros.backend.exception.DomainNotFoundException;
 import br.com.menthoros.backend.repository.AiWorkoutAnalysisRepository;
 import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
@@ -20,6 +22,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -324,24 +328,156 @@ class AtletaWorkoutAnalysisServiceImplTest {
                 .hasValueSatisfying(dto -> assertThat(dto.status()).isEqualTo(AnaliseStatus.PENDING));
     }
 
+    // ===== Estados públicos (fix-analysis-block-reason, 1.4-1.9, 2.2, 2.7) =====
+    // Antes: sem RPE e fora da janela davam 204. A Q3 decidiu estado em vez do vazio.
+
     @Test
-    @DisplayName("sem RPE não é elegível: 204")
-    void semRpeEh204() {
+    @DisplayName("sem RPE dentro da janela: AGUARDANDO_RELATO, sem status")
+    void semRpeAguardandoRelato() {
         realizado().setPercepcaoEsforco(null);
 
-        assertThat(service.buscarAnalise(atletaId, treinoId)).isEmpty();
+        AthleteWorkoutAnalysisOutputDto dto = service.buscarAnalise(atletaId, treinoId).orElseThrow();
+
+        assertThat(dto.estado()).isEqualTo(EstadoAnaliseAtleta.AGUARDANDO_RELATO);
+        assertThat(dto.status()).isNull();
+        assertThat(dto.comoFoi()).isNull();
+        assertThat(dto.executado()).isNotNull();
     }
 
     @Test
-    @DisplayName("mais antigo que maxIdadeDias: 204")
-    void antigoEh204() {
+    @DisplayName("relato fora da janela sem análise: SEM_ANALISE, nunca PENDING (N6)")
+    void relatoForaDaJanelaSemAnalise() {
         realizado().setDataTreino(LocalDate.now().minusDays(31));
 
+        AthleteWorkoutAnalysisOutputDto dto = service.buscarAnalise(atletaId, treinoId).orElseThrow();
+
+        assertThat(dto.estado()).isEqualTo(EstadoAnaliseAtleta.SEM_ANALISE);
+        assertThat(dto.status()).isNull();
+    }
+
+    @Test
+    @DisplayName("PENDING presa fora da janela: SEM_ANALISE, não em análise (2.7)")
+    void pendingForaDaJanelaSemAnalise() {
+        realizado().setDataTreino(LocalDate.now().minusDays(31));
+        AnaliseWorkout pendente = new AnaliseWorkout();
+        pendente.setStatus(AnaliseStatus.PENDING);
+        when(analiseRepository.findByTreinoRealizadoIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(pendente));
+
+        assertThat(service.buscarAnalise(atletaId, treinoId).orElseThrow().estado())
+                .isEqualTo(EstadoAnaliseAtleta.SEM_ANALISE);
+    }
+
+    @Test
+    @DisplayName("sem RPE fora da janela: SEM_ANALISE, nunca AGUARDANDO_RELATO (N8)")
+    void semRpeForaDaJanelaSemAnalise() {
+        TreinoRealizado tr = realizado();
+        tr.setPercepcaoEsforco(null);
+        tr.setDataTreino(LocalDate.now().minusDays(31));
+
+        assertThat(service.buscarAnalise(atletaId, treinoId).orElseThrow().estado())
+                .isEqualTo(EstadoAnaliseAtleta.SEM_ANALISE);
+    }
+
+    @Test
+    @DisplayName("análise pronta com 31 dias segue visível (N7, Q11)")
+    void analiseProntaForaDaJanelaVisivel() {
+        realizado().setDataTreino(LocalDate.now().minusDays(31));
+        AnaliseWorkout analise = completa();
+        when(analiseRepository.findByTreinoRealizadoIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(analise));
+        when(analiseRepository.marcarPrimeiraVisualizacao(eq(analise.getId()), any())).thenReturn(1);
+
+        AthleteWorkoutAnalysisOutputDto dto = service.buscarAnalise(atletaId, treinoId).orElseThrow();
+
+        assertThat(dto.status()).isEqualTo(AnaliseStatus.COMPLETED);
+        assertThat(dto.estado()).isNull();
+        assertThat(dto.comoFoi()).isEqualTo("Saiu como planejado.");
+    }
+
+    @ParameterizedTest(name = "desfecho {0} na janela: SEM_ANALISE")
+    @EnumSource(value = AtletaDesfecho.class, names = {"BLOQUEADO", "VAZIO", "FALHA"})
+    @DisplayName("bloqueado, vazio e falha gravados: SEM_ANALISE (A6)")
+    void desfechoSemBlocoSemAnalise(AtletaDesfecho desfecho) {
+        realizado();
+        AnaliseWorkout semBloco = completa();
+        semBloco.setAtletaComoFoi(null);
+        semBloco.setAtletaDesfecho(desfecho);
+        when(analiseRepository.findByTreinoRealizadoIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(semBloco));
+
+        AthleteWorkoutAnalysisOutputDto dto = service.buscarAnalise(atletaId, treinoId).orElseThrow();
+
+        assertThat(dto.estado()).isEqualTo(EstadoAnaliseAtleta.SEM_ANALISE);
+        assertThat(dto.status()).isNull();
+        assertThat(meterRegistry.counter("atleta_analise_visualizada_total").count()).isEqualTo(0.0);
+    }
+
+    @Test
+    @DisplayName("FAILED com desfecho gravado: SEM_ANALISE (A6)")
+    void failedComDesfechoSemAnalise() {
+        realizado();
+        AnaliseWorkout falha = new AnaliseWorkout();
+        falha.setStatus(AnaliseStatus.FAILED);
+        falha.setAtletaDesfecho(AtletaDesfecho.FALHA);
+        when(analiseRepository.findByTreinoRealizadoIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(falha));
+
+        assertThat(service.buscarAnalise(atletaId, treinoId).orElseThrow().estado())
+                .isEqualTo(EstadoAnaliseAtleta.SEM_ANALISE);
+    }
+
+    @Test
+    @DisplayName("bloqueada pelo classificador: o JSON não carrega o motivo interno (A9, N4)")
+    void bloqueadaNaoVazaMotivo() throws Exception {
+        realizado();
+        AnaliseWorkout bloqueada = completa();
+        bloqueada.setAtletaComoFoi(null);
+        bloqueada.setAtletaDesfecho(AtletaDesfecho.BLOQUEADO);
+        bloqueada.setAtletaBloqueadoMotivo("PRESCRICAO_CLASSIFICADOR");
+        when(analiseRepository.findByTreinoRealizadoIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(bloqueada));
+
+        AthleteWorkoutAnalysisOutputDto dto = service.buscarAnalise(atletaId, treinoId).orElseThrow();
+        String json = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules().writeValueAsString(dto);
+
+        assertThat(json).doesNotContain("PRESCRICAO_CLASSIFICADOR").doesNotContain("BLOQUEADO").doesNotContain("FALHA");
+        assertThat(json).contains("SEM_ANALISE");
+    }
+
+    @Test
+    @DisplayName("translation_failed com bloco completo mostra o bloco (N3)")
+    void traducaoFalhaComBlocoMostra() {
+        realizado();
+        AnaliseWorkout analise = completa();
+        analise.setTranslationFailed(true);
+        analise.setAtletaDesfecho(AtletaDesfecho.PUBLICADO);
+        when(analiseRepository.findByTreinoRealizadoIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(analise));
+        when(analiseRepository.marcarPrimeiraVisualizacao(eq(analise.getId()), any())).thenReturn(1);
+
+        assertThat(service.buscarAnalise(atletaId, treinoId).orElseThrow().comoFoi()).isEqualTo("Saiu como planejado.");
+    }
+
+    @Test
+    @DisplayName("kill switch desligado: 204 mesmo com análise bloqueada gravada (N5)")
+    void killSwitchDesligadoBloqueadaEh204() {
+        realizado();
+        properties.getAthleteMessage().setEnabled(false);
+
         assertThat(service.buscarAnalise(atletaId, treinoId)).isEmpty();
     }
 
     @Test
-    @DisplayName("FAILED: 204")
+    @DisplayName("religado o switch, a bloqueada gravada no período desligado vira SEM_ANALISE (N5)")
+    void switchReligadoLeDesfechoGravado() {
+        realizado();
+        AnaliseWorkout bloqueada = completa();
+        bloqueada.setAtletaComoFoi(null);
+        bloqueada.setAtletaDesfecho(AtletaDesfecho.BLOQUEADO);
+        when(analiseRepository.findByTreinoRealizadoIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(bloqueada));
+        properties.getAthleteMessage().setEnabled(true);
+
+        assertThat(service.buscarAnalise(atletaId, treinoId).orElseThrow().estado())
+                .isEqualTo(EstadoAnaliseAtleta.SEM_ANALISE);
+    }
+
+    @Test
+    @DisplayName("FAILED anterior à change (desfecho nulo): 204, como hoje (N2)")
     void failedEh204() {
         realizado();
         AnaliseWorkout falha = new AnaliseWorkout();
@@ -353,7 +489,7 @@ class AtletaWorkoutAnalysisServiceImplTest {
     }
 
     @Test
-    @DisplayName("COMPLETED com bloco nulo (bloqueado ou anterior à change): 204")
+    @DisplayName("COMPLETED sem bloco anterior à change (desfecho nulo): 204, como hoje (N2)")
     void blocoNuloEh204() {
         realizado();
         AnaliseWorkout semBloco = completa();

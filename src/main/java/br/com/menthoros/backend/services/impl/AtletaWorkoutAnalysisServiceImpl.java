@@ -6,6 +6,7 @@ import br.com.menthoros.backend.entity.AnaliseWorkout;
 import br.com.menthoros.backend.entity.TreinoPlanejado;
 import br.com.menthoros.backend.entity.TreinoRealizado;
 import br.com.menthoros.backend.enums.AnaliseStatus;
+import br.com.menthoros.backend.enums.EstadoAnaliseAtleta;
 import br.com.menthoros.backend.enums.WorkoutPlanVerdict;
 import br.com.menthoros.backend.exception.DomainNotFoundException;
 import br.com.menthoros.backend.repository.AiWorkoutAnalysisRepository;
@@ -32,6 +33,10 @@ import java.util.UUID;
  *
  * <p><b>Isolamento:</b> mesmo gate do feedback — o realizado é buscado por {@code id + tenantId}
  * e confirmado como do atleta autenticado; fora disso, {@code 404}.
+ *
+ * <p><b>Estado em vez de vazio (fix-analysis-block-reason, D2):</b> sem RPE na janela devolve
+ * {@code AGUARDANDO_RELATO}; fora da janela, bloqueado, vazio e falha devolvem {@code SEM_ANALISE}.
+ * {@code 204} fica para o kill switch e para a análise anterior à V127.
  *
  * <p><b>{@code PENDING} por elegibilidade (Codex #2):</b> o listener é assíncrono; logo após o
  * registro a linha de {@code AnaliseWorkout} ainda não existe. Realizado elegível (mesma regra
@@ -76,26 +81,37 @@ public class AtletaWorkoutAnalysisServiceImpl implements AtletaWorkoutAnalysisSe
                 .filter(tr -> tr.getAtleta() != null && atletaId.equals(tr.getAtleta().getId()))
                 .orElseThrow(() -> new DomainNotFoundException("Treino realizado não encontrado"));
 
-        if (!properties.getAthleteMessage().isEnabled() || !eligibility.elegivel(treino)) {
+        if (!properties.getAthleteMessage().isEnabled()) {
             return Optional.empty();
         }
 
         Optional<AnaliseWorkout> analise = analiseRepository
                 .findByTreinoRealizadoIdAndTenantId(treinoRealizadoId, tenantId);
 
+        // Análise pronta antes da janela (Q11, 2.7): a janela corta só o disparo, não a leitura.
+        if (analise.isPresent() && analise.get().getStatus() == AnaliseStatus.COMPLETED
+                && analise.get().getAtletaComoFoi() != null) {
+            AnaliseWorkout pronta = analise.get();
+            AthleteWorkoutAnalysisOutputDto dto = dtoCompleto(treino, pronta);
+            registrarPrimeiraVisualizacao(pronta, dto.veredito(), tenantId);
+            return Optional.of(dto);
+        }
+
+        Optional<WorkoutAnalysisEligibility.Motivo> motivo = eligibility.motivoInelegivel(treino);
+        if (motivo.isPresent()) {
+            return Optional.of(dtoEstado(treino, motivo.get() == WorkoutAnalysisEligibility.Motivo.SEM_RPE
+                    ? EstadoAnaliseAtleta.AGUARDANDO_RELATO : EstadoAnaliseAtleta.SEM_ANALISE));
+        }
+
         if (analise.isEmpty() || analise.get().getStatus() == AnaliseStatus.PENDING) {
             return Optional.of(dtoPendente(treino));
         }
 
-        AnaliseWorkout pronta = analise.get();
-        if (pronta.getStatus() != AnaliseStatus.COMPLETED || pronta.getAtletaComoFoi() == null) {
-            // FAILED, bloco bloqueado pelo validador ou análise anterior à change: sem card.
+        // Bloqueado, vazio ou falha gravados (V127). Sem desfecho é análise anterior à change: 204 (N2).
+        if (analise.get().getAtletaDesfecho() == null) {
             return Optional.empty();
         }
-
-        AthleteWorkoutAnalysisOutputDto dto = dtoCompleto(treino, pronta);
-        registrarPrimeiraVisualizacao(pronta, dto.veredito(), tenantId);
-        return Optional.of(dto);
+        return Optional.of(dtoEstado(treino, EstadoAnaliseAtleta.SEM_ANALISE));
     }
 
     /** Carimba e conta UMA vez por análise (Codex #6) — o polling do front não infla a métrica. */
@@ -128,7 +144,16 @@ public class AtletaWorkoutAnalysisServiceImpl implements AtletaWorkoutAnalysisSe
         AthleteWorkoutAnalysisOutputDto.Planejado planejado = planejado(treino);
         return new AthleteWorkoutAnalysisOutputDto(AnaliseStatus.PENDING, null,
                 null, null, null, null, executado, planejado,
-                verdictCalculator.calcular(executado, planejado), avisoDePrescricao(treino));
+                verdictCalculator.calcular(executado, planejado), avisoDePrescricao(treino), null);
+    }
+
+    /** Sem análise para mostrar: estado público, sem status nem textos (D2.1); nunca o motivo interno. */
+    private AthleteWorkoutAnalysisOutputDto dtoEstado(TreinoRealizado treino, EstadoAnaliseAtleta estado) {
+        AthleteWorkoutAnalysisOutputDto.Executado executado = executado(treino);
+        AthleteWorkoutAnalysisOutputDto.Planejado planejado = planejado(treino);
+        return new AthleteWorkoutAnalysisOutputDto(null, null,
+                null, null, null, null, executado, planejado,
+                verdictCalculator.calcular(executado, planejado), avisoDePrescricao(treino), estado);
     }
 
     private AthleteWorkoutAnalysisOutputDto dtoCompleto(TreinoRealizado treino, AnaliseWorkout analise) {
@@ -144,7 +169,8 @@ public class AtletaWorkoutAnalysisServiceImpl implements AtletaWorkoutAnalysisSe
                 executado,
                 planejado,
                 verdictCalculator.calcular(executado, planejado),
-                avisoDePrescricao(treino));
+                avisoDePrescricao(treino),
+                null);
     }
 
     /** Ausente (nulo) quando não há revisão: o contrato do atleta não muda fora dela. */
