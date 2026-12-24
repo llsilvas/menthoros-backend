@@ -62,6 +62,7 @@ public class AthleteInviteServiceImpl implements AthleteInviteService {
 
     static final String ROLE_ATLETA = "ATLETA";
 
+    static final String CODE_ATLETA_JA_VINCULADO = "ATLETA_JA_VINCULADO";
     static final String MENSAGEM_ATLETA_JA_VINCULADO =
             "Este atleta já tem conta de acesso; ele deve entrar pelo login, não por um novo convite";
 
@@ -119,7 +120,7 @@ public class AthleteInviteServiceImpl implements AthleteInviteService {
         // aceite concorrente pode passar daqui, e o `aceitar` o recusa depois (risco aceito no proposal).
         if (atleta.getUsuario() != null) {
             log.warn("Convite recusado: atleta já vinculado: atletaId={}, tenantId={}", atletaId, tenantId);
-            throw new DomainConflictCodeException("ATLETA_JA_VINCULADO", MENSAGEM_ATLETA_JA_VINCULADO);
+            throw new DomainConflictCodeException(CODE_ATLETA_JA_VINCULADO, MENSAGEM_ATLETA_JA_VINCULADO);
         }
         if (atleta.getEmail() == null || atleta.getEmail().isBlank()) {
             throw new DomainRuleViolationException("Atleta sem email não pode ser convidado");

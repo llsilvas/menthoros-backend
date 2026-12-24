@@ -15,6 +15,9 @@ public interface AthleteInviteService {
      * <p><strong>Idempotent:</strong> NO — cada chamada gera token novo e envia outro e-mail.
      * <p><strong>Side Effects:</strong> Database insert/update + External API (SMTP).
      * <p><strong>Tenant-aware:</strong> YES — resolve o atleta no tenant do contexto.
+     *
+     * @throws br.com.menthoros.backend.exception.DomainConflictCodeException code
+     *         {@code ATLETA_JA_VINCULADO} quando o atleta já tem conta de acesso
      */
     void invite(UUID atletaId);
 

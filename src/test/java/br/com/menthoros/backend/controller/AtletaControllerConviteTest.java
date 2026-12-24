@@ -12,6 +12,7 @@ import br.com.menthoros.backend.services.UsuarioSyncService;
 import br.com.menthoros.backend.testsupport.AuthWebMvcTestConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -60,55 +61,60 @@ class AtletaControllerConviteTest {
         when(tenantValidationRepository.resourceBelongsToTenant(any(), any())).thenReturn(true);
     }
 
-    @Test
-    @DisplayName("convite emitido devolve 202 sem corpo")
-    void emitido() throws Exception {
-        mockMvc.perform(post("/api/v1/atletas/{id}/convite", atletaId).with(tecnicoJwt()))
-                .andExpect(status().isAccepted());
+    @Nested
+    @DisplayName("convidarAtleta")
+    class ConvidarAtleta {
 
-        verify(atletaService).gerarConvite(atletaId);
-    }
+        @Test
+        @DisplayName("convite emitido devolve 202 sem corpo")
+        void emitido() throws Exception {
+            mockMvc.perform(post("/api/v1/atletas/{id}/convite", atletaId).with(tecnicoJwt()))
+                    .andExpect(status().isAccepted());
 
-    @Test
-    @DisplayName("atleta já vinculado devolve 409 com code ATLETA_JA_VINCULADO e a mensagem")
-    void atletaVinculado() throws Exception {
-        doThrow(new DomainConflictCodeException("ATLETA_JA_VINCULADO", "Este atleta já tem conta de acesso"))
-                .when(atletaService).gerarConvite(atletaId);
+            verify(atletaService).gerarConvite(atletaId);
+        }
 
-        mockMvc.perform(post("/api/v1/atletas/{id}/convite", atletaId).with(tecnicoJwt()))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.status").value(409))
-                .andExpect(jsonPath("$.code").value("ATLETA_JA_VINCULADO"))
-                .andExpect(jsonPath("$.message").value("Este atleta já tem conta de acesso"));
-    }
+        @Test
+        @DisplayName("atleta já vinculado devolve 409 com code ATLETA_JA_VINCULADO e a mensagem")
+        void atletaVinculado() throws Exception {
+            doThrow(new DomainConflictCodeException("ATLETA_JA_VINCULADO", "Este atleta já tem conta de acesso"))
+                    .when(atletaService).gerarConvite(atletaId);
 
-    @Test
-    @DisplayName("409 da corrida de emissões sai sem code, para o roster não confundir com atleta vinculado")
-    void corridaDeEmissaoSemCode() throws Exception {
-        doThrow(new DomainConflictException("Já existe um convite sendo emitido para este atleta; tente de novo"))
-                .when(atletaService).gerarConvite(atletaId);
+            mockMvc.perform(post("/api/v1/atletas/{id}/convite", atletaId).with(tecnicoJwt()))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.status").value(409))
+                    .andExpect(jsonPath("$.code").value("ATLETA_JA_VINCULADO"))
+                    .andExpect(jsonPath("$.message").value("Este atleta já tem conta de acesso"));
+        }
 
-        mockMvc.perform(post("/api/v1/atletas/{id}/convite", atletaId).with(tecnicoJwt()))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").doesNotExist());
-    }
+        @Test
+        @DisplayName("409 da corrida de emissões sai sem code, para o roster não confundir com atleta vinculado")
+        void corridaDeEmissaoSemCode() throws Exception {
+            doThrow(new DomainConflictException("Já existe um convite sendo emitido para este atleta; tente de novo"))
+                    .when(atletaService).gerarConvite(atletaId);
 
-    @Test
-    @DisplayName("atleta de outro tenant (o service não encontra no tenant) responde 404")
-    void outroTenant() throws Exception {
-        doThrow(new DomainNotFoundException("Atleta não encontrado: " + atletaId))
-                .when(atletaService).gerarConvite(atletaId);
+            mockMvc.perform(post("/api/v1/atletas/{id}/convite", atletaId).with(tecnicoJwt()))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").doesNotExist());
+        }
 
-        mockMvc.perform(post("/api/v1/atletas/{id}/convite", atletaId).with(tecnicoJwt()))
-                .andExpect(status().isNotFound());
-    }
+        @Test
+        @DisplayName("atleta de outro tenant (o service não encontra no tenant) responde 404")
+        void outroTenant() throws Exception {
+            doThrow(new DomainNotFoundException("Atleta não encontrado: " + atletaId))
+                    .when(atletaService).gerarConvite(atletaId);
 
-    @Test
-    @DisplayName("papel ATLETA não convida: 403 e o service nem é consultado")
-    void atletaNaoConvida() throws Exception {
-        mockMvc.perform(post("/api/v1/atletas/{id}/convite", atletaId).with(atletaJwt()))
-                .andExpect(status().isForbidden());
+            mockMvc.perform(post("/api/v1/atletas/{id}/convite", atletaId).with(tecnicoJwt()))
+                    .andExpect(status().isNotFound());
+        }
 
-        verifyNoInteractions(atletaService);
+        @Test
+        @DisplayName("papel ATLETA não convida: 403 e o service nem é consultado")
+        void atletaNaoConvida() throws Exception {
+            mockMvc.perform(post("/api/v1/atletas/{id}/convite", atletaId).with(atletaJwt()))
+                    .andExpect(status().isForbidden());
+
+            verifyNoInteractions(atletaService);
+        }
     }
 }

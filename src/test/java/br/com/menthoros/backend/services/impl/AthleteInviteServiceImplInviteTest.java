@@ -241,8 +241,8 @@ class AthleteInviteServiceImplInviteTest {
         }
 
         @Test
-        @DisplayName("atleta de outro tenant segue not-found antes de qualquer checagem de vínculo")
-        void outroTenantAntesDoVinculo() {
+        @DisplayName("atleta de outro tenant segue not-found")
+        void outroTenantNaoEncontrado() {
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> service.invite(atletaId))
