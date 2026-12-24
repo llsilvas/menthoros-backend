@@ -4,6 +4,7 @@ import br.com.menthoros.backend.enums.AlvoPrimario;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -49,7 +50,13 @@ public record TreinoHojeDto(
         LocalDateTime puladoEm,
 
         @Schema(description = "Etapas na ordem de execução; omitidas quando o treino não tem etapas")
-        List<EtapaAlvoDto> etapas
+        List<EtapaAlvoDto> etapas,
+
+        @Schema(description = "Fração executada declarada pelo atleta; só em PARCIAL e omitida quando o prescrito é zero", example = "0.5")
+        BigDecimal fracaoExecucao,
+
+        @Schema(description = "Id do treino realizado vinculado; omitido sem vínculo")
+        UUID treinoRealizadoId
 ) {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

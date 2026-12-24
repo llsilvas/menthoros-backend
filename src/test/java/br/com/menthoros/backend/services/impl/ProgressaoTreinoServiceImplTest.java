@@ -127,7 +127,7 @@ class ProgressaoTreinoServiceImplTest {
             assertThat(resultado.treinosRealizados21d()).isEqualTo(3);
             // CA8: flag desligada (default do campo @Value em teste puro) reproduz a regra antiga —
             // aderência = realizados/planejados, sem filtro de DESCANSO/pendência.
-            assertThat(resultado.treinosCumpridos()).isEqualTo(3);
+            assertThat(resultado.treinosCumpridos()).isEqualTo(3.0);
             assertThat(resultado.treinosFaltas()).isEqualTo(1);
             assertThat(resultado.aderencia()).isEqualTo(0.75);
             assertThat(resultado.tsbAtual()).isEqualTo(-10.0);
@@ -319,9 +319,28 @@ class ProgressaoTreinoServiceImplTest {
 
             ProgressaoHistoricoResumo resultado = service.calcularHistorico(atletaId);
 
-            assertThat(resultado.treinosCumpridos()).isEqualTo(2);
+            assertThat(resultado.treinosCumpridos()).isEqualTo(2.0);
             assertThat(resultado.treinosFaltas()).isZero();
             assertThat(resultado.aderencia()).isEqualTo(1.0);
+        }
+
+        @Test
+        @DisplayName("1.20 — PARCIAL 0,5 soma em treinosCumpridos (2.5) e na aderência, sem arredondar")
+        void parcialSomaFracao() {
+            TreinoPlanejado parcial = planejadoDevido(INICIO_JANELA.plusDays(2));
+            parcial.setStatusTreino(br.com.menthoros.backend.enums.TreinoExecucaoStatus.PARCIAL);
+            parcial.setFracaoExecucao(new java.math.BigDecimal("0.500"));
+            stubJanela(List.of(
+                    vinculadoCumprido(planejadoDevido(INICIO_JANELA)),
+                    vinculadoCumprido(planejadoDevido(INICIO_JANELA.plusDays(1))),
+                    parcial,
+                    planejadoDevido(INICIO_JANELA.plusDays(3))), List.of());
+
+            ProgressaoHistoricoResumo resultado = service.calcularHistorico(atletaId);
+
+            assertThat(resultado.treinosCumpridos()).isEqualTo(2.5);
+            assertThat(resultado.treinosFaltas()).isEqualTo(1);
+            assertThat(resultado.aderencia()).isEqualTo(2.5 / 3.5);
         }
 
         @Test
@@ -345,7 +364,7 @@ class ProgressaoTreinoServiceImplTest {
 
             ProgressaoHistoricoResumo resultado = service.calcularHistorico(atletaId);
 
-            assertThat(resultado.treinosCumpridos()).isEqualTo(3);
+            assertThat(resultado.treinosCumpridos()).isEqualTo(3.0);
             assertThat(resultado.treinosFaltas()).isEqualTo(3);
             assertThat(resultado.aderencia()).isEqualTo(0.5);
         }
@@ -365,7 +384,7 @@ class ProgressaoTreinoServiceImplTest {
 
             ProgressaoHistoricoResumo resultado = service.calcularHistorico(atletaId);
 
-            assertThat(resultado.treinosCumpridos()).isEqualTo(3);
+            assertThat(resultado.treinosCumpridos()).isEqualTo(3.0);
             assertThat(resultado.treinosFaltas()).isEqualTo(2);
             assertThat(resultado.treinosPendentes()).isEqualTo(1);
             assertThat(resultado.aderencia()).isEqualTo(0.6);

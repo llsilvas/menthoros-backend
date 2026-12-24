@@ -283,13 +283,38 @@ class AtletaProgressControllerTest {
     void meAderenciaDefault() throws Exception {
         when(service.resolverAtletaIdAtual()).thenReturn(atletaId);
         when(service.getAderenciaSemanal(atletaId, 4))
-                .thenReturn(List.of(new AderenciasSemanalDto(LocalDate.of(2026, 6, 1), 5, 4, 80)));
+                .thenReturn(List.of(new AderenciasSemanalDto(LocalDate.of(2026, 6, 1), 5, new java.math.BigDecimal("4"), 80)));
 
         mockMvc.perform(get("/api/v1/atletas/me/aderencia"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].percentual").value(80));
 
         verify(service).getAderenciaSemanal(atletaId, 4);
+    }
+
+    @Test
+    @DisplayName("1.18 — GET /me/aderencia serializa totalRealizado decimal em escala 3, sem arredondar, com os mesmos campos")
+    void meAderenciaContagemDecimal() throws Exception {
+        when(service.resolverAtletaIdAtual()).thenReturn(atletaId);
+        when(service.getAderenciaSemanal(atletaId, 4)).thenReturn(List.of(
+                new AderenciasSemanalDto(LocalDate.of(2026, 6, 1), 4, new java.math.BigDecimal("1.500"), 38),
+                new AderenciasSemanalDto(LocalDate.of(2026, 6, 8), 2, new java.math.BigDecimal("2.000"), 100),
+                new AderenciasSemanalDto(LocalDate.of(2026, 6, 15), 2, new java.math.BigDecimal("1.333"), 67)));
+
+        String corpo = mockMvc.perform(get("/api/v1/atletas/me/aderencia"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].totalRealizado").value(1.5))
+                .andExpect(jsonPath("$[0].percentual").value(38))
+                .andExpect(jsonPath("$[1].totalRealizado").value(2.0))
+                .andExpect(jsonPath("$[2].totalRealizado").value(1.333))
+                .andExpect(jsonPath("$[0].length()").value(4))
+                .andReturn().getResponse().getContentAsString();
+
+        org.assertj.core.api.Assertions.assertThat(corpo)
+                .contains("\"totalRealizado\":1.500")
+                .contains("\"totalRealizado\":2.000")
+                .contains("\"totalRealizado\":1.333")
+                .contains("\"percentual\":38");
     }
 
     @Test

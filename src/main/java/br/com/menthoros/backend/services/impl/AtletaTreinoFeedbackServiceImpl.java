@@ -59,6 +59,10 @@ public class AtletaTreinoFeedbackServiceImpl implements AtletaTreinoFeedbackServ
         treino.setPercepcaoEsforco(input.percepcaoEsforco());
         treino.setSensacoes(input.sensacoes() == null ? null : new java.util.HashSet<>(input.sensacoes()));
         treino.setFeedbackAtleta(input.comentario());
+        treino.setNivelDor(input.nivelDor());
+        treino.setNivelFadiga(input.nivelFadiga());
+        treino.setQualidadeSonoNoiteAnterior(input.qualidadeSonoNoiteAnterior());
+        treino.setNivelRecuperacao(input.nivelRecuperacao());
         treino.setFeedbackRegistradoEm(LocalDateTime.now(clock));
         treinoRealizadoRepository.save(treino);
 

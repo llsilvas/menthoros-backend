@@ -145,6 +145,26 @@ class MetricasControllerTest {
         }
 
         @Test
+        @DisplayName("1.18 — treinosRealizados do dia sai como decimal em escala 3")
+        void treinosRealizadosDecimal() throws Exception {
+            stubAtletaNoTenant();
+            var dia = new br.com.menthoros.backend.dto.output.DiaAdesaoDto(
+                    "2026-06-16", "TER", 1, new java.math.BigDecimal("0.500"), 50.0);
+            var semana = new br.com.menthoros.backend.dto.output.SemanaAdesaoDiariaDto(
+                    "2026-W25", "2026-06-14", "2026-06-20", 50.0, List.of(dia));
+            when(metricasAdesaoService.getAdesaoDiaria(atletaId.toString()))
+                    .thenReturn(new AdesaoDiariaDto(atletaId.toString(), "Atleta Teste", List.of(semana)));
+
+            String corpo = mockMvc.perform(get("/api/v1/atletas/{atletaId}/metricas/adesao-diaria", atletaId)
+                            .with(tecnicoJwt()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.semanas[0].dias[0].treinosRealizados").value(0.5))
+                    .andReturn().getResponse().getContentAsString();
+
+            org.assertj.core.api.Assertions.assertThat(corpo).contains("\"treinosRealizados\":0.500");
+        }
+
+        @Test
         @DisplayName("retorna 403 para ATLETA")
         void retorna403ParaAtleta() throws Exception {
             mockMvc.perform(get("/api/v1/atletas/{atletaId}/metricas/adesao-diaria", atletaId)

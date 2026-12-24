@@ -139,26 +139,68 @@ class CoachAttentionSignalEvaluatorTest {
         @Test
         @DisplayName("zero perdidos → sem sinal")
         void zero() {
-            assertThat(evaluator.avaliarAderencia(0)).isEmpty();
+            assertThat(evaluator.avaliarAderencia(0, 0)).isEmpty();
         }
 
         @Test
         @DisplayName("2 perdidos → MEDIA com rationale e sourceRules de aderência")
         void dois() {
-            var sinal = evaluator.avaliarAderencia(2).orElseThrow();
+            var sinal = evaluator.avaliarAderencia(2, 0).orElseThrow();
             assertThat(sinal.severidade()).isEqualTo(Severidade.MEDIA);
             assertThat(sinal.rationale()).contains("2 treino").contains("14 dias");
             assertThat(sinal.sourceRules())
                     .contains("CoachAttentionSignalEvaluator.avaliarAderencia")
-                    .contains("TreinoExecucaoStatus.PERDIDO|PARCIAL");
+                    .contains("TreinoExecucaoStatus.PERDIDO");
         }
 
         @Test
         @DisplayName("3 perdidos (corte) → ALTA com contagem no rationale")
         void tres() {
-            var sinal = evaluator.avaliarAderencia(3).orElseThrow();
+            var sinal = evaluator.avaliarAderencia(3, 0).orElseThrow();
             assertThat(sinal.severidade()).isEqualTo(Severidade.ALTA);
             assertThat(sinal.rationale()).contains("3 treino");
+        }
+
+        @Test
+        @DisplayName("1.14 — só PARCIAL na janela → sem sinal (D8)")
+        void soParcial() {
+            assertThat(evaluator.avaliarAderencia(0, 1)).isEmpty();
+            assertThat(evaluator.avaliarAderencia(0, 5)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("1.6 — 1 PERDIDO + 1 PARCIAL → MEDIA com as duas evidências = 1")
+        void umPerdidoUmParcial() {
+            var sinal = evaluator.avaliarAderencia(1, 1).orElseThrow();
+
+            assertThat(sinal.severidade()).isEqualTo(Severidade.MEDIA);
+            assertThat(sinal.evidencias()).containsExactly(
+                    new Evidencia("Treinos perdidos (14d)", "1"),
+                    new Evidencia("Treinos parciais (14d)", "1"));
+        }
+
+        @Test
+        @DisplayName("1.14 — 1 PERDIDO + 2 PARCIAL → MEDIA, razão com os dois separados e sourceRules sem PARCIAL")
+        void parcialNaoSomaNaSeveridade() {
+            var sinal = evaluator.avaliarAderencia(1, 2).orElseThrow();
+
+            assertThat(sinal.severidade()).isEqualTo(Severidade.MEDIA);
+            assertThat(sinal.rationale())
+                    .contains("1 treino(s) perdido(s) nos últimos 14 dias")
+                    .contains("2 parcial(is), fora da contagem");
+            assertThat(sinal.sourceRules()).noneMatch(r -> r.contains("PARCIAL"));
+        }
+
+        @Test
+        @DisplayName("1.14 — 3 PERDIDO + PARCIAL → ALTA")
+        void tresPerdidosComParcial() {
+            assertThat(evaluator.avaliarAderencia(3, 1).orElseThrow().severidade()).isEqualTo(Severidade.ALTA);
+        }
+
+        @Test
+        @DisplayName("sem PARCIAL, a razão não menciona parciais")
+        void semParcialNaRazao() {
+            assertThat(evaluator.avaliarAderencia(2, 0).orElseThrow().rationale()).doesNotContain("parcial");
         }
     }
 

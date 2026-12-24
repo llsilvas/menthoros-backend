@@ -125,6 +125,28 @@ public interface TreinoRealizadoRepository extends PagingAndSortingRepository<Tr
     List<TreinoRealizado> findByAtletaIdAndDataTreino(UUID atletaId, LocalDate data);
 
     /**
+     * Realizados sem vínculo do atleta na data, que contam na carga ({@code CANCELADO} fora, {@code NULL}
+     * dentro): candidatos do "Concluí" a vincular em vez de criar outro (fix-athlete-partial-execution,
+     * D22). Tipo e triagem humana ficam em Java, como no {@code CandidateSelector}. Tenant-aware: YES.
+     */
+    @Query("SELECT t FROM TreinoRealizado t WHERE t.atleta.id = :atletaId AND t.tenantId = :tenantId "
+            + "AND t.dataTreino = :data AND t.treinoPlanejado IS NULL "
+            + "AND (t.statusSincronizacao IS NULL OR t.statusSincronizacao <> br.com.menthoros.backend.enums.StatusSincronizacao.CANCELADO)")
+    List<TreinoRealizado> findAvulsosDoDia(
+            @Param("atletaId") UUID atletaId, @Param("tenantId") UUID tenantId, @Param("data") LocalDate data);
+
+    /**
+     * Só trava a linha do realizado ({@code FOR NO KEY UPDATE}), sem carregar nada, para o "Concluí"
+     * reconferir o vínculo do avulso escolhido depois de {@code EntityManager.refresh}
+     * (fix-athlete-partial-execution, D22 sob o lock do D18; mesmo padrão de
+     * {@code TreinoPlanejadoRepository.lockRow}). Sem {@code @Transactional}: só trava dentro de uma
+     * transação do chamador. Tenant-aware: YES.
+     */
+    @Query(value = "select id from tb_treino_realizado where id = :id and tenant_id = :tenantId for no key update",
+            nativeQuery = true)
+    Optional<UUID> lockRow(@Param("id") UUID id, @Param("tenantId") UUID tenantId);
+
+    /**
      * Treino que conta na carga do dia (D8): {@code CANCELADO} nunca conta; {@code NULL} conta
      * — é o estado normal dos caminhos FIT e manual, que não escrevem
      * {@code statusSincronizacao}. Em SQL/JPQL {@code <> CANCELADO} sozinho excluiria o NULL, por
