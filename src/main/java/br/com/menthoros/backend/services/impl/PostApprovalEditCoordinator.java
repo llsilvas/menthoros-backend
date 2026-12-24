@@ -183,6 +183,8 @@ public class PostApprovalEditCoordinator {
         // liberaria um segundo claim. O envio em curso vê a versão nova e reagenda.
         if (treino.getStatusSincronizacao() == StatusSincronizacao.SINCRONIZANDO
                 && treino.envioEmAndamento(LocalDateTime.now(clock))) {
+            log.info("Treino editado com envio em andamento, o envio em curso reagenda: treinoId={}, tenantId={}",
+                    treino.getId(), tenantId);
             return;
         }
         treino.reiniciarSincronizacao(LocalDateTime.now(clock));

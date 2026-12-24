@@ -42,14 +42,18 @@ public class ApprovedWorkoutEditPolicy {
         if (treino == null) throw new IllegalArgumentException("treino não pode ser nulo");
         if (hoje == null) throw new IllegalArgumentException("hoje não pode ser nulo");
 
+        return avaliarSemData(treino).or(() -> avaliarData(treino.getDataTreino(), hoje, hasWatch));
+    }
+
+    /** Recusas que valem em qualquer status do plano: execução e vínculo com a prova, nesta ordem. */
+    public Optional<EditRejection> avaliarSemData(TreinoPlanejado treino) {
+        if (treino == null) throw new IllegalArgumentException("treino não pode ser nulo");
+
         TreinoExecucaoStatus status = treino.getStatusTreino();
         if (status != null && status != TreinoExecucaoStatus.PENDENTE) {
             return Optional.of(EditRejection.NOT_PENDING);
         }
-        if (treino.isVinculadoAProva()) {
-            return Optional.of(EditRejection.PROVA_VINCULADA);
-        }
-        return avaliarData(treino.getDataTreino(), hoje, hasWatch);
+        return treino.isVinculadoAProva() ? Optional.of(EditRejection.PROVA_VINCULADA) : Optional.empty();
     }
 
     /**

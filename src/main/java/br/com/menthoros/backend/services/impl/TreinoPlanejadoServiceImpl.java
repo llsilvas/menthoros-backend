@@ -105,6 +105,13 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
         return output;
     }
 
+    // O treino da prova é espelho do registro da Prova: só muda por ela.
+    private void recusarTreinoDeProva(TreinoPlanejado treino) {
+        if (treino.isVinculadoAProva()) {
+            throw new DomainRuleViolationException(MENSAGEM_TREINO_DE_PROVA);
+        }
+    }
+
     /**
      * Edita campos prescritos de um TreinoPlanejado de um plano AGUARDANDO_REVISAO ou APROVADO.
      * Aplica patch semântico: apenas os campos não-nulos do DTO são alterados. Em plano APROVADO
@@ -122,13 +129,6 @@ public class TreinoPlanejadoServiceImpl implements TreinoPlanejadoService {
      *                                      não exportável ao relógio (422)
      * @throws DomainConflictException      envio ao relógio em andamento (409)
      */
-    // O treino da prova é espelho do registro da Prova: só muda por ela.
-    private void recusarTreinoDeProva(TreinoPlanejado treino) {
-        if (treino.isVinculadoAProva()) {
-            throw new DomainRuleViolationException(MENSAGEM_TREINO_DE_PROVA);
-        }
-    }
-
     @Override
     @Transactional
     public TreinoPlanejadoOutputDto editarTreino(UUID planoId, UUID treinoId, TreinoPlanejadoPatchDto patch) {

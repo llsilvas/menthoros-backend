@@ -268,11 +268,11 @@ public class ProvaNoPlanoService {
      * e reenviar o treino ao relógio.
      * Tenant-aware: SIM — tenant vem de {@code prova.getAssessoria()}.
      *
-     * <p>D5: atleta mudou só nome ou tempo objetivo (dia da prova não mudou). Atualiza o treino
-     * {@code PROVA} já vinculado com os valores recomputados — sem reabrir a revisão do coach,
-     * que só faz sentido quando o CONTEÚDO do dia muda (prova entra/sai), não quando o texto ou
-     * o ritmo alvo mudam. No-op se a prova não está em nenhuma semana aberta, ou se o treino
-     * vinculado já foi {@code REALIZADO}/está fora de {@code PENDENTE}/{@code PERDIDO}.
+     * <p>D5: a prova mudou sem trocar de dia (nome, tempo objetivo ou distância). Atualiza o treino
+     * já vinculado com os valores recomputados sem reabrir a revisão do coach, que só faz sentido
+     * quando o CONTEÚDO do dia muda (prova entra ou sai). Se o vínculo ainda é do tipo {@code PROVA},
+     * restaura também data, dia, observação e etapas do espelho. No-op se a prova não está em nenhuma
+     * semana aberta, ou se o treino vinculado está fora de {@code PENDENTE}/{@code PERDIDO}.
      */
     public void atualizarTreinoVinculado(Prova prova) {
         UUID atletaId = prova.getAtleta().getId();

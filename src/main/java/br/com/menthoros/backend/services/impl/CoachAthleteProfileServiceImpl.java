@@ -5,7 +5,6 @@ import br.com.menthoros.backend.services.MelhorEsforcoService;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import br.com.menthoros.backend.entity.*;
-import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
 import br.com.menthoros.backend.enums.PlanoReviewStatus;
 import br.com.menthoros.backend.enums.StatusSincronizacao;
 import br.com.menthoros.backend.domain.billing.AthleteBilling;
@@ -364,14 +363,7 @@ public class CoachAthleteProfileServiceImpl implements CoachAthleteProfileServic
     private Function<TreinoPlanejado, Optional<EditRejection>> recusaDeEdicao(
             PlanoSemanal plano, Atleta atleta, UUID tenantId) {
         if (plano.getReviewStatus() != PlanoReviewStatus.APROVADO) {
-            return tp -> {
-                if (!tp.isVinculadoAProva()) {
-                    return Optional.empty();
-                }
-                boolean pendente = tp.getStatusTreino() == null
-                        || tp.getStatusTreino() == TreinoExecucaoStatus.PENDENTE;
-                return Optional.of(pendente ? EditRejection.PROVA_VINCULADA : EditRejection.NOT_PENDING);
-            };
+            return approvedWorkoutEditContext::recusaDeTreinoDeProva;
         }
         // Sem a guarda de plano CONCLUIDO da listagem (D1): o perfil mantém o comportamento anterior.
         ApprovedWorkoutEditContext.Resolved ctx = approvedWorkoutEditContext.forHasWatch(
