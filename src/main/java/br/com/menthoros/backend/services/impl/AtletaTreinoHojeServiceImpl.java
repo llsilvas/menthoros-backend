@@ -97,12 +97,7 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
             throw new DomainRuleViolationException("Execução parcial já declarada");
         }
 
-        tp.setStatusTreino(TreinoExecucaoStatus.PERDIDO);
-        tp.setMotivoPulo(motivo);
-        // Q10: repetir o pulo troca o motivo, mas o carimbo é o da primeira declaração.
-        if (tp.getPuladoEm() == null) {
-            tp.setPuladoEm(hojeResolver.agoraDe(atleta));
-        }
+        tp.declararPulo(motivo, hojeResolver.agoraDe(atleta));
         TreinoPlanejado salvo = treinoPlanejadoRepository.save(tp);
         log.info("Treino de hoje pulado: planejadoId={}, atletaId={}, motivo={}", salvo.getId(), atletaId, motivo);
         // Métrica de sucesso da change (SPRINTS.md): quantos atletas avisam em vez de sumir.

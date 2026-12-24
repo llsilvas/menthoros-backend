@@ -1,6 +1,5 @@
 package br.com.menthoros.backend.services.impl;
 
-import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
 import br.com.menthoros.backend.dto.output.Aderencia4SemanasDto;
 import br.com.menthoros.backend.dto.output.AderenciasSemanalDto;
 import br.com.menthoros.backend.dto.output.AtletaHomeDto;
@@ -306,7 +305,7 @@ public class AtletaProgressServiceImpl implements AtletaProgressService {
                 etapas,
                 tp.getStatusTreino() != null ? tp.getStatusTreino().name() : null,
                 tp.getMotivoPulo() != null ? tp.getMotivoPulo().name() : null,
-                tp.getStatusTreino() == TreinoExecucaoStatus.PERDIDO ? tp.getPuladoEm() : null);
+                tp.isPuloDeclarado() ? tp.getPuladoEm() : null);
     }
 
     /**

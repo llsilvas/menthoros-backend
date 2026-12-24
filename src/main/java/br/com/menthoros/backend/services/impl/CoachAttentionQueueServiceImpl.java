@@ -181,7 +181,7 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
         PlanoMetaDados plano = planoMetadadosRepository.findByAtletaId(atletaId).orElse(null);
         List<TreinoPlanejado> naoCumpridos = naoCumpridosNaJanela(atletaId, inicioJanela, hoje);
         List<DeclaredSkipSignal> declarados = naoCumpridos.stream()
-                .filter(CoachAttentionQueueServiceImpl::declarado).map(DeclaredSkipSignal::from).toList();
+                .filter(TreinoPlanejado::isPuloDeclarado).map(DeclaredSkipSignal::from).toList();
         Long diasInativos = diasDesdeUltimaAtividade(atletaId, hoje);
 
         List<SinalAtencao> sinais = new ArrayList<>();
@@ -197,7 +197,7 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
             ).ifPresent(sinais::add);
         }
         long naoDeclarados = naoCumpridos.stream()
-                .filter(tp -> tp.getStatusTreino() == TreinoExecucaoStatus.PERDIDO && !declarado(tp)).count();
+                .filter(tp -> tp.getStatusTreino() == TreinoExecucaoStatus.PERDIDO && !tp.isPuloDeclarado()).count();
         long parciais = naoCumpridos.stream().filter(tp -> tp.getStatusTreino() == TreinoExecucaoStatus.PARCIAL).count();
         evaluator.avaliarAderencia(naoDeclarados, declarados, parciais).ifPresent(sinais::add);
         evaluator.avaliarPuloComDor(declarados).ifPresent(sinais::add);
@@ -300,10 +300,6 @@ public class CoachAttentionQueueServiceImpl implements CoachAttentionQueueServic
                 .filter(tp -> tp.getStatusTreino() == TreinoExecucaoStatus.PERDIDO
                         || tp.getStatusTreino() == TreinoExecucaoStatus.PARCIAL)
                 .toList();
-    }
-
-    private static boolean declarado(TreinoPlanejado tp) {
-        return tp.getStatusTreino() == TreinoExecucaoStatus.PERDIDO && tp.getPuladoEm() != null;
     }
 
     private Long diasDesdeUltimaAtividade(UUID atletaId, LocalDate hoje) {

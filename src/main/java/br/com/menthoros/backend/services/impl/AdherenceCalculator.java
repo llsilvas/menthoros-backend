@@ -1,6 +1,5 @@
 package br.com.menthoros.backend.services.impl;
 
-import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
 import br.com.menthoros.backend.dto.output.Aderencia4SemanasDto;
 import br.com.menthoros.backend.dto.output.AderenciasSemanalDto;
 import br.com.menthoros.backend.entity.TreinoPlanejado;
@@ -107,7 +106,7 @@ public class AdherenceCalculator {
                     BigDecimal realizado = somarCumpridos(e.getValue());
                     int percentual = total > 0 ? (int) Math.round(realizado.doubleValue() * 100.0 / total) : 0;
                     int declarados = (int) e.getValue().stream()
-                            .filter(tp -> tp.getStatusTreino() == TreinoExecucaoStatus.PERDIDO && tp.getPuladoEm() != null)
+                            .filter(TreinoPlanejado::isPuloDeclarado)
                             .count();
                     return new AderenciasSemanalDto(e.getKey(), total, realizado, percentual, declarados);
                 })

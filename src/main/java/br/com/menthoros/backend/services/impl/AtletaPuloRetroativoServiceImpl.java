@@ -85,17 +85,13 @@ public class AtletaPuloRetroativoServiceImpl implements AtletaPuloRetroativoServ
             throw new DomainRuleViolationException("A semana deste treino já fechou");
         }
         switch (tp.getStatusTreino()) {
-            case PENDENTE -> tp.setStatusTreino(TreinoExecucaoStatus.PERDIDO);
-            case PERDIDO -> { }
+            case PENDENTE, PERDIDO -> { }
             // R5: o pulo apagaria a fração declarada.
             case PARCIAL -> throw new DomainRuleViolationException("Execução parcial já declarada");
             case REALIZADO, CONCLUIDO -> throw new DomainRuleViolationException("Treino já realizado");
             default -> throw new DomainRuleViolationException("Estado do treino não aceita declaração de pulo");
         }
-        if (tp.getPuladoEm() == null) {
-            tp.setPuladoEm(hojeResolver.agoraDe(atleta));
-        }
-        tp.setMotivoPulo(motivo);
+        tp.declararPulo(motivo, hojeResolver.agoraDe(atleta));
         TreinoPlanejado salvo = treinoPlanejadoRepository.save(tp);
         log.info("Pulo declarado: treinoId={}, atletaId={}, data={}, motivo={}", treinoId, atletaId,
                 tp.getDataTreino(), motivo);
