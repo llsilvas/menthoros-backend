@@ -198,6 +198,26 @@ class AdherenceCalculatorTest {
         }
 
         @Test
+        @DisplayName("1.8 — 1 pulo declarado + 1 falta: mesmo número que sem declaração, declaredSkips = 1")
+        void puloDeclaradoNaoMudaONumero() {
+            TreinoPlanejado declarado = planejadoPerdido(LocalDate.of(2026, 6, 16));
+            TreinoPlanejado cumprido = treinoPlanejadoComRealizado(LocalDate.of(2026, 6, 15), true);
+            when(treinoPlanejadoRepository.findComRealizadoByAtletaAndPeriodoAteData(atletaId, tenantId, DATA_INICIO, FIM_SEMANA_ATUAL))
+                    .thenReturn(List.of(cumprido, declarado, planejadoPerdido(LocalDate.of(2026, 6, 17))));
+            var antes = calculator.getAderenciaSemanal(atletaId, tenantId, 8).get(0);
+
+            declarado.setPuladoEm(LocalDate.of(2026, 6, 16).atTime(7, 0));
+            declarado.setMotivoPulo(br.com.menthoros.backend.enums.MotivoPulo.DOR);
+            var depois = calculator.getAderenciaSemanal(atletaId, tenantId, 8).get(0);
+
+            assertThat(depois.totalPlanejado()).isEqualTo(antes.totalPlanejado());
+            assertThat(depois.totalRealizado()).isEqualTo(antes.totalRealizado());
+            assertThat(depois.percentual()).isEqualTo(antes.percentual());
+            assertThat(antes.declaredSkips()).isZero();
+            assertThat(depois.declaredSkips()).isEqualTo(1);
+        }
+
+        @Test
         @DisplayName("1.18 — semana só com cumpridos sai em escala 3 (2.000)")
         void semParcialEscalaTres() {
             when(treinoPlanejadoRepository.findComRealizadoByAtletaAndPeriodoAteData(atletaId, tenantId, DATA_INICIO, FIM_SEMANA_ATUAL))

@@ -57,7 +57,8 @@ public class SugestaoCoachGeneratorJob {
      */
     private static final Set<MotivoAtencao> MOTIVOS_IGNORADOS =
             Set.of(MotivoAtencao.PROVA_ATLETA, MotivoAtencao.DOR_RECORRENTE,
-                    MotivoAtencao.LESAO_REPORTADA, MotivoAtencao.LIBERACAO_SOLICITADA);
+                    MotivoAtencao.LESAO_REPORTADA, MotivoAtencao.LIBERACAO_SOLICITADA,
+                    MotivoAtencao.PULO_DOR);
 
     private static final Map<MotivoAtencao, TipoSugestao> MOTIVO_TIPO = Map.of(
             MotivoAtencao.FADIGA,        TipoSugestao.RECOVERY,

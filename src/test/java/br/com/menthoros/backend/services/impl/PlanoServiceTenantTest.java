@@ -101,7 +101,8 @@ class PlanoServiceTenantTest {
                 workoutAnalysisProperties, plannerShadowService,
                 new io.micrometer.core.instrument.simple.SimpleMeterRegistry(),
                 mock(br.com.menthoros.backend.services.helper.LlmCallLedger.class),
-                mock(br.com.menthoros.backend.services.helper.ApprovedWorkoutEditContext.class));
+                mock(br.com.menthoros.backend.services.helper.ApprovedWorkoutEditContext.class),
+                new br.com.menthoros.backend.services.helper.AtletaHojeResolver(java.time.Clock.systemUTC()));
     }
 
     private UUID tenantA;

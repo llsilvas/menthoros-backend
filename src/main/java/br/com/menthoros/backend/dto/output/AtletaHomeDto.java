@@ -100,7 +100,11 @@ public record AtletaHomeDto(
             String statusTreino,
 
             @Schema(description = "Motivo do pulo, quando o atleta pulou hoje", example = "SEM_TEMPO")
-            String motivoPulo
+            String motivoPulo,
+
+            @Schema(description = "Quando o atleta declarou o pulo; presente só em PERDIDO declarado, mesmo sem motivo. "
+                    + "PERDIDO sem este campo é 'sem registro'", example = "2026-12-20T07:30:00")
+            LocalDateTime puladoEm
     ) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

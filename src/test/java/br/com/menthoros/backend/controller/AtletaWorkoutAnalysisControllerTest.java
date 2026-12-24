@@ -44,6 +44,7 @@ class AtletaWorkoutAnalysisControllerTest {
     @MockitoBean private TreinoService treinoService;
     @MockitoBean private AtletaProgressService atletaProgressService;
     @MockitoBean private AtletaTreinoHojeService treinoHojeService;
+    @MockitoBean private br.com.menthoros.backend.services.AtletaPuloRetroativoService puloRetroativoService;
     @MockitoBean private AtletaTreinoFeedbackService treinoFeedbackService;
     @MockitoBean private AtletaWorkoutAnalysisService atletaWorkoutAnalysisService;
     @MockitoBean private MelhorEsforcoService melhorEsforcoService;

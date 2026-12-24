@@ -20,5 +20,8 @@ public record AderenciasSemanalDto(
         BigDecimal totalRealizado,
 
         @Schema(description = "Percentual de aderência (0–100)", example = "80")
-        int percentual
+        int percentual,
+
+        @Schema(description = "Treinos com pulo declarado pelo atleta na semana (PERDIDO com puladoEm); contexto, não entra no percentual", example = "1")
+        int declaredSkips
 ) {}

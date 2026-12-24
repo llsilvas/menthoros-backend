@@ -59,6 +59,7 @@ class AtletaTreinoControllerTest {
     @MockitoBean private TreinoService treinoService;
     @MockitoBean private AtletaProgressService atletaProgressService;
     @MockitoBean private AtletaTreinoHojeService treinoHojeService;
+    @MockitoBean private br.com.menthoros.backend.services.AtletaPuloRetroativoService puloRetroativoService;
     @MockitoBean private AtletaTreinoFeedbackService treinoFeedbackService;
     @MockitoBean private AtletaWorkoutAnalysisService atletaWorkoutAnalysisService;
     @MockitoBean private br.com.menthoros.backend.services.MelhorEsforcoService melhorEsforcoService;
@@ -422,6 +423,81 @@ class AtletaTreinoControllerTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{}"))
                     .andExpect(status().isUnprocessableEntity());
+        }
+    }
+
+    @Nested
+    @DisplayName("POST /api/v1/atletas/me/treinos/{treinoPlanejadoId}/pular")
+    class PostPularTreino {
+
+        private final UUID treinoId = UUID.randomUUID();
+        private static final String URL = "/api/v1/atletas/me/treinos/{id}/pular";
+
+        private br.com.menthoros.backend.dto.output.TreinoPlanejadoOutputDto declarado(MotivoPulo motivo) {
+            return br.com.menthoros.backend.dto.output.TreinoPlanejadoOutputDto.builder()
+                    .id(treinoId)
+                    .statusTreino(br.com.menthoros.backend.enums.TreinoExecucaoStatus.PERDIDO)
+                    .motivoPulo(motivo)
+                    .puladoEm(java.time.LocalDateTime.of(2026, 12, 20, 12, 0))
+                    .build();
+        }
+
+        @Test
+        @DisplayName("1.16: 200 com motivo, atleta do token e treino da rota")
+        void comMotivo() throws Exception {
+            when(puloRetroativoService.pular(atletaId, treinoId, MotivoPulo.DOR)).thenReturn(declarado(MotivoPulo.DOR));
+
+            mockMvc.perform(post(URL, treinoId).contentType(MediaType.APPLICATION_JSON).content("{\"motivo\":\"DOR\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.id").value(treinoId.toString()))
+                    .andExpect(jsonPath("$.motivoPulo").value("DOR"))
+                    .andExpect(jsonPath("$.puladoEm").exists());
+        }
+
+        @Test
+        @DisplayName("1.16: 200 sem corpo, motivo nulo")
+        void semCorpo() throws Exception {
+            when(puloRetroativoService.pular(atletaId, treinoId, null)).thenReturn(declarado(null));
+
+            mockMvc.perform(post(URL, treinoId)).andExpect(status().isOk());
+
+            verify(puloRetroativoService).pular(atletaId, treinoId, null);
+        }
+
+        @Test
+        @DisplayName("1.16: 400 com motivo fora da lista, sem chamar o serviço")
+        void motivoInvalido() throws Exception {
+            mockMvc.perform(post(URL, treinoId).contentType(MediaType.APPLICATION_JSON).content("{\"motivo\":\"PREGUICA\"}"))
+                    .andExpect(status().isBadRequest());
+            verify(puloRetroativoService, never()).pular(any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("1.16: 404 para treino não visível ou de outro atleta")
+        void naoEncontrado() throws Exception {
+            when(puloRetroativoService.pular(any(), any(), any()))
+                    .thenThrow(new br.com.menthoros.backend.exception.DomainNotFoundException("Treino não encontrado"));
+
+            mockMvc.perform(post(URL, treinoId)).andExpect(status().isNotFound());
+        }
+
+        @Test
+        @DisplayName("1.16: 422 fora da janela, futuro ou estado recusado")
+        void regra() throws Exception {
+            when(puloRetroativoService.pular(any(), any(), any()))
+                    .thenThrow(new DomainRuleViolationException("A semana deste treino já fechou"));
+
+            mockMvc.perform(post(URL, treinoId)).andExpect(status().isUnprocessableEntity());
+        }
+
+        @Test
+        @DisplayName("1.16: 409 na segunda perda do conflito")
+        void conflito() throws Exception {
+            when(puloRetroativoService.pular(any(), any(), any()))
+                    .thenThrow(new org.springframework.orm.ObjectOptimisticLockingFailureException(
+                            br.com.menthoros.backend.entity.TreinoPlanejado.class, treinoId));
+
+            mockMvc.perform(post(URL, treinoId)).andExpect(status().isConflict());
         }
     }
 

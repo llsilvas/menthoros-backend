@@ -104,7 +104,11 @@ public record PlanoSemanalOutputDto(
 
         @Schema(description = "Datas dos treinos em revisão, omitidos do plano do atleta até a aprovação; "
                 + "vazio quando não há e sempre vazio fora da visão do atleta")
-        List<LocalDate> diasEmRevisao
+        List<LocalDate> diasEmRevisao,
+
+        @Schema(description = "O 'hoje' do atleta no fuso dele, para o cliente decidir o dia corrente; "
+                + "presente só na visão do atleta", example = "2026-12-20")
+        LocalDate hoje
 ) {
 
     /**

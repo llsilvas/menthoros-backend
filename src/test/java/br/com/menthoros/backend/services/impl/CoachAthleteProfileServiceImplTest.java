@@ -1168,7 +1168,7 @@ class CoachAthleteProfileServiceImplTest {
 
     private void stubAderencia() {
         when(atletaProgressService.getAderenciaSemanal(atletaId, 8))
-                .thenReturn(List.of(new AderenciasSemanalDto(LocalDate.of(2026, 6, 16), 5, new java.math.BigDecimal("4"), 80)));
+                .thenReturn(List.of(new AderenciasSemanalDto(LocalDate.of(2026, 6, 16), 5, new java.math.BigDecimal("4"), 80, 0)));
     }
 
     private void stubRecordes() {
