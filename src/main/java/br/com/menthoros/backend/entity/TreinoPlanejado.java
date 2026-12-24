@@ -113,6 +113,23 @@ public class TreinoPlanejado extends TreinoBase{
         this.puladoEm = null;
     }
 
+    /** Pulo avisado pelo atleta. PERDIDO sem carimbo veio do encerramento da semana, não do atleta. */
+    public boolean isPuloDeclarado() {
+        return statusTreino == TreinoExecucaoStatus.PERDIDO && puladoEm != null;
+    }
+
+    /**
+     * Declara o pulo, de hoje ou retroativo: PERDIDO, motivo da última declaração e carimbo da
+     * primeira (Q10). Quem chama já recusou os estados que não aceitam pulo.
+     */
+    public void declararPulo(MotivoPulo motivo, LocalDateTime agora) {
+        this.statusTreino = TreinoExecucaoStatus.PERDIDO;
+        this.motivoPulo = motivo;
+        if (this.puladoEm == null) {
+            this.puladoEm = agora;
+        }
+    }
+
     /** Guarda o que o atleta vê aprovado, antes da primeira escrita oculta (add-reopened-plan-derived-views, D1). */
     public void capturarAprovado() {
         this.dataOrigemRevisao = dataTreino;

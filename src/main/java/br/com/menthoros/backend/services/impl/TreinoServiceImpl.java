@@ -192,6 +192,7 @@ public class TreinoServiceImpl implements TreinoService {
         if (planejado == null) return;
         planejado.setStatusTreino(TreinoExecucaoStatus.REALIZADO);
         planejado.setFracaoExecucao(null);
+        planejado.limparPulo();
         treinoPlanejadoRepository.save(planejado);
     }
 
