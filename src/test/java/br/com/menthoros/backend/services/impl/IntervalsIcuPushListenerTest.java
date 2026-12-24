@@ -34,6 +34,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.notNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
@@ -150,9 +152,9 @@ class IntervalsIcuPushListenerTest {
             assertThat(setCaptor.getValue())
                     .containsExactlyInAnyOrder(canonico(t1.getId()), canonico(t2.getId()));
 
-            ArgumentCaptor<IntegracaoExterna> conexaoCaptor = ArgumentCaptor.forClass(IntegracaoExterna.class);
-            verify(integracaoExternaRepository).save(conexaoCaptor.capture());
-            assertThat(conexaoCaptor.getValue().getUltimaSincronizacao()).isNotNull();
+            verify(integracaoExternaRepository).atualizarFimDeLoteSeAtiva(
+                    eq(conexao.getId()), eq(tenantId), notNull(), isNull());
+            verify(integracaoExternaRepository, never()).save(any());
         }
 
         @Test
@@ -336,9 +338,10 @@ class IntervalsIcuPushListenerTest {
 
             listener.onPlanoAprovado(event);
 
-            ArgumentCaptor<IntegracaoExterna> captor = ArgumentCaptor.forClass(IntegracaoExterna.class);
-            verify(integracaoExternaRepository).save(captor.capture());
-            assertThat(captor.getValue().getLastSyncError()).containsIgnoringCase("autenticação");
+            ArgumentCaptor<String> erro = ArgumentCaptor.forClass(String.class);
+            verify(integracaoExternaRepository).atualizarFimDeLoteSeAtiva(
+                    eq(conexao.getId()), eq(tenantId), isNull(), erro.capture());
+            assertThat(erro.getValue()).containsIgnoringCase("autenticação");
         }
 
         @Test
@@ -355,9 +358,10 @@ class IntervalsIcuPushListenerTest {
 
             listener.onPlanoAprovado(event);
 
-            ArgumentCaptor<IntegracaoExterna> captor = ArgumentCaptor.forClass(IntegracaoExterna.class);
-            verify(integracaoExternaRepository).save(captor.capture());
-            assertThat(captor.getValue().getLastSyncError()).contains("Garmin Connect");
+            ArgumentCaptor<String> erro = ArgumentCaptor.forClass(String.class);
+            verify(integracaoExternaRepository).atualizarFimDeLoteSeAtiva(
+                    eq(conexao.getId()), eq(tenantId), isNull(), erro.capture());
+            assertThat(erro.getValue()).contains("Garmin Connect");
         }
 
         @Test
@@ -375,7 +379,7 @@ class IntervalsIcuPushListenerTest {
 
             listener.onPlanoAprovado(event);
 
-            assertThat(conexao.getUltimaSincronizacao()).isNull();
+            verify(integracaoExternaRepository, never()).atualizarFimDeLoteSeAtiva(any(), any(), any(), any());
             verify(integracaoExternaRepository, never()).save(any());
         }
 
@@ -517,9 +521,31 @@ class IntervalsIcuPushListenerTest {
 
             listener.onPlanoAprovado(event);
 
-            assertThat(conexao.getUltimaSincronizacao()).isNotNull();
-            verify(integracaoExternaRepository).save(conexao);
+            verify(integracaoExternaRepository).atualizarFimDeLoteSeAtiva(
+                    eq(conexao.getId()), eq(tenantId), notNull(), isNull());
             verify(workoutChannel).removerOrfaos(eq(conexao), any(), any(), any(), any());
+            verify(workoutChannel).tocarEvento(eq(conexao), eq(200L), eq(canonico(t2.getId())));
+        }
+
+        @Test
+        @DisplayName("removerOrfaos lançando (conexão revogada no meio do lote) é absorvido e o nudge ainda sai (1.11)")
+        void removerOrfaosLancandoEAbsorvido() {
+            TreinoPlanejado t1 = treino(UUID.randomUUID());
+            TreinoPlanejado t2 = treino(UUID.randomUUID());
+            mocarConexaoEPlano(planoCom(LocalDate.now(), LocalDate.now().plusDays(6)));
+            when(treinoPlanejadoRepository.findAllByPlanoSemanalIdAndTenantId(planoId, tenantId))
+                    .thenReturn(java.util.List.of(t1, t2));
+            when(pushProcessor.processar(t1.getId(), tenantId, conexao))
+                    .thenReturn(new IntervalsIcuPushProcessor.ResultadoPush(
+                            IntervalsIcuPushProcessor.ProcessamentoResultado.PROCESSADO_SUCESSO, true, 100L));
+            when(pushProcessor.processar(t2.getId(), tenantId, conexao))
+                    .thenReturn(new IntervalsIcuPushProcessor.ResultadoPush(
+                            IntervalsIcuPushProcessor.ProcessamentoResultado.PROCESSADO_SUCESSO, true, 200L));
+            doThrow(new RuntimeException("401")).when(workoutChannel)
+                    .removerOrfaos(any(), any(), any(), any(), any());
+
+            listener.onPlanoAprovado(event);
+
             verify(workoutChannel).tocarEvento(eq(conexao), eq(200L), eq(canonico(t2.getId())));
         }
     }
