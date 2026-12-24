@@ -18,6 +18,7 @@ import br.com.menthoros.backend.mapper.TreinoMapperImpl;
 import br.com.menthoros.backend.repository.PlanoSemanalRepository;
 import br.com.menthoros.backend.repository.ProvaRepository;
 import br.com.menthoros.backend.services.PlanoReviewService;
+import br.com.menthoros.backend.services.impl.PostApprovalEditCoordinator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -50,6 +51,7 @@ class ProvaNoPlanoServiceAtualizarVinculadoTest {
     @Mock private ProvaRepository provaRepository;
     @Mock private PlanoSemanalRepository planoSemanalRepository;
     @Mock private PlanoReviewService planoReviewService;
+    @Mock private PostApprovalEditCoordinator coordinator;
     private final TreinoMapper treinoMapper = new TreinoMapperImpl(null, null);
 
     private ProvaNoPlanoService service;
@@ -58,7 +60,7 @@ class ProvaNoPlanoServiceAtualizarVinculadoTest {
     @BeforeEach
     void setUp() {
         tenantId = UUID.randomUUID();
-        service = new ProvaNoPlanoService(provaRepository, treinoMapper, planoSemanalRepository, planoReviewService);
+        service = new ProvaNoPlanoService(provaRepository, treinoMapper, planoSemanalRepository, planoReviewService, coordinator);
     }
 
     @Nested
@@ -122,6 +124,54 @@ class ProvaNoPlanoServiceAtualizarVinculadoTest {
 
             assertThat(vinculado.getDescricao()).isEqualTo("Novo Nome");
             assertThat(vinculado.isRevisaoPendente()).isFalse();
+        }
+
+        @Test
+        @DisplayName("P11: salvar a Prova restaura data, etapas e observação de um treino divergente")
+        void restauraEspelho() {
+            Atleta atleta = atletaComAssessoria();
+            LocalDate dataProva = LocalDate.now().plusDays(3);
+            Prova prova = provaCom(atleta, dataProva, "Prova", Duration.ofHours(1));
+            TreinoPlanejado vinculado = treinoVinculado(prova, dataProva.minusDays(1), TreinoExecucaoStatus.PENDENTE);
+            vinculado.setObservacao("aquecer 2 km");
+            vinculado.setEtapas(new ArrayList<>(List.of(new br.com.menthoros.backend.entity.EtapaTreino())));
+            PlanoSemanal plano = planoCom(atleta, PlanoReviewStatus.APROVADO, vinculado);
+            when(planoSemanalRepository.findSemanaAbertaParaProva(atleta.getId(), tenantId, dataProva))
+                    .thenReturn(Optional.of(plano));
+            when(coordinator.capturarAntesDaProva(vinculado))
+                    .thenReturn(new PostApprovalEditCoordinator.EstadoEnviado(Optional.empty(), "{}"));
+
+            service.atualizarTreinoVinculado(prova);
+
+            assertThat(vinculado.getDataTreino()).isEqualTo(dataProva);
+            assertThat(vinculado.getDiaSemana().name())
+                    .isEqualTo(br.com.menthoros.backend.util.Utils
+                            .converterDayOfWeekParaDiaSemana(dataProva.getDayOfWeek()).name());
+            assertThat(vinculado.getObservacao()).isNull();
+            assertThat(vinculado.getEtapas()).isEmpty();
+            verify(coordinator).capturarAntesDaProva(vinculado);
+            verify(coordinator).reenviarSeAProvaMudouORelogio(org.mockito.ArgumentMatchers.eq(plano),
+                    org.mockito.ArgumentMatchers.eq(vinculado), any());
+        }
+
+        @Test
+        @DisplayName("treino vinculado convertido em outro tipo mantém etapas e data, sem reenvio")
+        void convertidoNaoVoltaAoEspelho() {
+            Atleta atleta = atletaComAssessoria();
+            LocalDate dataProva = LocalDate.now().plusDays(3);
+            Prova prova = provaCom(atleta, dataProva, "Prova", Duration.ofHours(1));
+            TreinoPlanejado vinculado = treinoVinculado(prova, dataProva.minusDays(1), TreinoExecucaoStatus.PENDENTE);
+            vinculado.setTipoTreino(TipoTreino.CONTINUO);
+            vinculado.setEtapas(new ArrayList<>(List.of(new br.com.menthoros.backend.entity.EtapaTreino())));
+            PlanoSemanal plano = planoCom(atleta, PlanoReviewStatus.APROVADO, vinculado);
+            when(planoSemanalRepository.findSemanaAbertaParaProva(atleta.getId(), tenantId, dataProva))
+                    .thenReturn(Optional.of(plano));
+
+            service.atualizarTreinoVinculado(prova);
+
+            assertThat(vinculado.getDataTreino()).isEqualTo(dataProva.minusDays(1));
+            assertThat(vinculado.getEtapas()).hasSize(1);
+            org.mockito.Mockito.verifyNoInteractions(coordinator);
         }
 
         @Test

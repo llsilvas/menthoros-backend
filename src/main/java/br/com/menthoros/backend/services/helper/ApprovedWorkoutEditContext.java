@@ -58,6 +58,11 @@ public class ApprovedWorkoutEditContext {
         return new Resolved(atletaHojeResolver.hojeDe(atleta), hasWatch, null, policy);
     }
 
+    /** Fora de plano aprovado só o treino da prova trava; sem relógio e sem data, logo sem consulta. */
+    public Optional<EditRejection> recusaDeTreinoDeProva(TreinoPlanejado treino) {
+        return treino.isVinculadoAProva() ? policy.avaliarSemData(treino) : Optional.empty();
+    }
+
     /** Conexão de canal mais recente (ativa primeiro), revogada com {@code ativo=false}; nulo se nunca conectou. */
     public @Nullable ConexaoCanalDto conexaoCanal(UUID atletaId, UUID tenantId) {
         return buscarIntegracao(atletaId, tenantId).map(ApprovedWorkoutEditContext::toConexaoCanal).orElse(null);

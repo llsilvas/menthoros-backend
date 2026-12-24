@@ -5,6 +5,7 @@ import br.com.menthoros.backend.dto.input.ProvaInputDto;
 import br.com.menthoros.backend.dto.output.PlanoSemanalOutputDto;
 import br.com.menthoros.backend.dto.output.ProvaOutputDto;
 import br.com.menthoros.backend.entity.Assessoria;
+import br.com.menthoros.backend.entity.IntegracaoExterna;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.PlanoMetaDados;
 import br.com.menthoros.backend.entity.PlanoSemanal;
@@ -16,15 +17,19 @@ import br.com.menthoros.backend.enums.NivelExperiencia;
 import br.com.menthoros.backend.enums.PlanoAssessoria;
 import br.com.menthoros.backend.enums.PlanoReviewStatus;
 import br.com.menthoros.backend.enums.PlanoStatus;
+import br.com.menthoros.backend.enums.ProvaStatus;
 import br.com.menthoros.backend.enums.TipoProva;
 import br.com.menthoros.backend.enums.TipoTreino;
 import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
+import br.com.menthoros.backend.events.WorkoutEditedAfterApprovalEvent;
 import br.com.menthoros.backend.multitenancy.TenantContext;
+import br.com.menthoros.backend.repository.PlannedWorkoutPostApprovalEditRepository;
 import br.com.menthoros.backend.repository.AssessoriaRepository;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.PlanoMetadadosRepository;
 import br.com.menthoros.backend.repository.PlanoSemanalRepository;
 import br.com.menthoros.backend.security.AuthenticatedAtletaResolver;
+import br.com.menthoros.backend.services.GarminConnectionService;
 import br.com.menthoros.backend.services.PlanoService;
 import br.com.menthoros.backend.services.ProvaService;
 import org.junit.jupiter.api.AfterEach;
@@ -32,11 +37,17 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -52,6 +63,7 @@ import static org.mockito.Mockito.when;
  * o estado é lido depois como a aplicação leria — o rollback automático de um teste transacional
  * esconderia justamente a reabertura sendo commitada de verdade.
  */
+@RecordApplicationEvents
 @DisplayName("prova-no-plano-semanal — cadastro de prova em semana já aprovada, ponta a ponta")
 class ProvaNoPlanoSemanalIT extends AbstractIntegrationTest {
 
@@ -64,6 +76,12 @@ class ProvaNoPlanoSemanalIT extends AbstractIntegrationTest {
 
     /** Sem requisição HTTP não há JWT; TECNICO evita o subconjunto/validação do atleta. */
     @MockitoBean private AuthenticatedAtletaResolver atletaResolver;
+    /** Canal simulado: o reenvio publica o evento, sem push real. */
+    @MockitoBean private GarminConnectionService garminConnectionService;
+    @MockitoBean private WorkoutEditedPushListener pushListener;
+
+    @Autowired private PlannedWorkoutPostApprovalEditRepository editRepository;
+    @Autowired private ApplicationEvents eventos;
 
     private UUID tenantId;
     private Atleta atleta;
@@ -97,6 +115,7 @@ class ProvaNoPlanoSemanalIT extends AbstractIntegrationTest {
     @AfterEach
     void limpar() {
         TenantContext.clear();
+        SecurityContextHolder.clearContext();
     }
 
     @Test
@@ -123,6 +142,41 @@ class ProvaNoPlanoSemanalIT extends AbstractIntegrationTest {
         assertThat(planoDoAtleta.treinosPlanejados())
                 .anyMatch(t -> "PROVA".equals(t.tipoTreino().name())
                         && dataProva.equals(t.dataTreino()));
+    }
+
+    @Test
+    @DisplayName("fix-prova-treino-somente-leitura: PUT da prova por TECNICO e por ATLETA em plano aprovado registra e publica o reenvio")
+    void atualizarProvaReenviaParaOsDoisPapeis() {
+        when(garminConnectionService.conexaoDeCanal(atleta.getId(), tenantId))
+                .thenReturn(Optional.of(new IntegracaoExterna()));
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(
+                Jwt.withTokenValue("token-it").header("alg", "none").subject("coach-it")
+                        .claim("tenant_id", tenantId.toString()).build()));
+        LocalDate dataProva = LocalDate.now().plusDays(2);
+        ProvaOutputDto prova = provaService.criarProva(atleta.getId(), input("10K", dataProva, DistanciaProva.KM_10));
+
+        aprovar();
+        provaService.atualizarProva(atleta.getId(), prova.id(), input("10K renomeada", dataProva, DistanciaProva.KM_10));
+
+        aprovar();
+        when(atletaResolver.atuaComoAtleta()).thenReturn(true);
+        when(atletaResolver.resolverAtletaIdAtual()).thenReturn(atleta.getId());
+        provaService.atualizarProva(atleta.getId(), prova.id(), input("10K renomeada", dataProva, DistanciaProva.KM_21));
+
+        assertThat(editRepository.findAll()).filteredOn(e -> e.getTenantId().equals(tenantId)).hasSize(2);
+        assertThat(eventos.stream(WorkoutEditedAfterApprovalEvent.class)).hasSize(2);
+    }
+
+    private void aprovar() {
+        PlanoSemanal plano = planoSemanalRepository.findById(planoAprovadoId.getId()).orElseThrow();
+        plano.setReviewStatus(PlanoReviewStatus.APROVADO);
+        planoSemanalRepository.save(plano);
+    }
+
+    private ProvaInputDto input(String nome, LocalDate data, DistanciaProva distancia) {
+        return new ProvaInputDto(nome, data, TipoProva.CORRIDA_RUA, distancia,
+                null, false, ProvaStatus.PLANEJADA, Duration.ofMinutes(50), null, null,
+                null, null, null, null, null, null, null, null, null);
     }
 
     private PlanoSemanal salvarPlanoAprovadoDaSemanaCorrente(Atleta atleta) {

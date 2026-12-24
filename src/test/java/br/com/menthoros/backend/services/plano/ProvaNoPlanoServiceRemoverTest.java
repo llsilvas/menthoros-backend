@@ -59,7 +59,7 @@ class ProvaNoPlanoServiceRemoverTest {
     @BeforeEach
     void setUp() {
         tenantId = UUID.randomUUID();
-        service = new ProvaNoPlanoService(provaRepository, treinoMapper, planoSemanalRepository, planoReviewService);
+        service = new ProvaNoPlanoService(provaRepository, treinoMapper, planoSemanalRepository, planoReviewService, null);
     }
 
     @Nested
