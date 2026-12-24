@@ -1,5 +1,7 @@
 package br.com.menthoros.backend.controller;
 
+import br.com.menthoros.backend.enums.MotivoAtencao;
+import br.com.menthoros.backend.dto.output.CoachAttentionItemOutputDto;
 import br.com.menthoros.backend.AbstractIntegrationTest;
 import br.com.menthoros.backend.entity.Assessoria;
 import br.com.menthoros.backend.entity.Atleta;
@@ -97,6 +99,7 @@ class PuloRetroativoIT extends AbstractIntegrationTest {
     @Autowired private AtletaPuloRetroativoService puloService;
     @Autowired private AtletaTreinoHojeService treinoHojeService;
     @Autowired private EncerramentoSemanaService encerramentoService;
+    @Autowired private br.com.menthoros.backend.services.CoachAttentionQueueService coachAttentionQueueService;
     @Autowired private RelogioDeTeste relogio;
 
     private UUID tenantId;
@@ -179,6 +182,77 @@ class PuloRetroativoIT extends AbstractIntegrationTest {
             mockMvc.perform(post(PULAR, treinoId).with(jwtAtleta())).andExpect(status().isNotFound());
 
             assertIntacto(treinoId);
+        }
+    }
+
+    @Nested
+    @DisplayName("1.5/1.9: fechamento distingue e preserva o declarado")
+    class Fechamento {
+
+        @Test
+        @DisplayName("declarado sai intacto (mesma versao); o pendente vira PERDIDO sem puladoEm; a fila separa os dois antes e depois")
+        void fechamentoPreservaDeclarado() throws Exception {
+            PlanoSemanal plano = salvarPlano(PlanoReviewStatus.APROVADO, null, DOMINGO,
+                    treino(DOMINGO.minusDays(3), false), treino(DOMINGO.minusDays(2), false));
+            UUID declaradoId = idDo(plano, 0);
+            UUID pendenteId = idDo(plano, 1);
+            mockMvc.perform(post(PULAR, declaradoId).with(jwtAtleta())
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"motivo\":\"DOR\"}"))
+                    .andExpect(status().isOk());
+            TreinoPlanejado antes = treinoPlanejadoRepository.findById(declaradoId).orElseThrow();
+            assertThat(evidenciasDeAderencia()).contains(
+                    new CoachAttentionItemOutputDto.Evidencia("Treinos perdidos (14d)", "0"),
+                    new CoachAttentionItemOutputDto.Evidencia("Pulos declarados (14d)", "1 (dor)"));
+
+            comTenant(() -> encerramentoService.encerrarSemana(plano.getId()));
+
+            TreinoPlanejado declarado = treinoPlanejadoRepository.findById(declaradoId).orElseThrow();
+            assertThat(declarado.getVersao()).isEqualTo(antes.getVersao());
+            assertThat(declarado.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.PERDIDO);
+            assertThat(declarado.getPuladoEm()).isEqualTo(antes.getPuladoEm());
+            assertThat(declarado.getMotivoPulo()).isEqualTo(MotivoPulo.DOR);
+            TreinoPlanejado pendente = treinoPlanejadoRepository.findById(pendenteId).orElseThrow();
+            assertThat(pendente.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.PERDIDO);
+            assertThat(pendente.getPuladoEm()).isNull();
+            assertThat(evidenciasDeAderencia()).contains(
+                    new CoachAttentionItemOutputDto.Evidencia("Treinos perdidos (14d)", "1"),
+                    new CoachAttentionItemOutputDto.Evidencia("Pulos declarados (14d)", "1 (dor)"));
+        }
+
+        /** A fila corta abaixo de ALTA: o pulo com DOR leva o item, com as evidências da aderência junto. */
+        private List<CoachAttentionItemOutputDto.Evidencia> evidenciasDeAderencia() {
+            return comTenant(() -> coachAttentionQueueService.getSinaisParaAtleta(atleta.getId(), 10)).stream()
+                    .filter(i -> i.motivos().contains(MotivoAtencao.ADERENCIA))
+                    .flatMap(i -> i.evidence().stream())
+                    .toList();
+        }
+    }
+
+    @Nested
+    @DisplayName("1.15: realizado depois da declaração limpa o pulo")
+    class LimpezaDoPulo {
+
+        @Test
+        @DisplayName("declaração retroativa → marcar-realizado: REALIZADO, puladoEm e motivoPulo nulos")
+        void marcarRealizadoLimpaPulo() throws Exception {
+            LocalDate dia = DOMINGO.minusDays(3);
+            PlanoSemanal plano = salvarPlano(PlanoReviewStatus.APROVADO, null, DOMINGO, treino(dia, false));
+            UUID treinoId = idDo(plano, 0);
+            mockMvc.perform(post(PULAR, treinoId).with(jwtAtleta())
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"motivo\":\"CANSADO\"}"))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(post("/api/v1/treinos/{id}/marcar-realizado", treinoId).with(jwtAtleta())
+                            .contentType(MediaType.APPLICATION_JSON).content("""
+                                    {"atletaId":"%s","dataTreino":"%s","diaSemana":"SEGUNDA","tipoTreino":"CONTINUO",
+                                     "duracaoMin":"00:40:00","distanciaKm":8.0,"fonteDados":"MANUAL"}
+                                    """.formatted(atleta.getId(), dia)))
+                    .andExpect(status().isCreated());
+
+            TreinoPlanejado tp = treinoPlanejadoRepository.findById(treinoId).orElseThrow();
+            assertThat(tp.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.REALIZADO);
+            assertThat(tp.getPuladoEm()).isNull();
+            assertThat(tp.getMotivoPulo()).isNull();
         }
     }
 
