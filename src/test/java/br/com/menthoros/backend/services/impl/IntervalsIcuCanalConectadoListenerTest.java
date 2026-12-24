@@ -1,6 +1,7 @@
 package br.com.menthoros.backend.services.impl;
 
 import br.com.menthoros.backend.entity.Atleta;
+import br.com.menthoros.backend.enums.PlanoReviewStatus;
 import br.com.menthoros.backend.events.CanalConectadoEvent;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.PlanoSemanalRepository;
@@ -53,6 +54,23 @@ class IntervalsIcuCanalConectadoListenerTest {
                 new AtletaHojeResolver(Clock.fixed(DOMINGO_22H_SP, ZoneOffset.UTC)), pushListener);
         when(atletaRepository.findByIdAndTenantId(atletaId, tenantId))
                 .thenReturn(Optional.of(Atleta.builder().id(atletaId).build()));
+        when(planoRepository.existsByIdAndAssessoriaIdAndReviewStatus(any(), any(), any())).thenReturn(true);
+    }
+
+    @Test
+    @DisplayName("plano reaberto entre a seleção e o envio: é pulado, os outros seguem")
+    void planoReabertoDepoisDaSelecaoEPulado() {
+        UUID reaberto = UUID.randomUUID();
+        UUID aprovado = UUID.randomUUID();
+        when(planoRepository.findIdsAprovadosVigentesComTreinoNaoSincronizado(tenantId, atletaId, DOMINGO))
+                .thenReturn(List.of(reaberto, aprovado));
+        when(planoRepository.existsByIdAndAssessoriaIdAndReviewStatus(reaberto, tenantId, PlanoReviewStatus.APROVADO))
+                .thenReturn(false);
+
+        listener.onCanalConectado(new CanalConectadoEvent(atletaId, tenantId));
+
+        verify(pushListener, never()).reprocessarPlano(reaberto, atletaId, tenantId);
+        verify(pushListener).reprocessarPlano(aprovado, atletaId, tenantId);
     }
 
     @Test

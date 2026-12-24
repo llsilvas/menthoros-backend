@@ -305,6 +305,15 @@ public interface PlanoSemanalRepository extends JpaRepository<PlanoSemanal, UUID
             @Param("hoje") LocalDate hoje);
 
     /**
+     * Confere o status do plano no momento do envio (fix-push-resend-disconnected): o reenvio ao
+     * conectar canal roda depois da seleção, e o coach pode ter reaberto o plano nesse meio.
+     *
+     * Idempotent: YES · Side Effects: NONE · Tenant-aware: YES
+     */
+    boolean existsByIdAndAssessoriaIdAndReviewStatus(UUID id, UUID assessoriaId,
+                                                     PlanoReviewStatus reviewStatus);
+
+    /**
      * Busca o plano mais recente do atleta cuja semana ainda não encerrou (semanaFim >= hoje),
      * independente do reviewStatus. Usado no perfil do atleta para o coach.
      *

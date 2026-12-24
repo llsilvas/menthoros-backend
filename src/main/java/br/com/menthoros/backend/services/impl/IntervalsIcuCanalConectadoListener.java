@@ -1,6 +1,7 @@
 package br.com.menthoros.backend.services.impl;
 
 import br.com.menthoros.backend.entity.Atleta;
+import br.com.menthoros.backend.enums.PlanoReviewStatus;
 import br.com.menthoros.backend.events.CanalConectadoEvent;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.PlanoSemanalRepository;
@@ -58,6 +59,14 @@ public class IntervalsIcuCanalConectadoListener {
                 .findIdsAprovadosVigentesComTreinoNaoSincronizado(tenantId, atletaId, hoje);
 
         for (UUID planoId : planoIds) {
+            // A seleção acima é anterior ao envio (fila, um plano por vez): plano reaberto nesse meio
+            // não vai ao relógio.
+            if (!planoSemanalRepository.existsByIdAndAssessoriaIdAndReviewStatus(
+                    planoId, tenantId, PlanoReviewStatus.APROVADO)) {
+                log.info("Reenvio ao conectar canal pulou o plano {} (atleta {}): não está mais aprovado",
+                        planoId, atletaId);
+                continue;
+            }
             try {
                 pushListener.reprocessarPlano(planoId, atletaId, tenantId);
             } catch (Exception e) {
