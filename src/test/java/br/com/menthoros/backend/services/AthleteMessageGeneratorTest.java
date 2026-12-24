@@ -16,6 +16,7 @@ import org.springframework.core.io.DefaultResourceLoader;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
@@ -65,10 +66,12 @@ class AthleteMessageGeneratorTest {
     }
 
     @Test
-    void falha_da_chamada_vira_empty_sem_propagar() {
+    void falha_da_chamada_propaga_para_o_listener_gravar_falha() {
+        // fix-analysis-block-reason, 2.6: a falha precisa ser distinguível de "o modelo respondeu nada".
         when(callSpec.entity(AthleteMessageDto.class)).thenThrow(new RuntimeException("model unavailable"));
 
-        assertThat(generator.gerar("{}", PrimaryAnalysisCause.NORMAL)).isEmpty();
+        assertThatThrownBy(() -> generator.gerar("{}", PrimaryAnalysisCause.NORMAL))
+                .hasMessageContaining("model unavailable");
     }
 
     @Test
