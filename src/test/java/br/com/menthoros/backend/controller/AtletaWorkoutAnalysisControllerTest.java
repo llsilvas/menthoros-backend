@@ -44,6 +44,7 @@ class AtletaWorkoutAnalysisControllerTest {
     @MockitoBean private TreinoService treinoService;
     @MockitoBean private AtletaProgressService atletaProgressService;
     @MockitoBean private AtletaTreinoHojeService treinoHojeService;
+    @MockitoBean private br.com.menthoros.backend.services.AtletaPuloRetroativoService puloRetroativoService;
     @MockitoBean private AtletaTreinoFeedbackService treinoFeedbackService;
     @MockitoBean private AtletaWorkoutAnalysisService atletaWorkoutAnalysisService;
     @MockitoBean private MelhorEsforcoService melhorEsforcoService;
@@ -66,7 +67,7 @@ class AtletaWorkoutAnalysisControllerTest {
                         "Capriche no sono.",
                         new AthleteWorkoutAnalysisOutputDto.Executado(58L, new BigDecimal("11.2"), 7, null, null),
                         new AthleteWorkoutAnalysisOutputDto.Planejado(61L, new BigDecimal("11.0"), 6),
-                        WorkoutPlanVerdict.DENTRO_DO_PLANO, null)));
+                        WorkoutPlanVerdict.DENTRO_DO_PLANO, null, null)));
 
         mockMvc.perform(get("/api/v1/atletas/me/realizados/{id}/analise", treinoId))
                 .andExpect(status().isOk())
@@ -87,12 +88,28 @@ class AtletaWorkoutAnalysisControllerTest {
                 new AthleteWorkoutAnalysisOutputDto(AnaliseStatus.PENDING, null,
                         null, null, null, null,
                         new AthleteWorkoutAnalysisOutputDto.Executado(58L, new BigDecimal("11.2"), 7, null, null),
-                        null, null, null)));
+                        null, null, null, null)));
 
         mockMvc.perform(get("/api/v1/atletas/me/realizados/{id}/analise", treinoId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.estado").doesNotExist())
                 .andExpect(jsonPath("$.veredito").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("200 com estado e sem status quando não há análise para mostrar (D2.1)")
+    void estadoSemStatus() throws Exception {
+        when(atletaWorkoutAnalysisService.buscarAnalise(atletaId, treinoId)).thenReturn(Optional.of(
+                new AthleteWorkoutAnalysisOutputDto(null, null, null, null, null, null,
+                        new AthleteWorkoutAnalysisOutputDto.Executado(58L, null, null, null, null),
+                        null, null, null, br.com.menthoros.backend.enums.EstadoAnaliseAtleta.AGUARDANDO_RELATO)));
+
+        mockMvc.perform(get("/api/v1/atletas/me/realizados/{id}/analise", treinoId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("AGUARDANDO_RELATO"))
+                .andExpect(jsonPath("$.status").doesNotExist())
+                .andExpect(jsonPath("$.comoFoi").doesNotExist());
     }
 
     @Test

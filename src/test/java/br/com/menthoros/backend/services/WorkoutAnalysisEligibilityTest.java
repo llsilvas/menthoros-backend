@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -52,6 +53,30 @@ class WorkoutAnalysisEligibilityTest {
     void elegivel_exatamente_no_limite_de_idade() {
         // Mesmo comportamento do guard original do listener: isBefore(limite) exclui, igual inclui.
         assertTrue(eligibility.elegivel(treino(7, LocalDate.now().minusDays(30))));
+    }
+
+    @Test
+    void motivo_sem_rpe() {
+        assertThat(eligibility.motivoInelegivel(treino(null, LocalDate.now())))
+                .contains(WorkoutAnalysisEligibility.Motivo.SEM_RPE);
+    }
+
+    @Test
+    void motivo_fora_da_janela() {
+        assertThat(eligibility.motivoInelegivel(treino(7, LocalDate.now().minusDays(31))))
+                .contains(WorkoutAnalysisEligibility.Motivo.FORA_DA_JANELA);
+    }
+
+    @Test
+    void fora_da_janela_vence_sem_rpe() {
+        assertThat(eligibility.motivoInelegivel(treino(null, LocalDate.now().minusDays(31))))
+                .contains(WorkoutAnalysisEligibility.Motivo.FORA_DA_JANELA);
+    }
+
+    @Test
+    void sem_motivo_quando_elegivel_inclusive_data_nula() {
+        assertThat(eligibility.motivoInelegivel(treino(7, LocalDate.now()))).isEmpty();
+        assertThat(eligibility.motivoInelegivel(treino(7, null))).isEmpty();
     }
 
     @Test

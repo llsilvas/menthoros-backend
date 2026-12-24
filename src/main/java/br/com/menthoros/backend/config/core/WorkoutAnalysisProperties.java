@@ -32,6 +32,24 @@ public class WorkoutAnalysisProperties {
     @Valid
     private final Verdict verdict = new Verdict();
 
+    @Valid
+    private final Custo custo = new Custo();
+
+    /**
+     * Teto de custo por atleta e mês (fix-analysis-block-reason, D5; Q8): análises do mês ×
+     * {@code referenciaUsd} acima de {@code tetoAtletaMesUsd} só alertam — nunca cortam a análise.
+     * A referência é estimada (0,037 medido em 2026-12-22); a 5.1 confere o custo real pelo ledger.
+     */
+    @Getter
+    @Setter
+    public static class Custo {
+        @jakarta.validation.constraints.DecimalMin(value = "0.0", message = "referenciaUsd deve ser >= 0")
+        private java.math.BigDecimal referenciaUsd = new java.math.BigDecimal("0.037");
+
+        @jakarta.validation.constraints.DecimalMin(value = "0.0", message = "tetoAtletaMesUsd deve ser >= 0")
+        private java.math.BigDecimal tetoAtletaMesUsd = new java.math.BigDecimal("1.00");
+    }
+
     /**
      * Kill switch da exposição do bloco do atleta (analise-ia-treino-atleta, D3):
      * {@code app.workout-analysis.athlete-message.enabled=false} faz o endpoint do atleta

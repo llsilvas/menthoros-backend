@@ -1,6 +1,7 @@
 package br.com.menthoros.backend.dto.output;
 
 import br.com.menthoros.backend.enums.AnaliseStatus;
+import br.com.menthoros.backend.enums.AtletaDesfecho;
 import br.com.menthoros.backend.enums.PrimaryAnalysisCause;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -19,7 +20,7 @@ public record AnaliseWorkoutOutputDto(
         @Schema(description = "ID do treino realizado analisado")
         UUID treinoRealizadoId,
 
-        @Schema(description = "Status da análise", example = "COMPLETED")
+        @Schema(description = "Status da análise; ausente quando o desfecho é FORA_DA_JANELA", example = "COMPLETED", nullable = true)
         AnaliseStatus status,
 
         @Schema(description = "Resumo da análise em português", example = "Execução mais difícil que o esperado")
@@ -58,5 +59,17 @@ public record AnaliseWorkoutOutputDto(
         String atletaEsforco,
 
         @Schema(description = "Bloco do atleta: dica para o próximo treino", nullable = true)
-        String atletaProximoTreino
+        String atletaProximoTreino,
+
+        // ===== DIAGNÓSTICO DO BLOCO (fix-analysis-block-reason, D3) =====
+
+        @Schema(description = "Desfecho do bloco do atleta: PUBLICADO, BLOQUEADO, VAZIO, FALHA ou FORA_DA_JANELA (treino com RPE, fora da janela e sem análise); ausente em análise anterior ao campo",
+                example = "BLOQUEADO", nullable = true)
+        AtletaDesfecho atletaDesfecho,
+
+        @Schema(description = "Motivo do bloqueio do bloco, só para diagnóstico do treinador", example = "JARGAO_TECNICO", nullable = true)
+        String atletaBloqueadoMotivo,
+
+        @Schema(description = "true quando a mensagem ao atleta foi retida por sugerir mudança de plano (classificador); o texto retido não é guardado", nullable = true)
+        Boolean atletaMensagemRetida
 ) {}

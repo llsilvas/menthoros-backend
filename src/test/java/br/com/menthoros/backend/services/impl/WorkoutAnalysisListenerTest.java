@@ -6,6 +6,7 @@ import br.com.menthoros.backend.dto.llm.AthleteMessageDto;
 import br.com.menthoros.backend.entity.AnaliseWorkout;
 import br.com.menthoros.backend.entity.TreinoRealizado;
 import br.com.menthoros.backend.enums.AnaliseStatus;
+import br.com.menthoros.backend.enums.AtletaDesfecho;
 import br.com.menthoros.backend.enums.PrimaryAnalysisCause;
 import br.com.menthoros.backend.events.TreinoRegistradoEvent;
 import br.com.menthoros.backend.repository.AiWorkoutAnalysisRepository;
@@ -74,6 +75,7 @@ class WorkoutAnalysisListenerTest {
 
     private UUID treinoId;
     private UUID tenantId;
+    private final UUID atletaId = UUID.randomUUID();
     private TreinoRegistradoEvent event;
     private ChatClient.ChatClientRequestSpec requestSpec;
     private ChatClient.CallResponseSpec callSpec;
@@ -247,6 +249,7 @@ class WorkoutAnalysisListenerTest {
     private AnaliseWorkoutRawDto stubCaminhoCompleto(PrimaryAnalysisCause causa) {
         TreinoRealizado treino = new TreinoRealizado();
         treino.setPercepcaoEsforco(7);
+        treino.setAtleta(br.com.menthoros.backend.entity.Atleta.builder().id(atletaId).build());
 
         when(analiseRepository.existsByTreinoRealizadoIdAndStatus(treinoId, AnaliseStatus.COMPLETED))
                 .thenReturn(false);
@@ -450,6 +453,207 @@ class WorkoutAnalysisListenerTest {
         assertThat(opcoes.getCacheOptions().getStrategy()).isEqualTo(AnthropicCacheStrategy.SYSTEM_ONLY);
         assertThat(opcoes.getCacheOptions().getMessageTypeTtl())
                 .containsEntry(MessageType.SYSTEM, AnthropicCacheTtl.ONE_HOUR);
+    }
+
+    // ===== Desfecho do bloco (fix-analysis-block-reason, 1.1-1.3, 1.9, 2.1, 2.6) =====
+
+    /** Desfecho visto em cada save: o listener salva a mesma instância, então o matcher não serve. */
+    private java.util.List<AtletaDesfecho> desfechosSalvos() {
+        java.util.List<AtletaDesfecho> vistos = new java.util.ArrayList<>();
+        when(analiseRepository.save(any())).thenAnswer(inv -> {
+            AnaliseWorkout a = inv.getArgument(0);
+            vistos.add(a.getAtletaDesfecho());
+            return a;
+        });
+        return vistos;
+    }
+
+    @Test
+    void grava_desfecho_publicado_quando_bloco_valido() {
+        stubCaminhoCompleto();
+        var vistos = desfechosSalvos();
+        when(athleteMessageGenerator.gerar(anyString(), any())).thenReturn(Optional.of(blocoValido()));
+
+        listener.onTreinoRegistrado(event);
+
+        assertThat(vistos).containsExactly(null, AtletaDesfecho.PUBLICADO);
+    }
+
+    @Test
+    void grava_desfecho_bloqueado_pelo_validador_com_motivo() {
+        stubCaminhoCompleto();
+        var vistos = desfechosSalvos();
+        AthleteMessageDto comJargao = new AthleteMessageDto(blocoValido().recognition(),
+                "Seu TSB está em -28, sinal de fadiga.", blocoValido().effortReading(), blocoValido().nextWorkoutTip());
+        when(athleteMessageGenerator.gerar(anyString(), any())).thenReturn(Optional.of(comJargao));
+
+        listener.onTreinoRegistrado(event);
+
+        assertThat(vistos).containsExactly(null, AtletaDesfecho.BLOQUEADO);
+        verify(analiseRepository, atLeastOnce()).save(argThat(a ->
+                AthleteMessageValidator.MOTIVO_JARGAO.equals(a.getAtletaBloqueadoMotivo())));
+    }
+
+    @Test
+    void grava_desfecho_bloqueado_pelo_classificador() {
+        stubCaminhoCompleto();
+        var vistos = desfechosSalvos();
+        when(athleteMessageGenerator.gerar(anyString(), any())).thenReturn(Optional.of(blocoValido()));
+        when(athleteMessageClassifier.mandaMudarPlano(any())).thenReturn(true);
+
+        listener.onTreinoRegistrado(event);
+
+        assertThat(vistos).containsExactly(null, AtletaDesfecho.BLOQUEADO);
+    }
+
+    @Test
+    void grava_desfecho_vazio_quando_gerador_devolve_nada() {
+        stubCaminhoCompleto();
+        var vistos = desfechosSalvos();
+        when(athleteMessageGenerator.gerar(anyString(), any())).thenReturn(Optional.empty());
+
+        listener.onTreinoRegistrado(event);
+
+        assertThat(vistos).containsExactly(null, AtletaDesfecho.VAZIO);
+    }
+
+    @Test
+    void grava_desfecho_vazio_quando_bloco_incompleto() {
+        stubCaminhoCompleto();
+        var vistos = desfechosSalvos();
+        AthleteMessageDto incompleto = new AthleteMessageDto(blocoValido().recognition(), null,
+                blocoValido().effortReading(), blocoValido().nextWorkoutTip());
+        when(athleteMessageGenerator.gerar(anyString(), any())).thenReturn(Optional.of(incompleto));
+
+        listener.onTreinoRegistrado(event);
+
+        assertThat(vistos).containsExactly(null, AtletaDesfecho.VAZIO);
+    }
+
+    @Test
+    void falha_do_gerador_grava_desfecho_falha_e_mantem_completed() {
+        stubCaminhoCompleto();
+        var vistos = desfechosSalvos();
+        when(athleteMessageGenerator.gerar(anyString(), any())).thenThrow(new RuntimeException("simple indisponível"));
+
+        listener.onTreinoRegistrado(event);
+
+        assertThat(vistos).containsExactly(null, AtletaDesfecho.FALHA);
+        verify(analiseRepository, atLeastOnce()).save(argThat(a ->
+                a.getStatus() == AnaliseStatus.COMPLETED && "summary".equals(a.getSummaryPt())
+                        && a.getErrorMessage() == null));
+    }
+
+    @Test
+    void analise_failed_grava_desfecho_falha() {
+        stubCaminhoCompleto();
+        var vistos = desfechosSalvos();
+        when(promptDataBuilder.build(any())).thenThrow(new IllegalStateException("prompt quebrado"));
+
+        listener.onTreinoRegistrado(event);
+
+        assertThat(vistos).containsExactly(null, AtletaDesfecho.FALHA);
+        verify(analiseRepository, atLeastOnce()).save(argThat(a -> a.getStatus() == AnaliseStatus.FAILED));
+    }
+
+    @Test
+    void kill_switch_desligado_nao_para_a_escrita_do_desfecho() {
+        workoutAnalysisProperties.getAthleteMessage().setEnabled(false);
+        stubCaminhoCompleto();
+        var vistos = desfechosSalvos();
+        when(athleteMessageGenerator.gerar(anyString(), any())).thenReturn(Optional.of(blocoValido()));
+        when(athleteMessageClassifier.mandaMudarPlano(any())).thenReturn(true);
+
+        listener.onTreinoRegistrado(event);
+
+        assertThat(vistos).containsExactly(null, AtletaDesfecho.BLOQUEADO);
+    }
+
+    @Test
+    void reanalise_zera_o_desfecho_anterior_no_pending() {
+        stubCaminhoCompleto();
+        AnaliseWorkout anterior = new AnaliseWorkout();
+        anterior.setTreinoRealizadoId(treinoId);
+        anterior.setTenantId(tenantId);
+        anterior.setStatus(AnaliseStatus.FAILED);
+        anterior.setAtletaDesfecho(AtletaDesfecho.FALHA);
+        when(analiseRepository.findByTreinoRealizadoIdAndTenantId(treinoId, tenantId)).thenReturn(Optional.of(anterior));
+        var vistos = desfechosSalvos();
+        when(athleteMessageGenerator.gerar(anyString(), any())).thenReturn(Optional.of(blocoValido()));
+
+        listener.onTreinoRegistrado(event);
+
+        assertThat(vistos).containsExactly(null, AtletaDesfecho.PUBLICADO);
+    }
+
+    // ===== Teto de custo (fix-analysis-block-reason, 1.14, 2.9) =====
+
+    /** Roda o listener com sincronização ativa e devolve o que ele registrou para depois do commit. */
+    private java.util.List<org.springframework.transaction.support.TransactionSynchronization> rodarComSincronizacao() {
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            listener.onTreinoRegistrado(event);
+            return org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations();
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    private double alertas() {
+        return meterRegistry.counter("atleta_analise_teto_custo_excedido_total", "tenant", tenantId.toString()).count();
+    }
+
+    @Test
+    void acima_do_teto_alerta_depois_do_commit_e_nao_corta_a_analise() {
+        stubCaminhoCompleto();
+        when(athleteMessageGenerator.gerar(anyString(), any())).thenReturn(Optional.of(blocoValido()));
+        when(analiseRepository.contarAnalisesDoAtletaNoPeriodo(eq(tenantId), eq(atletaId), any(), any())).thenReturn(28L);
+
+        var sincronizacoes = rodarComSincronizacao();
+
+        verify(analiseRepository, never()).contarAnalisesDoAtletaNoPeriodo(any(), any(), any(), any());
+        verify(modelRouter).route(TaskComplexity.COMPLEX);
+        verify(analiseRepository, atLeastOnce()).save(argThat(a -> a.getStatus() == AnaliseStatus.COMPLETED));
+        assertThat(sincronizacoes).hasSize(1);
+
+        sincronizacoes.get(0).afterCommit();
+
+        assertThat(alertas()).isEqualTo(1.0);
+    }
+
+    @Test
+    void no_teto_nao_alerta() {
+        stubCaminhoCompleto();
+        when(athleteMessageGenerator.gerar(anyString(), any())).thenReturn(Optional.empty());
+        when(analiseRepository.contarAnalisesDoAtletaNoPeriodo(eq(tenantId), eq(atletaId), any(), any())).thenReturn(27L);
+
+        rodarComSincronizacao().get(0).afterCommit();
+
+        assertThat(alertas()).isEqualTo(0.0);
+    }
+
+    @Test
+    void falha_na_contagem_e_capturada_no_after_commit() {
+        stubCaminhoCompleto();
+        when(athleteMessageGenerator.gerar(anyString(), any())).thenReturn(Optional.empty());
+        when(analiseRepository.contarAnalisesDoAtletaNoPeriodo(any(), any(), any(), any()))
+                .thenThrow(new IllegalStateException("banco fora"));
+
+        var sincronizacao = rodarComSincronizacao().get(0);
+
+        org.assertj.core.api.Assertions.assertThatCode(sincronizacao::afterCommit).doesNotThrowAnyException();
+        assertThat(alertas()).isEqualTo(0.0);
+    }
+
+    @Test
+    void conta_pelo_mes_civil_de_brasilia_do_analyzed_at() {
+        var dezembro = WorkoutAnalysisListener.limitesDoMes(java.time.Instant.parse("2027-01-01T02:59:59Z"));
+        var janeiro = WorkoutAnalysisListener.limitesDoMes(java.time.Instant.parse("2027-01-01T03:00:00Z"));
+
+        assertThat(dezembro.inicio()).isEqualTo(java.time.Instant.parse("2026-12-01T03:00:00Z"));
+        assertThat(dezembro.fim()).isEqualTo(java.time.Instant.parse("2027-01-01T03:00:00Z"));
+        assertThat(janeiro.inicio()).isEqualTo(java.time.Instant.parse("2027-01-01T03:00:00Z"));
+        assertThat(janeiro.fim()).isEqualTo(java.time.Instant.parse("2027-02-01T03:00:00Z"));
     }
 
     private void respostaDoLlm(String texto) {

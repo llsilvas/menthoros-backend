@@ -39,7 +39,7 @@ class ProvaNoPlanoServiceGarantirTest {
     @BeforeEach
     void setUp() {
         provaRepository = mock(ProvaRepository.class);
-        service = new ProvaNoPlanoService(provaRepository, new TreinoMapperImpl(null, null), null, null);
+        service = new ProvaNoPlanoService(provaRepository, new TreinoMapperImpl(null, null), null, null, null);
     }
 
     @Test

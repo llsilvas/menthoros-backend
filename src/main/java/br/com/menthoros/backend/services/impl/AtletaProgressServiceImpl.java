@@ -304,7 +304,8 @@ public class AtletaProgressServiceImpl implements AtletaProgressService {
                 tp.getIntensidadePlanejada(),
                 etapas,
                 tp.getStatusTreino() != null ? tp.getStatusTreino().name() : null,
-                tp.getMotivoPulo() != null ? tp.getMotivoPulo().name() : null);
+                tp.getMotivoPulo() != null ? tp.getMotivoPulo().name() : null,
+                tp.isPuloDeclarado() ? tp.getPuladoEm() : null);
     }
 
     /**

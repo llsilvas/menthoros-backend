@@ -78,7 +78,7 @@ class SemanaAtualProvaPassadaIntegrationTest {
         when(provaRepository.findByAtletaAndDataProvaBetweenOrderByDataProvaAsc(atleta, INICIO_SEMANA, FIM_SEMANA))
                 .thenReturn(List.of(provaPassada));
         ProvaNoPlanoService provaNoPlanoService = new ProvaNoPlanoService(
-                provaRepository, new TreinoMapperImpl(null, null), null, null);
+                provaRepository, new TreinoMapperImpl(null, null), null, null, null);
 
         List<TreinoPlanejadoLlmDto> validados = List.of(
                 treino("TERCA"), treino("QUINTA"), treino("SABADO")); // plano já validado, sem SEGUNDA (passou)

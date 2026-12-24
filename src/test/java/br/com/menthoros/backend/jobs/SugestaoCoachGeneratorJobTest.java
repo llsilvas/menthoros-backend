@@ -231,7 +231,7 @@ class SugestaoCoachGeneratorJobTest {
 
         /** DOR_RECORRENTE: com dor, conversa antes de carga — a sugestão com edição é a fatia 2. */
         @org.junit.jupiter.params.ParameterizedTest(name = "{0} não vira sugestão e não gera aviso no log")
-        @org.junit.jupiter.params.provider.EnumSource(value = MotivoAtencao.class, names = {"PROVA_ATLETA", "DOR_RECORRENTE"})
+        @org.junit.jupiter.params.provider.EnumSource(value = MotivoAtencao.class, names = {"PROVA_ATLETA", "DOR_RECORRENTE", "PULO_DOR"})
         void ignoraMotivoSemWarn(MotivoAtencao motivo) {
             ch.qos.logback.classic.Logger logger =
                     (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(SugestaoCoachGeneratorJob.class);

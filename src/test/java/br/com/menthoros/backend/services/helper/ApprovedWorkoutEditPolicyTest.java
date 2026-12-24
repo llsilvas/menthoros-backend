@@ -28,6 +28,20 @@ class ApprovedWorkoutEditPolicyTest {
     class Avaliar {
 
         @Test
+        @DisplayName("treino de prova vinculado trava antes da regra de data; realizado segue NOT_PENDING")
+        void provaVinculadaTrava() {
+            for (LocalDate data : new LocalDate[] {HOJE.plusDays(3), HOJE.minusDays(1)}) {
+                TreinoPlanejado treino = treino(TreinoExecucaoStatus.PENDENTE, data);
+                treino.setTipoTreino(br.com.menthoros.backend.enums.TipoTreino.PROVA);
+                treino.setProva(new br.com.menthoros.backend.entity.Prova());
+                assertThat(policy.avaliar(treino, HOJE, false)).contains(EditRejection.PROVA_VINCULADA);
+
+                treino.setStatusTreino(TreinoExecucaoStatus.REALIZADO);
+                assertThat(policy.avaliar(treino, HOJE, false)).contains(EditRejection.NOT_PENDING);
+            }
+        }
+
+        @Test
         @DisplayName("treino pendente de amanhã é editável, com ou sem relógio")
         void amanhaEditavel() {
             assertThat(policy.avaliar(treino(TreinoExecucaoStatus.PENDENTE, HOJE.plusDays(1)), HOJE, true)).isEmpty();

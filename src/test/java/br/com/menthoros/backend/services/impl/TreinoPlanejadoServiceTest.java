@@ -1810,22 +1810,63 @@ class TreinoPlanejadoServiceTest {
             assertThat(plano.getDiasOrigemRevisao()).isNull();
         }
 
-        @Test
-        @DisplayName("D1: treino de prova vinculado captura e recaptura a cada edição enquanto o marcador está desligado")
-        void treinoDeProvaRecaptura() {
+        private void stubTreinoDeProva() {
             treino.setTipoTreino(TipoTreino.PROVA);
             treino.setProva(new br.com.menthoros.backend.entity.Prova());
-            stubEdicao();
+            when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
+                    .thenReturn(Optional.of(treino));
+        }
 
-            service.editarTreino(planoId, treinoId, patchDistanciaEData(20, DATA_SEXTA));
-            assertThat(treino.getDataOrigemRevisao()).isEqualTo(DATA_QUINTA);
-            assertThat(treino.getDistanciaAprovadaKm()).isEqualByComparingTo("10");
-
-            service.editarTreino(planoId, treinoId, patchDistanciaEData(25, DATA_SEXTA));
-            assertThat(treino.getDataOrigemRevisao()).isEqualTo(DATA_SEXTA);
-            assertThat(treino.getDistanciaAprovadaKm()).isEqualByComparingTo("20");
+        private void assertRecusaDeProva(org.assertj.core.api.ThrowableAssert.ThrowingCallable acao) {
+            assertThatThrownBy(acao)
+                    .isInstanceOf(DomainRuleViolationException.class)
+                    .hasMessage(TreinoPlanejadoServiceImpl.MENSAGEM_TREINO_DE_PROVA);
+            assertThat(treino.getDataTreino()).isEqualTo(DATA_QUINTA);
+            assertThat(treino.getDataOrigemRevisao()).isNull();
             assertThat(treino.isRevisaoPendente()).isFalse();
-            assertThat(plano.getDiasOrigemRevisao()).isNull();
+            verify(treinoPlanejadoRepository, never()).save(any());
+            verify(treinoPlanejadoRepository, never()).delete(any());
+            verify(planoSemanalRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("P1: PATCH de distância, data ou descrição em treino de prova vinculado é recusado sem alterar nada")
+        void patchEmTreinoDeProvaRecusa() {
+            stubTreinoDeProva();
+
+            assertRecusaDeProva(() -> service.editarTreino(planoId, treinoId, patchDistanciaEData(20, DATA_SEXTA)));
+            assertRecusaDeProva(() -> service.editarTreino(planoId, treinoId, patchDescricao()));
+            assertRecusaDeProva(() -> service.editarTreino(planoId, treinoId, patchTipo(TipoTreino.CONTINUO)));
+        }
+
+        @Test
+        @DisplayName("P1: a recusa vem antes da validação da nova data")
+        void recusaAntesDaValidacaoDeData() {
+            stubTreinoDeProva();
+
+            assertRecusaDeProva(() -> service.editarTreino(planoId, treinoId,
+                    patchDistanciaEData(20, SEMANA_FIM.plusDays(3))));
+        }
+
+        @Test
+        @DisplayName("P1: plano aprovado também recusa")
+        void planoAprovadoRecusaTreinoDeProva() {
+            plano.setReviewStatus(PlanoReviewStatus.APROVADO);
+            plano.setMotivoReabertura(null);
+            stubTreinoDeProva();
+
+            assertRecusaDeProva(() -> service.editarTreino(planoId, treinoId, patchDescricao()));
+        }
+
+        @Test
+        @DisplayName("P2: excluir treino de prova vinculado é recusado, em revisão e em plano reaberto")
+        void excluirTreinoDeProvaRecusa() {
+            stubTreinoDeProva();
+            assertRecusaDeProva(() -> service.excluirTreino(planoId, treinoId));
+
+            plano.setMotivoReabertura(null);
+            assertRecusaDeProva(() -> service.excluirTreino(planoId, treinoId));
         }
 
         @Test
@@ -1866,6 +1907,8 @@ class TreinoPlanejadoServiceTest {
         @DisplayName("N7f: excluir treino de plano reaberto é recusado e o treino permanece")
         void excluirEmPlanoReabertoRecusa() {
             when(planoSemanalRepository.findByIdAndTenantIdForUpdate(planoId, tenantId)).thenReturn(Optional.of(plano));
+            when(treinoPlanejadoRepository.findByIdAndPlanoSemanalIdAndTenantId(treinoId, planoId, tenantId))
+                    .thenReturn(Optional.of(treino));
 
             assertThatThrownBy(() -> service.excluirTreino(planoId, treinoId))
                     .isInstanceOf(DomainRuleViolationException.class)
@@ -1874,35 +1917,11 @@ class TreinoPlanejadoServiceTest {
         }
 
         @Test
-        @DisplayName("N7i': treino vinculado à prova editado pelo treinador não entra em revisão")
-        void vinculadoAProvaNaoLiga() {
-            treino.setTipoTreino(TipoTreino.PROVA);
-            treino.setProva(new br.com.menthoros.backend.entity.Prova());
-            stubEdicao();
-
-            service.editarTreino(planoId, treinoId, patchDescricao());
-
-            assertThat(treino.isRevisaoPendente()).isFalse();
-        }
-
-        @Test
         @DisplayName("N7i'': treino comum convertido em PROVA (sem vínculo) entra em revisão")
         void convertidoEmProvaSemVinculoLiga() {
             stubEdicao();
 
             service.editarTreino(planoId, treinoId, patchTipo(TipoTreino.PROVA));
-
-            assertThat(treino.isRevisaoPendente()).isTrue();
-        }
-
-        @Test
-        @DisplayName("N7i'': treino vinculado convertido em outro tipo entra em revisão")
-        void vinculadoConvertidoEmOutroTipoLiga() {
-            treino.setTipoTreino(TipoTreino.PROVA);
-            treino.setProva(new br.com.menthoros.backend.entity.Prova());
-            stubEdicao();
-
-            service.editarTreino(planoId, treinoId, patchTipo(TipoTreino.CONTINUO));
 
             assertThat(treino.isRevisaoPendente()).isTrue();
         }

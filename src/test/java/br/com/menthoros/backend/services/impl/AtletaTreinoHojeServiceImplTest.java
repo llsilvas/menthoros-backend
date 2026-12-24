@@ -231,6 +231,22 @@ class AtletaTreinoHojeServiceImplTest {
         }
 
         @Test
+        @DisplayName("2.9/Q10: segundo pulo do mesmo treino troca o motivo e mantém o primeiro carimbo")
+        void segundoPuloMantemCarimbo() {
+            TreinoPlanejado tp = hojeVisivel();
+            tp.setStatusTreino(TreinoExecucaoStatus.PERDIDO);
+            tp.setMotivoPulo(MotivoPulo.SEM_TEMPO);
+            LocalDateTime primeiro = LocalDateTime.of(2026, 8, 26, 7, 0);
+            tp.setPuladoEm(primeiro);
+            when(treinoPlanejadoRepository.save(tp)).thenReturn(tp);
+
+            service.pularHoje(atletaId, MotivoPulo.DOR);
+
+            assertThat(tp.getPuladoEm()).isEqualTo(primeiro);
+            assertThat(tp.getMotivoPulo()).isEqualTo(MotivoPulo.DOR);
+        }
+
+        @Test
         @DisplayName("motivo é opcional")
         void pulaSemMotivo() {
             TreinoPlanejado tp = hojeVisivel();

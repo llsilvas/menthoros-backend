@@ -134,7 +134,7 @@ class AtletaProgressControllerTest {
                 new AtletaHomeDto.ProximoTreino(LocalDate.now().plusDays(1), "INTERVALADO", "6x800m", 45, "Z4", 70, 0.95,
                         List.of(new EtapaTreinoDto(1, "AQUECIMENTO", "Trote", 10, null, null, null, null, null, null),
                                 new EtapaTreinoDto(2, "ESFORCO", null, 4, null, null, null, null, bloco, 2)),
-                        "PENDENTE", null),
+                        "PENDENTE", null, null),
                 new AtletaHomeDto.RealizadoHoje(realizadoId, "INTERVALS_ICU", null, "FACIL", 50, null, null, null, null, null),
                 new AtletaHomeDto.MetricasChave(52.0, 44.0, 8.0, 0, null, "FORMA_IDEAL"),
                 true, "dor no joelho"));
@@ -163,7 +163,7 @@ class AtletaProgressControllerTest {
         when(service.resolverAtletaIdAtual()).thenReturn(atletaId);
         when(service.getHome(atletaId)).thenReturn(new AtletaHomeDto(
                 LocalDate.now(),
-                new AtletaHomeDto.ProximoTreino(LocalDate.now(), "FACIL", "Trote", null, null, null, null, null, null, null),
+                new AtletaHomeDto.ProximoTreino(LocalDate.now(), "FACIL", "Trote", null, null, null, null, null, null, null, null),
                 null,
                 new AtletaHomeDto.MetricasChave(null, null, null, null, null, null),
                 false, null));
@@ -283,7 +283,7 @@ class AtletaProgressControllerTest {
     void meAderenciaDefault() throws Exception {
         when(service.resolverAtletaIdAtual()).thenReturn(atletaId);
         when(service.getAderenciaSemanal(atletaId, 4))
-                .thenReturn(List.of(new AderenciasSemanalDto(LocalDate.of(2026, 6, 1), 5, new java.math.BigDecimal("4"), 80)));
+                .thenReturn(List.of(new AderenciasSemanalDto(LocalDate.of(2026, 6, 1), 5, new java.math.BigDecimal("4"), 80, 0)));
 
         mockMvc.perform(get("/api/v1/atletas/me/aderencia"))
                 .andExpect(status().isOk())
@@ -297,9 +297,9 @@ class AtletaProgressControllerTest {
     void meAderenciaContagemDecimal() throws Exception {
         when(service.resolverAtletaIdAtual()).thenReturn(atletaId);
         when(service.getAderenciaSemanal(atletaId, 4)).thenReturn(List.of(
-                new AderenciasSemanalDto(LocalDate.of(2026, 6, 1), 4, new java.math.BigDecimal("1.500"), 38),
-                new AderenciasSemanalDto(LocalDate.of(2026, 6, 8), 2, new java.math.BigDecimal("2.000"), 100),
-                new AderenciasSemanalDto(LocalDate.of(2026, 6, 15), 2, new java.math.BigDecimal("1.333"), 67)));
+                new AderenciasSemanalDto(LocalDate.of(2026, 6, 1), 4, new java.math.BigDecimal("1.500"), 38, 1),
+                new AderenciasSemanalDto(LocalDate.of(2026, 6, 8), 2, new java.math.BigDecimal("2.000"), 100, 0),
+                new AderenciasSemanalDto(LocalDate.of(2026, 6, 15), 2, new java.math.BigDecimal("1.333"), 67, 0)));
 
         String corpo = mockMvc.perform(get("/api/v1/atletas/me/aderencia"))
                 .andExpect(status().isOk())
@@ -307,7 +307,9 @@ class AtletaProgressControllerTest {
                 .andExpect(jsonPath("$[0].percentual").value(38))
                 .andExpect(jsonPath("$[1].totalRealizado").value(2.0))
                 .andExpect(jsonPath("$[2].totalRealizado").value(1.333))
-                .andExpect(jsonPath("$[0].length()").value(4))
+                // fix-weekly-close-jump-reason (4.3): o conjunto de campos ganhou declaredSkips.
+                .andExpect(jsonPath("$[0].length()").value(5))
+                .andExpect(jsonPath("$[0].declaredSkips").value(1))
                 .andReturn().getResponse().getContentAsString();
 
         org.assertj.core.api.Assertions.assertThat(corpo)

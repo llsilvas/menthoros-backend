@@ -5,9 +5,11 @@ import br.com.menthoros.backend.dto.input.FeedbackTreinoInputDto;
 import br.com.menthoros.backend.dto.input.PularTreinoInputDto;
 import br.com.menthoros.backend.dto.input.TreinoManualInputDto;
 import br.com.menthoros.backend.dto.output.TreinoHojeDto;
+import br.com.menthoros.backend.dto.output.TreinoPlanejadoOutputDto;
 import br.com.menthoros.backend.enums.MotivoPulo;
 import br.com.menthoros.backend.dto.output.TreinoRealizadoOutputDto;
 import br.com.menthoros.backend.services.AtletaProgressService;
+import br.com.menthoros.backend.services.AtletaPuloRetroativoService;
 import br.com.menthoros.backend.services.AtletaTreinoFeedbackService;
 import br.com.menthoros.backend.services.AtletaTreinoHojeService;
 import br.com.menthoros.backend.services.AtletaWorkoutAnalysisService;
@@ -59,6 +61,7 @@ public class AtletaTreinoController {
     private final AtletaWorkoutAnalysisService atletaWorkoutAnalysisService;
     private final MelhorEsforcoService melhorEsforcoService;
     private final AtletaGpsTraceService atletaGpsTraceService;
+    private final AtletaPuloRetroativoService puloRetroativoService;
 
     // @RequireTenant não se aplica: endpoints /me/ resolvem o atletaId do JWT via resolverAtletaIdAtual(),
     // sem receber um resource-ID como parâmetro. Isolamento garantido por TenantContext + queries tenant-scoped.
@@ -120,6 +123,31 @@ public class AtletaTreinoController {
         UUID atletaId = atletaProgressService.resolverAtletaIdAtual();
         MotivoPulo motivo = input != null ? input.motivo() : null;
         return ResponseEntity.ok(treinoHojeService.pularHoje(atletaId, motivo));
+    }
+
+    // Sem @RequireTenant: o atleta vem do token e a busca do treino filtra por atleta e tenant.
+    @PostMapping("/me/treinos/{treinoPlanejadoId}/pular")
+    @PreAuthorize("hasAnyRole('ATLETA','ADMIN')")
+    @Operation(summary = "Declarar o pulo de um treino da semana, inclusive de dia passado",
+            description = "PENDENTE vai a PERDIDO; PERDIDO recebe só o carimbo e o motivo. Aceito até o fim do "
+                    + "semanaFim do plano, no fuso do atleta. Repetir troca o motivo e mantém o primeiro carimbo. "
+                    + "O plano não muda de status.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Pulo declarado",
+                    content = @Content(schema = @Schema(implementation = TreinoPlanejadoOutputDto.class))),
+            @ApiResponse(responseCode = "400", description = "Motivo fora da lista"),
+            @ApiResponse(responseCode = "401", description = "Token ausente ou inválido"),
+            @ApiResponse(responseCode = "403", description = "Acesso negado — apenas atletas podem usar este endpoint"),
+            @ApiResponse(responseCode = "404", description = "Atleta não encontrado, ou treino inexistente, de outro atleta, de plano não visível ou congelado"),
+            @ApiResponse(responseCode = "409", description = "Escrita concorrente no mesmo treino; repetir"),
+            @ApiResponse(responseCode = "422", description = "Treino futuro, semana já fechada, ou treino realizado ou parcial")
+    })
+    public ResponseEntity<TreinoPlanejadoOutputDto> pularTreino(
+            @PathVariable UUID treinoPlanejadoId,
+            @RequestBody(required = false) PularTreinoInputDto input) {
+        UUID atletaId = atletaProgressService.resolverAtletaIdAtual();
+        MotivoPulo motivo = input != null ? input.motivo() : null;
+        return ResponseEntity.ok(puloRetroativoService.pular(atletaId, treinoPlanejadoId, motivo));
     }
 
     @PostMapping("/me/treinos/hoje/concluir")

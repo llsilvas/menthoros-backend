@@ -1,5 +1,6 @@
 package br.com.menthoros.backend.services.impl;
 
+import br.com.menthoros.backend.services.helper.AtletaHojeResolver;
 import br.com.menthoros.backend.dto.llm.PlanoSemanalLlmDto;
 import br.com.menthoros.backend.dto.output.PlanoSemanalOutputDto;
 import br.com.menthoros.backend.dto.output.TreinoPlanejadoOutputDto;
@@ -78,6 +79,7 @@ public class PlanoServiceImpl implements PlanoService {
     private final MeterRegistry meterRegistry;
     private final LlmCallLedger llmCallLedger;
     private final ApprovedWorkoutEditContext approvedWorkoutEditContext;
+    private final AtletaHojeResolver hojeResolver;
 
     // planner-engine-enforcement §3: com enabled=true, o WeekPlanSkeleton é computado ANTES do prompt
     // e injetado como bloco mandatório. Default false — rollout gated (tasks 8.4).
@@ -359,16 +361,23 @@ public class PlanoServiceImpl implements PlanoService {
     public PlanoSemanalOutputDto buscarPlanoPorAtleta(UUID atletaId, boolean apenasAprovados) {
         UUID tenantId = TenantContext.getRequiredTenantId();
         PlanoSemanal planoSemanal;
+        LocalDate hoje = null;
 
         if (apenasAprovados) {
             // APROVADO ou AGUARDANDO_REVISAO reaberto por prova (prova-no-plano-semanal, D4) —
             // o atleta continua vendo a versão vigente em vez de cair na semana anterior.
-            planoSemanal = planoSemanalRepository
-                    .findVisiveisParaAtletaOrderBySemanaInicioDesc(atletaId, tenantId)
-                    .stream()
+            List<PlanoSemanal> visiveis = planoSemanalRepository
+                    .findVisiveisParaAtletaOrderBySemanaInicioDesc(atletaId, tenantId);
+            if (visiveis.isEmpty()) {
+                throw new ResourceNotFoundException("Nenhum plano aprovado encontrado para o atleta: " + atletaId);
+            }
+            hoje = hojeResolver.hojeDe(visiveis.get(0).getAtleta());
+            // Q14 (a): com a semana seguinte já aprovada, o atleta continua na que contém o "hoje" dele.
+            LocalDate dia = hoje;
+            planoSemanal = visiveis.stream()
+                    .filter(p -> !dia.isBefore(p.getSemanaInicio()) && !dia.isAfter(p.getSemanaFim()))
                     .findFirst()
-                    .orElseThrow(() -> new ResourceNotFoundException(
-                            "Nenhum plano aprovado encontrado para o atleta: " + atletaId));
+                    .orElse(visiveis.get(0));
         } else {
             planoSemanal = planoSemanalRepository
                     .findAtivosPorAtleta(atletaId, tenantId)
@@ -379,7 +388,9 @@ public class PlanoServiceImpl implements PlanoService {
         }
 
         PlanoSemanalOutputDto dto = montarOutputDto(planoSemanal, atletaId, tenantId);
-        return apenasAprovados ? semTreinosEmRevisao(dto, planoSemanal) : dto.toBuilder().diasEmRevisao(List.of()).build();
+        return apenasAprovados
+                ? semTreinosEmRevisao(dto, planoSemanal).toBuilder().hoje(hoje).build()
+                : dto.toBuilder().diasEmRevisao(List.of()).build();
     }
 
     /**

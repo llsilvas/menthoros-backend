@@ -812,6 +812,33 @@ class AtletaProgressServiceImplTest {
         }
 
         @Test
+        @DisplayName("1.12 — PERDIDO declarado sem motivo expõe puladoEm; PERDIDO sem declaração omite")
+        void puladoEmSoNoDeclarado() {
+            TreinoPlanejado declarado = new TreinoPlanejado();
+            declarado.setDataTreino(HOJE);
+            declarado.setTipoTreino(TipoTreino.FACIL);
+            declarado.setStatusTreino(br.com.menthoros.backend.enums.TreinoExecucaoStatus.PERDIDO);
+            declarado.setPuladoEm(HOJE.atTime(7, 30));
+            TreinoPlanejado semRegistro = new TreinoPlanejado();
+            semRegistro.setDataTreino(HOJE);
+            semRegistro.setTipoTreino(TipoTreino.FACIL);
+            semRegistro.setStatusTreino(br.com.menthoros.backend.enums.TreinoExecucaoStatus.PERDIDO);
+            when(treinoPlanejadoRepository.findVisiveisParaAtletaNoPeriodo(atletaId, tenantId, HOJE, HOJE.plusDays(14)))
+                    .thenReturn(List.of(declarado), List.of(semRegistro));
+            when(metricasDiariasRepository.findLatestByAtletaId(atletaId)).thenReturn(Optional.empty());
+            when(treinoRealizadoRepository.findByAtletaIdAndDataTreino(atletaId, HOJE)).thenReturn(List.of());
+
+            AtletaHomeDto.ProximoTreino comDeclaracao = service.getHome(atletaId).proximoTreino();
+            AtletaHomeDto.ProximoTreino semDeclaracao = service.getHome(atletaId).proximoTreino();
+
+            assertThat(comDeclaracao.puladoEm()).isEqualTo(HOJE.atTime(7, 30));
+            assertThat(comDeclaracao.motivoPulo()).isNull();
+            assertThat(comDeclaracao.statusTreino()).isEqualTo("PERDIDO");
+            assertThat(semDeclaracao.puladoEm()).isNull();
+            assertThat(semDeclaracao.statusTreino()).isEqualTo("PERDIDO");
+        }
+
+        @Test
         @DisplayName("próximo treino pendente: statusTreino presente, motivoPulo ausente")
         void proximoTreinoPendente() {
             TreinoPlanejado tp = new TreinoPlanejado();
@@ -875,7 +902,7 @@ class AtletaProgressServiceImplTest {
         @Test
         @DisplayName("delega para AdherenceCalculator com o tenantId resolvido e repassa o retorno")
         void delegaParaCalculator() {
-            List<AderenciasSemanalDto> esperado = List.of(new AderenciasSemanalDto(LocalDate.of(2026, 6, 15), 2, new java.math.BigDecimal("1"), 50));
+            List<AderenciasSemanalDto> esperado = List.of(new AderenciasSemanalDto(LocalDate.of(2026, 6, 15), 2, new java.math.BigDecimal("1"), 50, 0));
             when(adherenceCalculator.getAderenciaSemanal(atletaId, tenantId, 8)).thenReturn(esperado);
 
             var resultado = service.getAderenciaSemanal(atletaId, 8);

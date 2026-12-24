@@ -56,7 +56,7 @@ class AnaliseWorkoutControllerTest {
                 8,
                 "RPE delta 0 indica execução precisa",
                 Instant.now()
-        , null, null, null, null);
+        , null, null, null, null, null, null, null);
     }
 
     @AfterEach
@@ -109,5 +109,47 @@ class AnaliseWorkoutControllerTest {
         ResponseEntity<AnaliseWorkoutOutputDto> response = controller.getAnalise(treinoId);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    // ===== fix-analysis-block-reason, 2.3, 2.4, 2.8 =====
+
+    private String json(AnaliseWorkoutOutputDto dto) throws Exception {
+        return new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules().writeValueAsString(dto);
+    }
+
+    @Test
+    void bloqueada_pelo_classificador_traz_desfecho_motivo_e_sinal_sem_texto_do_bloco() throws Exception {
+        AnaliseWorkoutOutputDto retida = new AnaliseWorkoutOutputDto(UUID.randomUUID(), treinoId, AnaliseStatus.COMPLETED,
+                "s", null, null, null, null, 7, null, Instant.now(), null, null, null, null,
+                br.com.menthoros.backend.enums.AtletaDesfecho.BLOQUEADO, "PRESCRICAO_CLASSIFICADOR", true);
+        when(analiseWorkoutService.buscarAnalise(treinoId, tenantId)).thenReturn(Optional.of(retida));
+
+        String corpo = json(controller.getAnalise(treinoId).getBody());
+
+        assertThat(corpo).contains("\"atletaDesfecho\":\"BLOQUEADO\"")
+                .contains("\"atletaBloqueadoMotivo\":\"PRESCRICAO_CLASSIFICADOR\"")
+                .contains("\"atletaMensagemRetida\":true")
+                .doesNotContain("atletaComoFoi");
+    }
+
+    @Test
+    void analise_anterior_sem_desfecho_nao_ganha_campos_novos() throws Exception {
+        when(analiseWorkoutService.buscarAnalise(treinoId, tenantId)).thenReturn(Optional.of(analiseDto));
+
+        assertThat(json(controller.getAnalise(treinoId).getBody()))
+                .doesNotContain("atletaDesfecho").doesNotContain("atletaMensagemRetida");
+    }
+
+    @Test
+    void fora_da_janela_responde_200_com_o_desfecho() throws Exception {
+        AnaliseWorkoutOutputDto fora = new AnaliseWorkoutOutputDto(null, treinoId, null, null, null, null, null,
+                null, null, null, null, null, null, null, null,
+                br.com.menthoros.backend.enums.AtletaDesfecho.FORA_DA_JANELA, null, null);
+        when(analiseWorkoutService.buscarAnalise(treinoId, tenantId)).thenReturn(Optional.of(fora));
+
+        ResponseEntity<AnaliseWorkoutOutputDto> response = controller.getAnalise(treinoId);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(json(response.getBody())).contains("FORA_DA_JANELA").doesNotContain("\"status\"");
     }
 }
