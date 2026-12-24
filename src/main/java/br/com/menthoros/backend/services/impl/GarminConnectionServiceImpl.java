@@ -5,12 +5,14 @@ import br.com.menthoros.backend.dto.output.GarminConnectionStatusDto;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.IntegracaoExterna;
 import br.com.menthoros.backend.enums.FonteDados;
+import br.com.menthoros.backend.events.CanalConectadoEvent;
 import br.com.menthoros.backend.repository.IntegracaoExternaRepository;
 import br.com.menthoros.backend.services.GarminClient;
 import br.com.menthoros.backend.services.GarminConnectionService;
 import br.com.menthoros.backend.services.IntervalsIcuConnectionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -38,6 +40,7 @@ public class GarminConnectionServiceImpl implements GarminConnectionService {
     private final IntervalsIcuConnectionService intervalsIcuConnectionService;
     private final GarminClient garminClient;
     private final Clock clock;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     @Transactional
@@ -72,6 +75,7 @@ public class GarminConnectionServiceImpl implements GarminConnectionService {
                 });
 
         intervalsIcuConnectionService.pausarStravaAutomaticamente(atletaId, tenantId);
+        eventPublisher.publishEvent(new CanalConectadoEvent(atletaId, tenantId));
         log.info("Conexão Garmin ativada: atletaId={}", atletaId);
     }
 

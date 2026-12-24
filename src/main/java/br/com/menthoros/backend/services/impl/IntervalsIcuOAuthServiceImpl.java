@@ -5,6 +5,7 @@ import br.com.menthoros.backend.dto.intervalsicu.IcuTokenResponse;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.IntegracaoExterna;
 import br.com.menthoros.backend.enums.FonteDados;
+import br.com.menthoros.backend.events.CanalConectadoEvent;
 import br.com.menthoros.backend.multitenancy.TenantContext;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.IntegracaoExternaRepository;
@@ -19,6 +20,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.LinkedMultiValueMap;
@@ -53,6 +55,7 @@ public class IntervalsIcuOAuthServiceImpl implements IntervalsIcuOAuthService {
     private final IntervalsIcuClient intervalsIcuClient;
     private final GarminConnectionService garminConnectionService;
     private final IntervalsIcuFcSyncer fcSyncer;
+    private final ApplicationEventPublisher eventPublisher;
 
     public IntervalsIcuOAuthServiceImpl(
             IntervalsIcuProperties properties,
@@ -64,7 +67,8 @@ public class IntervalsIcuOAuthServiceImpl implements IntervalsIcuOAuthService {
             IntervalsIcuConnectionService connectionService,
             IntervalsIcuClient intervalsIcuClient,
             GarminConnectionService garminConnectionService,
-            IntervalsIcuFcSyncer fcSyncer) {
+            IntervalsIcuFcSyncer fcSyncer,
+            ApplicationEventPublisher eventPublisher) {
         this.properties = properties;
         this.stateSigner = stateSigner;
         this.intervalsIcuWebClient = intervalsIcuWebClient;
@@ -75,6 +79,7 @@ public class IntervalsIcuOAuthServiceImpl implements IntervalsIcuOAuthService {
         this.intervalsIcuClient = intervalsIcuClient;
         this.garminConnectionService = garminConnectionService;
         this.fcSyncer = fcSyncer;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -187,6 +192,9 @@ public class IntervalsIcuOAuthServiceImpl implements IntervalsIcuOAuthService {
 
         // Um canal por atleta (D4 de garmin-connection): o intervals.icu conectado revoga o Garmin.
         garminConnectionService.desconectar(atletaId, tenantId);
+
+        // Reenvio dos treinos que ficaram sem canal: o listener roda só depois do commit.
+        eventPublisher.publishEvent(new CanalConectadoEvent(atletaId, tenantId));
 
         // 8. Sincroniza fcLimiar/fcMaxima pro intervals.icu (best-effort) — origem: investigação
         // do bug de FC alvo elevada no relógio, causada por divergência entre o FC do Menthoros e

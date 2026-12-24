@@ -120,17 +120,12 @@ public class IntervalsIcuPushListener {
             }
         }
 
-        boolean precisaSalvarConexao = false;
-        if (lote.algumPushComSucesso) {
-            conexao.setUltimaSincronizacao(Instant.now());
-            precisaSalvarConexao = true;
-        }
-        if (lote.autenticacaoFalhou) {
-            conexao.setLastSyncError("Falha de autenticação " + conexao.getPlataforma().getLabel() + " ao sincronizar plano " + planoId);
-            precisaSalvarConexao = true;
-        }
-        if (precisaSalvarConexao) {
-            integracaoExternaRepository.save(conexao);
+        Instant ultima = lote.algumPushComSucesso ? Instant.now() : null;
+        String erro = lote.autenticacaoFalhou
+                ? "Falha de autenticação " + conexao.getPlataforma().getLabel() + " ao sincronizar plano " + planoId
+                : null;
+        if (ultima != null || erro != null) {
+            integracaoExternaRepository.atualizarFimDeLoteSeAtiva(conexao.getId(), tenantId, ultima, erro);
         }
 
         // Treino que falhou ficou fora dos conjuntos: reconciliar apagaria o evento válido dele.
@@ -141,8 +136,14 @@ public class IntervalsIcuPushListener {
             log.warn("Reconciliação de órfãos adiada para o plano {}: {} treino(s) com envio em andamento, {} com falha",
                     planoId, lote.claimsPerdidos, lote.falhas);
         } else {
-            workoutChannel.removerOrfaos(conexao, plano.getSemanaInicio(), plano.getSemanaFim(),
-                    externalIdsAtuais, idsArmazenadosAtuais);
+            // A instância é de antes do lote: revogada no meio dele, o provedor recusa a listagem.
+            try {
+                workoutChannel.removerOrfaos(conexao, plano.getSemanaInicio(), plano.getSemanaFim(),
+                        externalIdsAtuais, idsArmazenadosAtuais);
+            } catch (Exception e) {
+                log.warn("Reconciliação de órfãos falhou para o plano {} (fica para a próxima): {}",
+                        planoId, e.getMessage());
+            }
         }
 
         // Nudge anti-debounce (CA2): DEPOIS de removerOrfaos de propósito — é a última palavra do
