@@ -5,6 +5,7 @@ import br.com.menthoros.backend.services.MelhorEsforcoService;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import br.com.menthoros.backend.entity.*;
+import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
 import br.com.menthoros.backend.enums.PlanoReviewStatus;
 import br.com.menthoros.backend.enums.StatusSincronizacao;
 import br.com.menthoros.backend.domain.billing.AthleteBilling;
@@ -356,14 +357,21 @@ public class CoachAthleteProfileServiceImpl implements CoachAthleteProfileServic
     }
 
     /**
-     * Mesma regra do PATCH (coach-editar-treino-aprovado, D1) para o lápis do front. Em revisão tudo
-     * é editável; em plano aprovado, uma consulta de relógio por perfil, nunca por treino. A recusa
+     * Mesma regra do PATCH (coach-editar-treino-aprovado, D1) para o lápis do front. Fora de plano
+     * aprovado só o treino da prova trava (o DTO não leva provaId, este é o sinal); em plano aprovado, uma consulta de relógio por perfil, nunca por treino. A recusa
      * vai ao front para o rótulo do cadeado: ele não deduz o dia, que é o do atleta.
      */
     private Function<TreinoPlanejado, Optional<EditRejection>> recusaDeEdicao(
             PlanoSemanal plano, Atleta atleta, UUID tenantId) {
         if (plano.getReviewStatus() != PlanoReviewStatus.APROVADO) {
-            return tp -> Optional.empty();
+            return tp -> {
+                if (!tp.isVinculadoAProva()) {
+                    return Optional.empty();
+                }
+                boolean pendente = tp.getStatusTreino() == null
+                        || tp.getStatusTreino() == TreinoExecucaoStatus.PENDENTE;
+                return Optional.of(pendente ? EditRejection.PROVA_VINCULADA : EditRejection.NOT_PENDING);
+            };
         }
         // Sem a guarda de plano CONCLUIDO da listagem (D1): o perfil mantém o comportamento anterior.
         ApprovedWorkoutEditContext.Resolved ctx = approvedWorkoutEditContext.forHasWatch(

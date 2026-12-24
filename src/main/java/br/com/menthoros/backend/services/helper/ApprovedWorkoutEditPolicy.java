@@ -23,6 +23,7 @@ public class ApprovedWorkoutEditPolicy {
 
     public enum EditRejection {
         NOT_PENDING("Treino já realizado, perdido ou pulado não pode ser editado."),
+        PROVA_VINCULADA("Treino da prova: edite a prova."),
         PAST_DAY("Treino de dia passado não pode ser editado."),
         TODAY_ON_WATCH("O treino de hoje já está no relógio do atleta e não pode ser editado.");
 
@@ -44,6 +45,9 @@ public class ApprovedWorkoutEditPolicy {
         TreinoExecucaoStatus status = treino.getStatusTreino();
         if (status != null && status != TreinoExecucaoStatus.PENDENTE) {
             return Optional.of(EditRejection.NOT_PENDING);
+        }
+        if (treino.isVinculadoAProva()) {
+            return Optional.of(EditRejection.PROVA_VINCULADA);
         }
         return avaliarData(treino.getDataTreino(), hoje, hasWatch);
     }

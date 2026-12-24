@@ -36,6 +36,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -493,6 +494,10 @@ public class ProvaServiceImpl implements ProvaService {
             marcarPendente(prova, MotivoRevisaoProva.ALVO_TROCADA, alvoSubstituida.orElse(null));
         } else if (!antes.mesmaDataEDistancia(prova)) {
             marcarPendente(prova, MotivoRevisaoProva.DATA_ALTERADA, null);
+        } else if (prova.isRevisadaPeloCoach()
+                && !Objects.equals(antes.tempoObjetivo(), prova.getTempoObjetivo())) {
+            // Só numa prova já revisada: não apaga um motivo mais grave ainda não visto.
+            marcarPendente(prova, MotivoRevisaoProva.TEMPO_ALTERADO, null);
         }
     }
 
@@ -504,10 +509,10 @@ public class ProvaServiceImpl implements ProvaService {
 
     /** Foto dos campos cuja mudança pelo atleta exige ciência do coach. */
     private record EstadoRelevante(LocalDate dataProva, DistanciaProva distancia, BigDecimal distanciaKm,
-                                   boolean provaAlvo) {
+                                   boolean provaAlvo, Duration tempoObjetivo) {
         static EstadoRelevante de(Prova prova) {
             return new EstadoRelevante(prova.getDataProva(), prova.getDistancia(), prova.getDistanciaKm(),
-                    prova.isProvaAlvo());
+                    prova.isProvaAlvo(), prova.getTempoObjetivo());
         }
 
         boolean mesmaDataEDistancia(Prova prova) {
