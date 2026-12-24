@@ -14,6 +14,7 @@ import br.com.menthoros.backend.mapper.TreinoMapper;
 import br.com.menthoros.backend.repository.PlanoSemanalRepository;
 import br.com.menthoros.backend.repository.ProvaRepository;
 import br.com.menthoros.backend.services.PlanoReviewService;
+import br.com.menthoros.backend.services.impl.PostApprovalEditCoordinator;
 import br.com.menthoros.backend.util.Utils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -50,6 +51,7 @@ public class ProvaNoPlanoService {
     private final TreinoMapper treinoMapper;
     private final PlanoSemanalRepository planoSemanalRepository;
     private final PlanoReviewService planoReviewService;
+    private final PostApprovalEditCoordinator postApprovalEditCoordinator;
 
     /**
      * Idempotent: YES — reaplicar sobre o mesmo `treinosLlm` produz o mesmo resultado (a prova
@@ -262,7 +264,8 @@ public class ProvaNoPlanoService {
     /**
      * Idempotent: SIM — reaplicar recalcula os mesmos valores a partir da prova.
      * Side Effects: Database update (descrição, zona, ritmo, duração, distância do treino
-     * vinculado; volumePlanejadoKm do plano) — NUNCA reabre revisão.
+     * vinculado; volumePlanejadoKm do plano) — NUNCA reabre revisão; em plano aprovado pode registrar a edição
+     * e reenviar o treino ao relógio.
      * Tenant-aware: SIM — tenant vem de {@code prova.getAssessoria()}.
      *
      * <p>D5: atleta mudou só nome ou tempo objetivo (dia da prova não mudou). Atualiza o treino
@@ -299,6 +302,20 @@ public class ProvaNoPlanoService {
         }
 
         TreinoPlanejadoLlmDto atualizado = construirTreinoProva(prova, plano.getAtleta());
+        // Treino que o coach converteu em outro tipo não é mais espelho: não perde etapas nem vai ao relógio.
+        boolean espelho = treino.isVinculadoAProva();
+        PostApprovalEditCoordinator.EstadoEnviado antes =
+                espelho && plano.getReviewStatus() == PlanoReviewStatus.APROVADO
+                        ? postApprovalEditCoordinator.capturarAntesDaProva(treino)
+                        : null;
+        if (espelho) {
+            treino.setDataTreino(prova.getDataProva());
+            treino.setDiaSemana(DiaSemana.valueOf(atualizado.diaSemana()));
+            treino.setObservacao(null);
+            if (treino.getEtapas() != null) {
+                treino.getEtapas().clear();
+            }
+        }
         treino.setDescricao(atualizado.descricao());
         treino.setZonaAlvo(atualizado.zonaAlvo());
         treino.setRitmoAlvo(atualizado.ritmoAlvo());
@@ -306,6 +323,9 @@ public class ProvaNoPlanoService {
         treino.setDistanciaKm(atualizado.distanciaKm() != null ? BigDecimal.valueOf(atualizado.distanciaKm()) : null);
 
         atualizarVolume(plano, treinos);
+        if (antes != null) {
+            postApprovalEditCoordinator.reenviarSeAProvaMudouORelogio(plano, treino, antes);
+        }
         planoSemanalRepository.save(plano);
 
         log.info("Treino PROVA da prova {} atualizado sem reabrir revisão (plano {})", prova.getId(), plano.getId());

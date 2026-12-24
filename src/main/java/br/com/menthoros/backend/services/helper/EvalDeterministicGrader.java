@@ -57,7 +57,7 @@ public class EvalDeterministicGrader {
     private final PaceValidator paceValidator = new PaceValidator();
     // Só construirTreinoProva é usado: não toca repositório nem os colaboradores do mapper (só durationToString).
     private final ProvaNoPlanoService provaNoPlano =
-            new ProvaNoPlanoService(null, new TreinoMapperImpl(null, null), null, null);
+            new ProvaNoPlanoService(null, new TreinoMapperImpl(null, null), null, null, null);
 
     /** Tolerância do pace implícito (duração ÷ distância) em torno da faixa do ritmoAlvo — decisão do coach. */
     static final double TOLERANCIA_PACE = 0.10;

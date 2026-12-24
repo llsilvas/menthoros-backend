@@ -362,4 +362,132 @@ class PostApprovalEditCoordinatorTest {
     private static IntervalsIcuWorkoutConverter.ResultadoConversao exportavel() {
         return new IntervalsIcuWorkoutConverter.ResultadoConversao(null, false, false);
     }
+
+    @Nested
+    @DisplayName("reenvio pela Prova (fix-prova-treino-somente-leitura, D3)")
+    class ReenvioPelaProva {
+
+        private final IntervalsIcuWorkoutConverter conversorReal = new IntervalsIcuWorkoutConverter(
+                new br.com.menthoros.backend.services.helper.IntervalsIcuFcAlvoResolver(
+                        org.mockito.Mockito.mock(br.com.menthoros.backend.services.helper.ZonaTreinoService.class)));
+        private PostApprovalEditCoordinator comConversorReal;
+
+        @BeforeEach
+        void prepara() {
+            comConversorReal = new PostApprovalEditCoordinator(atletaHojeResolver, new ApprovedWorkoutEditPolicy(),
+                    integracaoExternaRepository, garminConnectionService, conversorReal, eventPublisher, recorder, clock);
+            when(recorder.snapshot(any())).thenReturn("{antes}");
+        }
+
+        private TreinoPlanejado prova(LocalDate data) {
+            TreinoPlanejado treino = treino(data);
+            treino.setAtleta(atleta);
+            treino.setTipoTreino(br.com.menthoros.backend.enums.TipoTreino.PROVA);
+            treino.setProva(new br.com.menthoros.backend.entity.Prova());
+            treino.setDistanciaKm(new java.math.BigDecimal("10"));
+            treino.setDuracaoMin(java.time.Duration.ofMinutes(50));
+            treino.setDescricao("10K de teste");
+            treino.setZonaAlvo("Zona 3-4");
+            return treino;
+        }
+
+        private void stubCanal() {
+            when(atletaHojeResolver.hojeDe(atleta)).thenReturn(HOJE);
+            stubRelogio(true);
+            when(garminConnectionService.conexaoDeCanal(atleta.getId(), tenantId))
+                    .thenReturn(Optional.of(new IntegracaoExterna()));
+        }
+
+        private void atualizar(TreinoPlanejado treino, java.util.function.Consumer<TreinoPlanejado> mudanca) {
+            var antes = comConversorReal.capturarAntesDaProva(treino);
+            mudanca.accept(treino);
+            comConversorReal.reenviarSeAProvaMudouORelogio(plano, treino, antes);
+        }
+
+        private void assertSemReenvio(TreinoPlanejado treino) {
+            verifyNoInteractions(eventPublisher);
+            verify(recorder, never()).record(any(), any(), any(), any(), any());
+            assertThat(treino.getEditedAfterApprovalAt()).isNull();
+        }
+
+        @Test
+        @DisplayName("P6: distância e nome alterados registram, reiniciam a sincronização e publicam o evento")
+        void distanciaENomeReenviam() {
+            stubCanal();
+            TreinoPlanejado porDistancia = prova(HOJE.plusDays(2));
+            atualizar(porDistancia, t -> t.setDistanciaKm(new java.math.BigDecimal("21.1")));
+            TreinoPlanejado porNome = prova(HOJE.plusDays(2));
+            atualizar(porNome, t -> t.setDescricao("Meia do Rio"));
+
+            assertThat(porDistancia.getStatusSincronizacao()).isEqualTo(StatusSincronizacao.AGUARDANDO_RETRY);
+            assertThat(porNome.getEditedAfterApprovalAt()).isEqualTo(AGORA);
+            verify(eventPublisher, org.mockito.Mockito.times(2)).publishEvent(any(WorkoutEditedAfterApprovalEvent.class));
+        }
+
+        @Test
+        @DisplayName("P6: sem canal só marca e registra a edição")
+        void semCanalSoMarca() {
+            when(atletaHojeResolver.hojeDe(atleta)).thenReturn(HOJE);
+            stubRelogio(false);
+            when(garminConnectionService.conexaoDeCanal(atleta.getId(), tenantId)).thenReturn(Optional.empty());
+            TreinoPlanejado treino = prova(HOJE.plusDays(2));
+
+            atualizar(treino, t -> t.setDistanciaKm(new java.math.BigDecimal("21.1")));
+
+            assertThat(treino.getEditedAfterApprovalAt()).isEqualTo(AGORA);
+            verify(recorder).record(any(), any(), any(), any(), any());
+            verifyNoInteractions(eventPublisher);
+        }
+
+        @Test
+        @DisplayName("P7: só o tempo objetivo (duração e ritmo) ou nada mudado não reenvia")
+        void tempoObjetivoNaoReenvia() {
+            TreinoPlanejado treino = prova(HOJE.plusDays(2));
+
+            atualizar(treino, t -> {
+                t.setDuracaoMin(java.time.Duration.ofMinutes(45));
+                t.setRitmoAlvo("4:30");
+            });
+
+            assertSemReenvio(treino);
+        }
+
+        @Test
+        @DisplayName("P7: dia passado, hoje com relógio, PERDIDO e prova sem distância nem tempo não reenviam")
+        void foraDaJanelaNaoReenvia() {
+            when(atletaHojeResolver.hojeDe(atleta)).thenReturn(HOJE);
+            stubRelogio(true);
+            for (LocalDate data : new LocalDate[] {HOJE.minusDays(1), HOJE}) {
+                TreinoPlanejado treino = prova(data);
+                atualizar(treino, t -> t.setDistanciaKm(new java.math.BigDecimal("21.1")));
+                assertSemReenvio(treino);
+            }
+            TreinoPlanejado perdido = prova(HOJE.plusDays(2));
+            perdido.setStatusTreino(TreinoExecucaoStatus.PERDIDO);
+            atualizar(perdido, t -> t.setDistanciaKm(new java.math.BigDecimal("21.1")));
+            assertSemReenvio(perdido);
+
+            TreinoPlanejado semAlvo = prova(HOJE.plusDays(2));
+            atualizar(semAlvo, t -> {
+                t.setDistanciaKm(null);
+                t.setDuracaoMin(null);
+            });
+            assertSemReenvio(semAlvo);
+        }
+
+        @Test
+        @DisplayName("P8: com envio no ar, registra mas não publica outro evento nem mexe no status")
+        void envioEmAndamentoNaoDispara() {
+            stubCanal();
+            TreinoPlanejado treino = prova(HOJE.plusDays(2));
+            treino.setStatusSincronizacao(StatusSincronizacao.SINCRONIZANDO);
+            treino.setUltimaTentativaSincronizacao(LocalDateTime.now(clock));
+
+            atualizar(treino, t -> t.setDistanciaKm(new java.math.BigDecimal("21.1")));
+
+            assertThat(treino.getStatusSincronizacao()).isEqualTo(StatusSincronizacao.SINCRONIZANDO);
+            assertThat(treino.getEditedAfterApprovalAt()).isEqualTo(AGORA);
+            verifyNoInteractions(eventPublisher);
+        }
+    }
 }

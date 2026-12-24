@@ -3,7 +3,9 @@ package br.com.menthoros.backend.services.impl;
 import br.com.menthoros.backend.entity.PlanoSemanal;
 import br.com.menthoros.backend.entity.TreinoPlanejado;
 import br.com.menthoros.backend.enums.FonteDados;
+import br.com.menthoros.backend.domain.workout.StructuredWorkout;
 import br.com.menthoros.backend.enums.StatusSincronizacao;
+import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
 import br.com.menthoros.backend.enums.WorkoutEditReason;
 import br.com.menthoros.backend.events.WorkoutEditedAfterApprovalEvent;
 import br.com.menthoros.backend.exception.DomainConflictException;
@@ -24,6 +26,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -37,7 +40,7 @@ import java.util.UUID;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-class PostApprovalEditCoordinator {
+public class PostApprovalEditCoordinator {
 
     private static final List<FonteDados> CANAIS = List.of(FonteDados.INTERVALS_ICU, FonteDados.GARMIN);
 
@@ -113,6 +116,44 @@ class PostApprovalEditCoordinator {
         return snapshotBefore != null && snapshotBefore.equals(recorder.snapshot(treino));
     }
 
+    /** O que o relógio receberia e o treino registrado, antes de a Prova reescrever o espelho. */
+    public record EstadoEnviado(Optional<StructuredWorkout> relogio, String snapshot) {
+    }
+
+    /**
+     * <b>Idempotente:</b> YES — só leitura. <b>Side Effects:</b> NONE.
+     */
+    public EstadoEnviado capturarAntesDaProva(TreinoPlanejado treino) {
+        return new EstadoEnviado(noRelogio(treino), recorder.snapshot(treino));
+    }
+
+    /**
+     * Reenvio do treino da prova em plano aprovado (fix-prova-treino-somente-leitura, D3): só quando
+     * muda o que o relógio recebe, o treino está pendente e a data ainda aceita envio. Não usa
+     * {@link ApprovedWorkoutEditPolicy#avaliar}, que recusa o próprio treino da prova.
+     *
+     * <p><b>Idempotente:</b> NO — um registro e um push a cada mudança.
+     * <b>Side Effects:</b> os de {@link #applyAfterPatch}.
+     */
+    public void reenviarSeAProvaMudouORelogio(PlanoSemanal plano, TreinoPlanejado treino, EstadoEnviado antes) {
+        Optional<StructuredWorkout> depois = noRelogio(treino);
+        boolean pendente = treino.getStatusTreino() == null
+                || treino.getStatusTreino() == TreinoExecucaoStatus.PENDENTE;
+        if (!pendente || depois.isEmpty() || depois.equals(antes.relogio())) {
+            return;
+        }
+        boolean hasWatch = hasWatch(plano.getAtleta().getId(), treino.getTenantId());
+        if (policy.avaliarData(treino.getDataTreino(), atletaHojeResolver.hojeDe(plano.getAtleta()), hasWatch)
+                .isPresent()) {
+            return;
+        }
+        applyAfterPatch(plano, treino, antes.snapshot(), null);
+    }
+
+    private Optional<StructuredWorkout> noRelogio(TreinoPlanejado treino) {
+        return converter.converter(treino).map(IntervalsIcuWorkoutConverter.ResultadoConversao::workout);
+    }
+
     /**
      * Depois do patch: exige resultado exportável (422), marca a edição, grava o registro (D7) e,
      * com canal ativo, prepara o reenvio e publica o evento do push só deste treino.
@@ -136,6 +177,12 @@ class PostApprovalEditCoordinator {
         UUID tenantId = treino.getTenantId();
         if (garminConnectionService.conexaoDeCanal(atletaId, tenantId).isEmpty()) {
             log.info("Treino editado após aprovação sem canal: treinoId={}, tenantId={}", treino.getId(), tenantId);
+            return;
+        }
+        // Envio no ar (só chega aqui pela Prova; o PATCH recusa antes): tirar o status de SINCRONIZANDO
+        // liberaria um segundo claim. O envio em curso vê a versão nova e reagenda.
+        if (treino.getStatusSincronizacao() == StatusSincronizacao.SINCRONIZANDO
+                && treino.envioEmAndamento(LocalDateTime.now(clock))) {
             return;
         }
         treino.reiniciarSincronizacao(LocalDateTime.now(clock));
