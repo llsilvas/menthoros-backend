@@ -183,4 +183,24 @@ public interface IntegracaoExternaRepository extends JpaRepository<IntegracaoExt
             @Param("tenantId") UUID tenantId,
             @Param("ultima") Instant ultima
     );
+
+    /**
+     * Fecho do lote de push: o {@code save} da instância carregada antes do lote reativaria uma
+     * conexão revogada no meio dele, então só a linha ainda ativa é tocada. Parâmetro nulo mantém
+     * o valor gravado.
+     */
+    @Transactional
+    @Modifying(flushAutomatically = true)
+    @Query("""
+    update IntegracaoExterna i
+       set i.ultimaSincronizacao = coalesce(:ultima, i.ultimaSincronizacao),
+           i.lastSyncError = coalesce(:erro, i.lastSyncError)
+     where i.id = :id and i.tenantId = :tenantId and i.ativo = true
+    """)
+    int atualizarFimDeLoteSeAtiva(
+            @Param("id") UUID id,
+            @Param("tenantId") UUID tenantId,
+            @Param("ultima") @Nullable Instant ultima,
+            @Param("erro") @Nullable String erro
+    );
 }

@@ -34,6 +34,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -244,7 +245,6 @@ class GarminTrainingAdapterTest {
 
         @ParameterizedTest(name = "GET {0} -> {1}, sem PUT")
         @CsvSource({
-                "403, ERRO_AUTENTICACAO",
                 "412, ERRO_AUTENTICACAO",
                 "429, ERRO_LIMITE_RATE",
                 "500, ERRO_TEMPORARIO"
@@ -278,6 +278,87 @@ class GarminTrainingAdapterTest {
                 verify(client, never()).atualizarWorkout(any(), anyLong(), any());
                 verify(client, never()).criarWorkout(any(), any());
             }
+        }
+
+        @Test
+        @DisplayName("GET 403 (id gravado pelo intervals.icu, troca de canal): cria sem PUT (1.13)")
+        void get403DeOutroCanalCria() {
+            when(oauth.tokenValido(conexao)).thenReturn(TOKEN);
+            when(client.buscarWorkout(TOKEN, 1000042L)).thenThrow(erro(403));
+            when(client.criarWorkout(eq(TOKEN), any(JsonNode.class))).thenReturn(2000001L);
+            when(client.criarSchedule(TOKEN, 2000001L, DATA)).thenReturn(81L);
+
+            PushResult r = adapter.push(conexao, treino(DATA), 1000042L);
+
+            assertThat(r.sucesso()).isTrue();
+            assertThat(r.eventId()).isEqualTo(2000001L);
+            assertThat(r.criadoNovo()).isTrue();
+            verify(client, times(1)).criarWorkout(eq(TOKEN), any(JsonNode.class));
+            verify(client, never()).atualizarWorkout(any(), anyLong(), any());
+        }
+
+        @Test
+        @DisplayName("PUT 403 do id armazenado: cria um novo (1.13)")
+        void put403Cria() {
+            when(oauth.tokenValido(conexao)).thenReturn(TOKEN);
+            when(client.buscarWorkout(TOKEN, 1000042L)).thenReturn(workoutNoGarmin(1000042L, 12345L));
+            org.mockito.Mockito.doThrow(erro(403)).when(client)
+                    .atualizarWorkout(eq(TOKEN), eq(1000042L), any(JsonNode.class));
+            when(client.criarWorkout(eq(TOKEN), any(JsonNode.class))).thenReturn(2000001L);
+            when(client.criarSchedule(TOKEN, 2000001L, DATA)).thenReturn(81L);
+
+            PushResult r = adapter.push(conexao, treino(DATA), 1000042L);
+
+            assertThat(r.eventId()).isEqualTo(2000001L);
+            assertThat(r.criadoNovo()).isTrue();
+        }
+
+        @Test
+        @DisplayName("workout de outra origem no id armazenado: não recebe PUT e o treino é criado (1.13)")
+        void workoutDeOutraOrigemNaoRecebePut() {
+            when(oauth.tokenValido(conexao)).thenReturn(TOKEN);
+            when(client.buscarWorkout(TOKEN, 1000042L)).thenReturn(new ObjectMapper().createObjectNode()
+                    .put("workoutId", 1000042L).put("ownerId", 999L).put("workoutProvider", "Garmin"));
+            when(client.criarWorkout(eq(TOKEN), any(JsonNode.class))).thenReturn(2000001L);
+            when(client.criarSchedule(TOKEN, 2000001L, DATA)).thenReturn(81L);
+
+            PushResult r = adapter.push(conexao, treino(DATA), 1000042L);
+
+            assertThat(r.eventId()).isEqualTo(2000001L);
+            verify(client, times(1)).criarWorkout(eq(TOKEN), any(JsonNode.class));
+            verify(client, never()).atualizarWorkout(any(), anyLong(), any());
+        }
+
+        @Test
+        @DisplayName("GET 403 e criação 403 (credencial de fato inválida): ERRO_AUTENTICACAO, como hoje (1.13)")
+        void get403ECriacao403ViraErroAutenticacao() {
+            when(oauth.tokenValido(conexao)).thenReturn(TOKEN);
+            when(client.buscarWorkout(TOKEN, 1000042L)).thenThrow(erro(403));
+            when(client.criarWorkout(eq(TOKEN), any(JsonNode.class))).thenThrow(erro(403));
+
+            PushResult r = adapter.push(conexao, treino(DATA), 1000042L);
+
+            assertThat(r.statusErro()).isEqualTo(StatusSincronizacao.ERRO_AUTENTICACAO);
+            verify(client, times(1)).criarWorkout(eq(TOKEN), any(JsonNode.class));
+            verify(client, never()).atualizarWorkout(any(), anyLong(), any());
+        }
+
+        @Test
+        @DisplayName("segundo envio com o id do primeiro atualiza pelo workout id e não cria outro (1.10)")
+        void segundoEnvioNaoCriaOutroWorkout() {
+            when(oauth.tokenValido(conexao)).thenReturn(TOKEN);
+            when(client.criarWorkout(eq(TOKEN), any(JsonNode.class))).thenReturn(2000001L);
+            when(client.criarSchedule(TOKEN, 2000001L, DATA)).thenReturn(81L);
+            when(client.buscarWorkout(TOKEN, 2000001L)).thenReturn(workoutNoGarmin(2000001L, 12345L));
+            when(client.listarSchedules(TOKEN, DATA, DATA))
+                    .thenReturn(List.of(new GarminSchedule(81L, 2000001L, DATA)));
+
+            PushResult primeiro = adapter.push(conexao, treino(DATA), null);
+            PushResult segundo = adapter.push(conexao, treino(DATA), primeiro.eventId());
+
+            assertThat(segundo.criadoNovo()).isFalse();
+            verify(client, times(1)).criarWorkout(eq(TOKEN), any(JsonNode.class));
+            verify(client).atualizarWorkout(eq(TOKEN), eq(2000001L), any(JsonNode.class));
         }
 
         @Test

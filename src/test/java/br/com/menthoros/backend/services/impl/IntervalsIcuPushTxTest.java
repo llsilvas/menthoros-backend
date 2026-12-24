@@ -231,14 +231,9 @@ class IntervalsIcuPushTxTest extends AbstractIntegrationTest {
     }
 
     /** Conexão intervals.icu não-persistida, devolvida pelo {@link GarminConnectionService}
-     * mockado. O treino2 sincroniza com sucesso, então o listener REALMENTE chama
-     * {@code integracaoExternaRepository.save(conexao)} (real, não mockado) ao fim do lote — por
-     * isso a entidade precisa de um {@code atleta} válido (FK NOT NULL) mesmo sem ter sido
-     * persistida antes. NÃO atribuir id manualmente: com {@code @GeneratedValue(UUID)} e id nulo,
-     * {@code save()} decide corretamente por {@code persist()} (INSERT); um id manual faria
-     * {@code save()} tentar {@code merge()} de uma linha inexistente, disparando um
-     * {@code StaleObjectStateException} espúrio (sem relação com o {@code @Version} de
-     * {@code TreinoPlanejado} que este teste realmente exercita). */
+     * mockado. O update de fim de lote do listener ({@code atualizarFimDeLoteSeAtiva}) filtra por
+     * id e não toca linha nenhuma — o que este teste exercita é o {@code @Version} de
+     * {@code TreinoPlanejado}, não a conexão. */
     private IntegracaoExterna conexaoFake(Atleta atleta, UUID tenantId) {
         IntegracaoExterna conexao = new IntegracaoExterna();
         conexao.setAtleta(atleta);

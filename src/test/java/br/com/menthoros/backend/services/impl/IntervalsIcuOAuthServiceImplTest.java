@@ -53,6 +53,7 @@ class IntervalsIcuOAuthServiceImplTest {
     private br.com.menthoros.backend.services.IntervalsIcuClient intervalsIcuClient;
 
     private br.com.menthoros.backend.services.GarminConnectionService garminConnectionService;
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
     private IntervalsIcuOAuthServiceImpl service;
 
     private UUID tenantId;
@@ -80,13 +81,15 @@ class IntervalsIcuOAuthServiceImplTest {
         connectionService = mock(IntervalsIcuConnectionService.class);
         intervalsIcuClient = mock(br.com.menthoros.backend.services.IntervalsIcuClient.class);
         garminConnectionService = mock(br.com.menthoros.backend.services.GarminConnectionService.class);
+        eventPublisher = mock(org.springframework.context.ApplicationEventPublisher.class);
 
         WebClient webClient = WebClient.builder().baseUrl(wireMock.baseUrl()).build();
 
         service = new IntervalsIcuOAuthServiceImpl(
                 properties, signer, webClient, atletaRepository, integracaoRepository,
                 atletaProgressService, connectionService, intervalsIcuClient, garminConnectionService,
-                new br.com.menthoros.backend.services.helper.IntervalsIcuFcSyncer(intervalsIcuClient, connectionService));
+                new br.com.menthoros.backend.services.helper.IntervalsIcuFcSyncer(intervalsIcuClient, connectionService),
+                eventPublisher);
 
         tenantId = UUID.randomUUID();
         atletaId = UUID.randomUUID();
@@ -191,6 +194,8 @@ class IntervalsIcuOAuthServiceImplTest {
             assertThat(salva.getExternalAthleteId()).isEqualTo(EXTERNAL_ATHLETE_ID);
             assertThat(salva.isAtivo()).isTrue();
             assertThat(salva.getLastSyncError()).isNull();
+            verify(eventPublisher).publishEvent(
+                    new br.com.menthoros.backend.events.CanalConectadoEvent(atletaId, tenantId));
         }
 
         // D3: o provedor não emite refresh_token nem expires_in. Este teste existe para que
@@ -400,7 +405,7 @@ class IntervalsIcuOAuthServiceImplTest {
 
             assertThat(resultado).isEqualTo(Resultado.STATE_INVALIDO);
             verify(integracaoRepository, never()).save(any());
-            verifyNoInteractions(atletaRepository);
+            verifyNoInteractions(atletaRepository, eventPublisher);
         }
 
         @Test
