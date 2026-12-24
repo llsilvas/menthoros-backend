@@ -163,6 +163,9 @@ public class AtletaController {
             @ApiResponse(responseCode = "202", description = "Convite gerado/reenviado", content = @Content),
             @ApiResponse(responseCode = "403", description = "Acesso negado", content = @Content),
             @ApiResponse(responseCode = "404", description = "Atleta não encontrado", content = @Content),
+            @ApiResponse(responseCode = "409", description = "Atleta já tem conta de acesso (corpo com code "
+                    + "ATLETA_JA_VINCULADO) ou outra emissão do mesmo atleta em andamento (sem code)",
+                    content = @Content),
             @ApiResponse(responseCode = "422", description = "Atleta sem email", content = @Content)
     })
     public ResponseEntity<Void> convidarAtleta(

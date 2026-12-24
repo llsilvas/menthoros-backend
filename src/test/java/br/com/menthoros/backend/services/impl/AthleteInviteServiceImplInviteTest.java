@@ -3,6 +3,8 @@ package br.com.menthoros.backend.services.impl;
 import br.com.menthoros.backend.entity.Assessoria;
 import br.com.menthoros.backend.entity.AthleteInvite;
 import br.com.menthoros.backend.entity.Atleta;
+import br.com.menthoros.backend.entity.Usuario;
+import br.com.menthoros.backend.exception.DomainConflictCodeException;
 import br.com.menthoros.backend.exception.DomainConflictException;
 import br.com.menthoros.backend.exception.DomainNotFoundException;
 import br.com.menthoros.backend.exception.DomainRuleViolationException;
@@ -206,6 +208,45 @@ class AthleteInviteServiceImplInviteTest {
             ArgumentCaptor<AthleteInvite> salvo = ArgumentCaptor.forClass(AthleteInvite.class);
             verify(inviteRepository).save(salvo.capture());
             assertThat(salvo.getValue().getSentAt()).isNull();
+        }
+
+        @Test
+        @DisplayName("atleta já vinculado a um usuário: 409 com code, sem tocar convite aberto, gravar nem enviar e-mail")
+        void atletaVinculado() {
+            atleta.setUsuario(new Usuario());
+            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+
+            assertThatThrownBy(() -> service.invite(atletaId))
+                    .isInstanceOfSatisfying(DomainConflictCodeException.class,
+                            ex -> assertThat(ex.getCode()).isEqualTo("ATLETA_JA_VINCULADO"));
+
+            verify(inviteRepository, never()).findOpenByAtletaId(any());
+            verify(inviteRepository, never()).save(any());
+            verify(assessoriaRepository, never()).findById(any());
+            verify(emailSender, never()).send(any());
+        }
+
+        @Test
+        @DisplayName("atleta vinculado e sem e-mail recebe 409, não 422: a guarda de vínculo vem antes da de e-mail")
+        void atletaVinculadoSemEmail() {
+            atleta.setUsuario(new Usuario());
+            atleta.setEmail(null);
+            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+
+            assertThatThrownBy(() -> service.invite(atletaId))
+                    .isInstanceOfSatisfying(DomainConflictCodeException.class,
+                            ex -> assertThat(ex.getCode()).isEqualTo("ATLETA_JA_VINCULADO"));
+
+            verify(emailSender, never()).send(any());
+        }
+
+        @Test
+        @DisplayName("atleta de outro tenant segue not-found")
+        void outroTenantNaoEncontrado() {
+            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.invite(atletaId))
+                    .isInstanceOf(DomainNotFoundException.class);
         }
     }
 }
