@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -19,6 +20,52 @@ public interface TreinoPlanejadoRepository extends BaseRepository<TreinoPlanejad
      * Alias obrigatório: {@code tp}.
      */
     String TREINO_VISIVEL_AO_ATLETA = " tp.revisaoPendente = false ";
+
+    /**
+     * Dos planejados informados, os do atleta que passam nos dois níveis de visibilidade, qualquer que
+     * seja a data (fix-athlete-activity-link-visibility, D6 (a)). Projeção de id: carregar a entidade
+     * dispararia um select por planejado pelo inverso {@code @OneToOne} LAZY.
+     *
+     * Idempotent: YES — leitura pura.
+     * Side Effects: NONE
+     * Tenant-aware: YES — filtra pela assessoria do plano
+     */
+    @Query("""
+       select tp.id from TreinoPlanejado tp
+       join tp.planoSemanal ps
+       where tp.id in :ids
+         and tp.atleta.id = :atletaId
+         and ps.assessoria.id = :tenantId
+         and """ + PlanoSemanalRepository.VISIVEL_AO_ATLETA + """
+         and """ + TREINO_VISIVEL_AO_ATLETA + """
+       """)
+    List<UUID> findIdsVisiveisAoAtleta(@Param("atletaId") UUID atletaId,
+                                       @Param("tenantId") UUID tenantId,
+                                       @Param("ids") Collection<UUID> ids);
+
+    /**
+     * Dias da janela com planejado do atleta visível nos dois níveis, devido (tipo diferente de
+     * {@code DESCANSO}) e sem nenhum realizado vinculado, cancelado inclusive (D6 (b), D7 passo 4, Q12).
+     *
+     * Idempotent: YES — leitura pura.
+     * Side Effects: NONE
+     * Tenant-aware: YES — filtra pela assessoria do plano
+     */
+    @Query("""
+       select distinct tp.dataTreino from TreinoPlanejado tp
+       join tp.planoSemanal ps
+       where tp.atleta.id = :atletaId
+         and ps.assessoria.id = :tenantId
+         and tp.dataTreino between :dataInicio and :dataFim
+         and tp.tipoTreino <> br.com.menthoros.backend.enums.TipoTreino.DESCANSO
+         and not exists (select 1 from TreinoRealizado tr where tr.treinoPlanejado = tp)
+         and """ + PlanoSemanalRepository.VISIVEL_AO_ATLETA + """
+         and """ + TREINO_VISIVEL_AO_ATLETA + """
+       """)
+    List<LocalDate> findDiasComPlanejadoLivreVisivel(@Param("atletaId") UUID atletaId,
+                                                     @Param("tenantId") UUID tenantId,
+                                                     @Param("dataInicio") LocalDate dataInicio,
+                                                     @Param("dataFim") LocalDate dataFim);
     List<TreinoPlanejado> findByAtletaId(UUID atletaId);
 
     @Query("SELECT COUNT(tp) FROM TreinoPlanejado tp WHERE tp.planoSemanal.id = :planoId AND tp.tenantId = :tenantId")
