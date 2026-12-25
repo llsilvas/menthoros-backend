@@ -8,6 +8,7 @@ import br.com.menthoros.backend.entity.Assessoria;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.enums.AtletaStatus;
 import br.com.menthoros.backend.enums.NivelExperiencia;
+import br.com.menthoros.backend.exception.DomainConflictCodeException;
 import br.com.menthoros.backend.exception.DomainNotFoundException;
 import br.com.menthoros.backend.exception.DomainRuleViolationException;
 import br.com.menthoros.backend.exception.ResourceNotFoundException;
@@ -319,6 +320,7 @@ public class AtletaServiceImpl implements AtletaService {
      * @param atletaId UUID do atleta a ser convidado
      * @throws DomainNotFoundException se o atleta não pertencer ao tenant atual
      * @throws DomainRuleViolationException se o atleta não possuir email
+     * @throws DomainConflictCodeException (code {@code ATLETA_JA_VINCULADO}) se o atleta já tiver usuário vinculado
      */
     @Override
     public void gerarConvite(UUID atletaId) {
