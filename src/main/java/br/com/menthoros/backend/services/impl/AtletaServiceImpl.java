@@ -112,6 +112,10 @@ public class AtletaServiceImpl implements AtletaService {
     /**
      * Atualiza um atleta existente do tenant da requisição atual.
      *
+     * <p>Exceção à convenção de PUT como substituição: campo ausente preserva o valor atual, para que um
+     * formulário desatualizado não apague dado nem libere lesão. O dia longo que ficar fora dos dias
+     * enviados é limpo.</p>
+     *
      * Idempotent: YES — Atualizar com os mesmos dados produz o mesmo resultado (com
      *   {@code temLesao = false} a descrição do payload é ignorada, então repetir a liberação não
      *   acrescenta linha nova).
@@ -134,13 +138,9 @@ public class AtletaServiceImpl implements AtletaService {
             @CacheEvict(value = "metadados-atleta", key = "#id + '_' + " + TENANT_KEY, condition = HAS_TENANT)
     })
     public AtletaOutputDto updateAtleta(UUID id, AtletaInputDto atletaInputDto) {
-        // null contaria como "sem lesão" e liberaria a lesão ativa sem ninguém pedir
-        if (atletaInputDto.temLesao() == null) {
-            throw new IllegalArgumentException("temLesao é obrigatório");
-        }
         UUID tenantId = TenantContext.getRequiredTenantId();
 
-        // o payload traz temLesao inteiro: toda edição lê com trava, senão sobrescreve um reporte commitado no meio (D7)
+        // toda edição lê com trava, senão o save sobrescreve um reporte commitado no meio (D7)
         Atleta atleta = atletaRepository.findByIdAndTenantIdForUpdate(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Atleta não encontrado: " + id));
 
@@ -151,7 +151,14 @@ public class AtletaServiceImpl implements AtletaService {
         }
 
         atletaMapper.updateEntity(atletaInputDto, atleta);
-        InjuryClearanceRule.apply(atleta, tinhaLesao, descricaoAnterior, LocalDate.now(clock));
+        if (atletaInputDto.diasDisponiveis() != null && atleta.getDiaPreferidoLongo() != null
+                && !atleta.getDiasDisponiveis().contains(atleta.getDiaPreferidoLongo())) {
+            atleta.setDiaPreferidoLongo(null);
+        }
+        // sem campos de lesão no payload a regra não roda: ela limparia a descrição de quem não tem lesão ativa
+        if (atletaInputDto.temLesao() != null || atletaInputDto.descricaoLesao() != null) {
+            InjuryClearanceRule.apply(atleta, tinhaLesao, descricaoAnterior, LocalDate.now(clock));
+        }
         if (tinhaLesao && !Boolean.TRUE.equals(atleta.getTemLesao())) {
             log.info("Lesão liberada: atletaId={}, data={}", atleta.getId(), atleta.getDataUltimaLesao());
         }
