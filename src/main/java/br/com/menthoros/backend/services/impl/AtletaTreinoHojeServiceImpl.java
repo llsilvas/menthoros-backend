@@ -1,11 +1,13 @@
 package br.com.menthoros.backend.services.impl;
 
 import br.com.menthoros.backend.dto.input.ExecucaoParcialInputDto;
+import br.com.menthoros.backend.dto.input.PartialProposalConfirmInputDto;
+import br.com.menthoros.backend.dto.output.PartialProposalDto;
+import br.com.menthoros.backend.services.helper.PartialProposalResolver;
 import br.com.menthoros.backend.dto.output.TreinoHojeDto;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.TreinoPlanejado;
 import br.com.menthoros.backend.entity.TreinoRealizado;
-import br.com.menthoros.backend.enums.ReconciliationStatus;
 import br.com.menthoros.backend.enums.MotivoPulo;
 import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
 import br.com.menthoros.backend.exception.DomainConflictException;
@@ -35,9 +37,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -49,8 +53,6 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
-
-    private static final String ATOR_SISTEMA = "SYSTEM";
 
     private final AtletaRepository atletaRepository;
     private final TreinoPlanejadoRepository treinoPlanejadoRepository;
@@ -64,6 +66,7 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
     private final MatchingScoreCalculator matchingScoreCalculator;
     private final ActivityTypeCompatibilityMatrix activityTypeCompatibilityMatrix;
     private final AuthenticatedPrincipalResolver principalResolver;
+    private final PartialProposalResolver partialProposalResolver;
 
     /**
      * Idempotent: YES — leitura. Side Effects: NONE. Tenant-aware: YES.
@@ -155,8 +158,7 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
         List<TreinoRealizado> elegiveis = treinoRealizadoRepository
                 .findAvulsosDoDia(atleta.getId(), TenantContext.getRequiredTenantId(), hoje).stream()
                 .filter(r -> activityTypeCompatibilityMatrix.isCompatible(r.getTipoTreino(), tp.getTipoTreino()))
-                .filter(r -> !(r.getReconciliationStatus() == ReconciliationStatus.NAO_PLANEJADO
-                        && !ATOR_SISTEMA.equals(r.getReconciledBy())))
+                .filter(r -> !r.isHumanMarkedUnplanned())
                 .toList();
         if (elegiveis.size() <= 1) {
             return elegiveis.stream().findFirst();
@@ -208,6 +210,84 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
         TreinoPlanejado salvo = treinoPlanejadoRepository.save(tp);
         log.info("Parcial declarado: planejadoId={}, atletaId={}, fracao={}", salvo.getId(), atletaId, fracao);
         return toDto(salvo, atleta, hoje);
+    }
+
+    /**
+     * Idempotent: YES — repetir a confirmação do mesmo planejado e fração não regrava. Side Effects:
+     * UPDATE em tb_treino_planejado; não cria nem vincula realizado. Tenant-aware: YES.
+     */
+    @Override
+    @Transactional
+    public TreinoHojeDto confirmPartialProposal(UUID atletaId, PartialProposalConfirmInputDto input) {
+        Atleta atleta = validarAtletaNoTenant(atletaId);
+        LocalDate hoje = hojeResolver.hojeDe(atleta);
+        TreinoPlanejado tp = travarPlanejadoDeHoje(atletaId, hoje);
+
+        if (tp.getStatusTreino() == TreinoExecucaoStatus.PARCIAL && tp.getPartialConfirmedAt() != null
+                && tp.getId().equals(input.plannedWorkoutId()) && tp.getFracaoExecucao() != null
+                && tp.getFracaoExecucao().compareTo(input.fraction()) == 0) {
+            return toDto(tp, atleta, hoje);
+        }
+        PartialProposalDto proposal = partialProposalResolver
+                .resolve(atleta, tp, hoje, TenantContext.getRequiredTenantId())
+                .orElseThrow(() -> new DomainRuleViolationException("A proposta não vale mais"));
+        exigirMesmoPlanejado(tp, input.plannedWorkoutId());
+        if (!proposal.activityId().equals(input.activityId())
+                || proposal.fraction().compareTo(input.fraction()) != 0) {
+            throw new DomainConflictException("A proposta mudou; recarregue e tente de novo");
+        }
+
+        tp.setStatusTreino(TreinoExecucaoStatus.PARCIAL);
+        tp.setFracaoExecucao(proposal.fraction());
+        tp.setPartialConfirmedAt(Instant.now());
+        tp.setPartialProposalShownAt(Objects.requireNonNullElse(tp.getPartialProposalShownAt(), Instant.now()));
+        TreinoPlanejado salvo = treinoPlanejadoRepository.save(tp);
+        log.info("Parcial confirmado pela importação: planejadoId={}, atletaId={}, fracao={}",
+                salvo.getId(), atletaId, proposal.fraction());
+        return toDto(salvo, atleta, hoje);
+    }
+
+    /** Idempotent: YES. Side Effects: UPDATE em tb_treino_planejado. Tenant-aware: YES. */
+    @Override
+    @Transactional
+    public TreinoHojeDto dismissPartialProposal(UUID atletaId, UUID plannedWorkoutId) {
+        Atleta atleta = validarAtletaNoTenant(atletaId);
+        LocalDate hoje = hojeResolver.hojeDe(atleta);
+        TreinoPlanejado tp = travarPlanejadoDeHoje(atletaId, hoje);
+        exigirMesmoPlanejado(tp, plannedWorkoutId);
+        if (tp.getStatusTreino() != TreinoExecucaoStatus.PENDENTE) {
+            throw new DomainRuleViolationException("O treino de hoje já foi registrado");
+        }
+        if (tp.getPartialProposalDismissedAt() == null) {
+            tp.setPartialProposalDismissedAt(Instant.now());
+            // Recusar pode chegar antes do "shown": quem recusou viu a proposta.
+            tp.setPartialProposalShownAt(Objects.requireNonNullElse(tp.getPartialProposalShownAt(), Instant.now()));
+            tp = treinoPlanejadoRepository.save(tp);
+        }
+        return toDto(tp, atleta, hoje);
+    }
+
+    /** Idempotent: YES — só a primeira exibição é gravada (métrica). Tenant-aware: YES. */
+    @Override
+    @Transactional
+    public TreinoHojeDto markPartialProposalShown(UUID atletaId, UUID plannedWorkoutId) {
+        Atleta atleta = validarAtletaNoTenant(atletaId);
+        LocalDate hoje = hojeResolver.hojeDe(atleta);
+        TreinoPlanejado tp = travarPlanejadoDeHoje(atletaId, hoje);
+        exigirMesmoPlanejado(tp, plannedWorkoutId);
+        // Só conta exibição de proposta que existe: a métrica é confirmadas ÷ exibidas.
+        if (tp.getPartialProposalShownAt() == null && partialProposalResolver
+                .resolve(atleta, tp, hoje, TenantContext.getRequiredTenantId()).isPresent()) {
+            tp.setPartialProposalShownAt(Instant.now());
+            tp = treinoPlanejadoRepository.save(tp);
+        }
+        return toDto(tp, atleta, hoje);
+    }
+
+    private static void exigirMesmoPlanejado(TreinoPlanejado tp, UUID plannedWorkoutId) {
+        if (!tp.getId().equals(plannedWorkoutId)) {
+            throw new DomainConflictException("O treino de hoje mudou; recarregue e tente de novo");
+        }
     }
 
     private static void rejeitarSeEncerrado(TreinoPlanejado tp) {
@@ -288,7 +368,8 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
                 tp.getPuladoEm(),
                 etapas,
                 tp.getFracaoExecucao(),
-                tp.getTreinoRealizado() != null ? tp.getTreinoRealizado().getId() : null);
+                tp.getTreinoRealizado() != null ? tp.getTreinoRealizado().getId() : null,
+                partialProposalResolver.resolve(atleta, tp, hoje, TenantContext.getRequiredTenantId()).orElse(null));
     }
 
     private Atleta validarAtletaNoTenant(UUID atletaId) {

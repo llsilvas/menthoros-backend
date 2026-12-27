@@ -316,5 +316,10 @@ public class TreinoRealizado extends TreinoBase{
         this.setAtualizadoEm(LocalDateTime.now());
     }
 
-}
 
+    /** Humano marcou a atividade como fora do plano: nem o "Concluí" nem a proposta de parcial a usam. */
+    public boolean isHumanMarkedUnplanned() {
+        return reconciliationStatus == br.com.menthoros.backend.enums.ReconciliationStatus.NAO_PLANEJADO
+                && !"SYSTEM".equals(reconciledBy);
+    }
+}

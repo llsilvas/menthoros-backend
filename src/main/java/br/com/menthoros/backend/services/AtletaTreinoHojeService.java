@@ -1,6 +1,7 @@
 package br.com.menthoros.backend.services;
 
 import br.com.menthoros.backend.dto.input.ExecucaoParcialInputDto;
+import br.com.menthoros.backend.dto.input.PartialProposalConfirmInputDto;
 import br.com.menthoros.backend.dto.output.TreinoHojeDto;
 import br.com.menthoros.backend.enums.MotivoPulo;
 
@@ -48,4 +49,10 @@ public interface AtletaTreinoHojeService {
      * @throws br.com.menthoros.backend.exception.DomainRuleViolationException sem treino hoje, estado que não aceita parcial, ou fração fora de (0, 1)
      */
     TreinoHojeDto declararParcialHoje(UUID atletaId, @Nullable ExecucaoParcialInputDto input);
+
+    TreinoHojeDto confirmPartialProposal(UUID atletaId, PartialProposalConfirmInputDto input);
+
+    TreinoHojeDto dismissPartialProposal(UUID atletaId, UUID plannedWorkoutId);
+
+    TreinoHojeDto markPartialProposalShown(UUID atletaId, UUID plannedWorkoutId);
 }
