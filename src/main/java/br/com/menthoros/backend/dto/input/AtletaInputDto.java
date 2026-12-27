@@ -33,7 +33,7 @@ public record AtletaInputDto(
 
         @Schema(description = "Objetivo do atleta com o treinamento", example = "Completar maratona em menos de 4 horas", requiredMode = Schema.RequiredMode.REQUIRED)
         @NotBlank(message = "Objetivo é obrigatório", groups = OnCreate.class)
-        @Pattern(regexp = "(?s).*\\S.*", message = "Objetivo não pode ficar em branco")
+        @Pattern(regexp = "(?s).*\\S.*", message = "Objetivo é obrigatório")
         @Size(max = 500, message = "Objetivo deve ter no máximo 500 caracteres")
         String objetivo,
 

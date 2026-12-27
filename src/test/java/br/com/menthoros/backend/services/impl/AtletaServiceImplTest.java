@@ -281,6 +281,21 @@ class AtletaServiceImplTest {
         }
 
         @Test
+        @DisplayName("só a descrição em atleta lesionado atualiza o texto sem liberar a lesão")
+        void soDescricaoEmAtletaLesionado() {
+            stubAtleta();
+            comLesao(true, "joelho", null, null);
+
+            service.updateAtleta(atletaId, new AtletaInputDto("João Silva", null, null, null, null, null, null, null,
+                    null, "joelho e tornozelo", null, null));
+
+            assertThat(atletaEntity.getDescricaoLesao()).isEqualTo("joelho e tornozelo");
+            assertThat(atletaEntity.getTemLesao()).isTrue();
+            assertThat(atletaEntity.getHistoricoLesoes()).isNull();
+            verifyNoInteractions(injuryClearanceService);
+        }
+
+        @Test
         @DisplayName("mudar os dias limpa o dia longo que ficou fora deles")
         void limpaDiaLongoForaDosDias() {
             stubAtleta();
