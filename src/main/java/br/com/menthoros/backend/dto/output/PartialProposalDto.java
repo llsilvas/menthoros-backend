@@ -14,7 +14,7 @@ public record PartialProposalDto(
         @Schema(description = "Duração feita ÷ prescrita, entre 0,150 e 0,850", example = "0.611")
         BigDecimal fraction,
 
-        @Schema(description = "Duração da atividade em minutos inteiros", example = "33")
+        @Schema(description = "Duração da atividade em minutos, arredondada", example = "34")
         int doneDurationMin,
 
         @Schema(description = "Distância da atividade em km; nula sem distância", example = "5.06")

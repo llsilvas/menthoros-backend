@@ -79,7 +79,7 @@ class PartialProposalResolverTest {
 
         assertThat(proposal.fraction()).isEqualByComparingTo("0.611");
         assertThat(proposal.activityId()).isEqualTo(activity.getId());
-        assertThat(proposal.doneDurationMin()).isEqualTo(33);
+        assertThat(proposal.doneDurationMin()).isEqualTo(34);
         assertThat(planned.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.PENDENTE);
         assertThat(activity.getReconciliationStatus()).isNull();
     }

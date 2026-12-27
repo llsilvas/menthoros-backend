@@ -64,7 +64,7 @@ public class PartialProposalResolver {
             return Optional.empty();
         }
         return Optional.of(new PartialProposalDto(activity.getId(), fraction,
-                (int) activity.getDuracaoMin().toMinutes(), activity.getDistanciaKm()));
+                (int) Math.round(activity.getDuracaoMin().toSeconds() / 60.0), activity.getDistanciaKm()));
     }
 
     private static boolean isProposable(TreinoRealizado activity) {
