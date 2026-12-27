@@ -136,6 +136,16 @@ public interface TreinoRealizadoRepository extends PagingAndSortingRepository<Tr
             @Param("atletaId") UUID atletaId, @Param("tenantId") UUID tenantId, @Param("data") LocalDate data);
 
     /**
+     * Todos os realizados do atleta na data que contam na carga, vinculados ou não: a proposta de parcial
+     * só existe quando há um (add-imported-activity-partial-proposal, D1). Tenant-aware: YES.
+     */
+    @Query("SELECT t FROM TreinoRealizado t WHERE t.atleta.id = :atletaId AND t.tenantId = :tenantId "
+            + "AND t.dataTreino = :data "
+            + "AND (t.statusSincronizacao IS NULL OR t.statusSincronizacao <> br.com.menthoros.backend.enums.StatusSincronizacao.CANCELADO)")
+    List<TreinoRealizado> findDoDiaNaoCancelados(
+            @Param("atletaId") UUID atletaId, @Param("tenantId") UUID tenantId, @Param("data") LocalDate data);
+
+    /**
      * Só trava a linha do realizado ({@code FOR NO KEY UPDATE}), sem carregar nada, para o "Concluí"
      * reconferir o vínculo do avulso escolhido depois de {@code EntityManager.refresh}
      * (fix-athlete-partial-execution, D22 sob o lock do D18; mesmo padrão de
