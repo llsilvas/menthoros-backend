@@ -873,6 +873,8 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
             mockMvc.perform(get(HOJE).with(jwtAtleta()))
                     .andExpect(jsonPath("$.partialProposal").doesNotExist());
 
+            assertThat(treinoPlanejadoRepository.findById(treinoId).orElseThrow().getPartialProposalShownAt())
+                    .isNotNull();
             fitWorkoutReconciler.reconcile(atividadeId, tenantId);
             assertPendente(treinoId);
         }

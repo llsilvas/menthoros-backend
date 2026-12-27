@@ -260,6 +260,8 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
         }
         if (tp.getPartialProposalDismissedAt() == null) {
             tp.setPartialProposalDismissedAt(Instant.now());
+            // Recusar pode chegar antes do "shown": quem recusou viu a proposta.
+            tp.setPartialProposalShownAt(Objects.requireNonNullElse(tp.getPartialProposalShownAt(), Instant.now()));
             tp = treinoPlanejadoRepository.save(tp);
         }
         return toDto(tp, atleta, hoje);
