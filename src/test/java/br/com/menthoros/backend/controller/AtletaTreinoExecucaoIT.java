@@ -785,6 +785,7 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
             assertThat(tp.getPartialConfirmedAt()).isNotNull();
             assertThat(realizadosDeHoje()).hasSize(1);
 
+            UUID vizinhoId = salvarVizinho(treinoId, 40, "4.800");
             UUID copiaId = salvarImportada(FonteDados.STRAVA, 40);
             fitWorkoutReconciler.reconcile(copiaId, tenantId);
             fitWorkoutReconciler.reconcile(atividadeId, tenantId);
@@ -792,6 +793,71 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
             assertThat(realizadosDeHoje()).allSatisfy(r -> assertThat(r.getTreinoPlanejadoId()).isNull());
             assertThat(treinoPlanejadoRepository.findById(treinoId).orElseThrow().getStatusTreino())
                     .isEqualTo(TreinoExecucaoStatus.PARCIAL);
+            assertThat(treinoPlanejadoRepository.findById(vizinhoId).orElseThrow().getStatusTreino())
+                    .isEqualTo(TreinoExecucaoStatus.PENDENTE);
+        }
+
+        @Test
+        @DisplayName("isolamento: id de planejado que não é do atleta → 409 sem escrita; A4: fechamento não grava PARCIAL")
+        void isolamentoEFechamento() throws Exception {
+            UUID treinoId = salvarTreinoHoje(PlanoReviewStatus.APROVADO, null, false);
+            UUID atividadeId = salvarImportada(FonteDados.GARMIN, 24);
+            String alheio = "{\"plannedWorkoutId\":\"%s\"}".formatted(UUID.randomUUID());
+
+            acao("dismiss", alheio).andExpect(status().isConflict());
+            acao("shown", alheio).andExpect(status().isConflict());
+
+            TransactionTemplate tx = new TransactionTemplate(txManager);
+            comTenant(() -> tx.execute(s -> {
+                TreinoPlanejado tp = treinoPlanejadoRepository.findById(treinoId).orElseThrow();
+                treinoService.marcarTreinosPerdidos(tp.getPlanoSemanal(), List.of(tp));
+                return null;
+            }));
+
+            TreinoPlanejado tp = treinoPlanejadoRepository.findById(treinoId).orElseThrow();
+            assertThat(tp.getStatusTreino()).isNotEqualTo(TreinoExecucaoStatus.PARCIAL);
+            assertThat(tp.getPartialProposalShownAt()).isNull();
+            assertThat(tp.getPartialProposalDismissedAt()).isNull();
+            assertThat(treinoRealizadoRepository.findById(atividadeId)).isPresent();
+        }
+
+        @Test
+        @DisplayName("D6: empate que segurava o vínculo continua sem vínculo depois de confirmar")
+        void empateNaoViraVinculoDoVizinho() throws Exception {
+            UUID treinoId = salvarTreinoHoje(PlanoReviewStatus.APROVADO, null, false);
+            // Hoje 40 min/8 km dá 0,84 e o vizinho 30 min/6,4 km dá 0,90: empate, o motor não vincula.
+            UUID vizinhoId = salvarVizinho(treinoId, 30, "6.400");
+            UUID atividadeId = salvarImportada(FonteDados.GARMIN, 33);
+            TreinoRealizado atividade = treinoRealizadoRepository.findById(atividadeId).orElseThrow();
+            atividade.setDistanciaKm(new BigDecimal("7.000"));
+            treinoRealizadoRepository.save(atividade);
+
+            acao("confirm", "{\"plannedWorkoutId\":\"%s\",\"activityId\":\"%s\",\"fraction\":0.825}"
+                    .formatted(treinoId, atividadeId)).andExpect(status().isOk());
+            fitWorkoutReconciler.reconcile(atividadeId, tenantId);
+
+            assertThat(treinoPlanejadoRepository.findById(vizinhoId).orElseThrow().getStatusTreino())
+                    .isEqualTo(TreinoExecucaoStatus.PENDENTE);
+            assertThat(realizadosDeHoje()).allSatisfy(r -> assertThat(r.getTreinoPlanejadoId()).isNull());
+        }
+
+        private UUID salvarVizinho(UUID treinoDeHojeId, int minutos, String km) {
+            TransactionTemplate tx = new TransactionTemplate(txManager);
+            return comTenant(() -> tx.execute(s -> {
+                TreinoPlanejado base = treinoPlanejadoRepository.findById(treinoDeHojeId).orElseThrow();
+                TreinoPlanejado vizinho = new TreinoPlanejado();
+                vizinho.setPlanoSemanal(base.getPlanoSemanal());
+                vizinho.setAtleta(base.getAtleta());
+                vizinho.setTenantId(tenantId);
+                vizinho.setDiaSemana(DiaSemana.TERCA);
+                vizinho.setDataTreino(hoje.plusDays(1));
+                vizinho.setTipoTreino(TipoTreino.CONTINUO);
+                vizinho.setDescricao("vizinho");
+                vizinho.setDuracaoMin(Duration.ofMinutes(minutos));
+                vizinho.setDistanciaKm(new BigDecimal(km));
+                vizinho.setStatusTreino(TreinoExecucaoStatus.PENDENTE);
+                return treinoPlanejadoRepository.save(vizinho).getId();
+            }));
         }
 
         @Test

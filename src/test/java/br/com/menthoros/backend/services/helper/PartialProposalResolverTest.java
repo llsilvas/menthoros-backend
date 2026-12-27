@@ -37,6 +37,8 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /** Motor, calculadora e seletor reais: a regra é "o motor não vincularia", não um limiar copiado. */
@@ -155,6 +157,18 @@ class PartialProposalResolverTest {
         assertThat(resolve(dismissed)).isEmpty();
         assertThat(resolve(skipped)).isEmpty();
         assertThat(resolve(noDuration)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("1.2: avaliar o vínculo não grava nada")
+    void evaluationDoesNotPersist() {
+        TreinoPlanejado planned = planned(TODAY, 55, "8.0");
+        stub(List.of(planned), activity(Duration.ofMinutes(33), "5.0"));
+
+        assertThat(resolve(planned)).isPresent();
+
+        verify(treinoRealizadoRepository, never()).save(any());
+        verify(treinoPlanejadoRepository, never()).save(any());
     }
 
     private Optional<PartialProposalDto> resolve(TreinoPlanejado planned) {

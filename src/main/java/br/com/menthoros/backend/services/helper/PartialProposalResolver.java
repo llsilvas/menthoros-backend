@@ -70,9 +70,7 @@ public class PartialProposalResolver {
     private static boolean isProposable(TreinoRealizado activity) {
         boolean imported = activity.getFonteDados() != null && activity.getFonteDados() != FonteDados.MANUAL
                 && activity.getFonteDados() != FonteDados.IA_GERADO;
-        boolean humanMarkedUnplanned = activity.getReconciliationStatus() == ReconciliationStatus.NAO_PLANEJADO
-                && !"SYSTEM".equals(activity.getReconciledBy());
-        return imported && activity.getTreinoPlanejado() == null && !humanMarkedUnplanned
+        return imported && activity.getTreinoPlanejado() == null && !activity.isHumanMarkedUnplanned()
                 && activity.getDuracaoMin() != null;
     }
 }

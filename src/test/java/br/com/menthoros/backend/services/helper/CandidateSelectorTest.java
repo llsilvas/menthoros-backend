@@ -122,6 +122,24 @@ class CandidateSelectorTest {
         }
 
         @Test
+        @DisplayName("D6: confirmado de tipo incompatível no mesmo dia não bloqueia o vizinho")
+        void confirmadoIncompativelNaoBloqueia() {
+            TreinoRealizado activity = activity(LocalDate.of(2026, 7, 16));
+            activity.setTipoTreino(TipoTreino.FACIL);
+            TreinoPlanejado confirmado = planejado(TipoTreino.LONGO);
+            confirmado.setDataTreino(LocalDate.of(2026, 7, 16));
+            confirmado.setPartialConfirmedAt(java.time.Instant.now());
+            TreinoPlanejado vizinho = planejado(TipoTreino.FACIL);
+            vizinho.setDataTreino(LocalDate.of(2026, 7, 17));
+            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(any(), any(), any()))
+                    .thenReturn(List.of(confirmado, vizinho));
+            when(activityTypeCompatibilityMatrix.isCompatible(TipoTreino.FACIL, TipoTreino.LONGO)).thenReturn(false);
+            when(activityTypeCompatibilityMatrix.isCompatible(TipoTreino.FACIL, TipoTreino.FACIL)).thenReturn(true);
+
+            assertThat(selector.buscarCandidatos(activity, tenantId)).containsExactly(vizinho);
+        }
+
+        @Test
         @DisplayName("sem candidatos na janela retorna lista vazia, sem chamar o matcher de compatibilidade")
         void semCandidatosRetornaListaVazia() {
             TreinoRealizado activity = activity(LocalDate.of(2026, 7, 16));

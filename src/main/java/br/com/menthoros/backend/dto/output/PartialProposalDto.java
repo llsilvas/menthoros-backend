@@ -1,10 +1,12 @@
 package br.com.menthoros.backend.dto.output;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.math.BigDecimal;
 import java.util.UUID;
 
+@JsonInclude(JsonInclude.Include.NON_NULL)
 @Schema(description = "Proposta de execução parcial a partir de uma atividade importada de hoje")
 public record PartialProposalDto(
 

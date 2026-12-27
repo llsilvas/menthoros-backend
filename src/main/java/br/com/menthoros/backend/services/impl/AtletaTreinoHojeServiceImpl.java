@@ -8,7 +8,6 @@ import br.com.menthoros.backend.dto.output.TreinoHojeDto;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.TreinoPlanejado;
 import br.com.menthoros.backend.entity.TreinoRealizado;
-import br.com.menthoros.backend.enums.ReconciliationStatus;
 import br.com.menthoros.backend.enums.MotivoPulo;
 import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
 import br.com.menthoros.backend.exception.DomainConflictException;
@@ -54,8 +53,6 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
-
-    private static final String ATOR_SISTEMA = "SYSTEM";
 
     private final AtletaRepository atletaRepository;
     private final TreinoPlanejadoRepository treinoPlanejadoRepository;
@@ -161,8 +158,7 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
         List<TreinoRealizado> elegiveis = treinoRealizadoRepository
                 .findAvulsosDoDia(atleta.getId(), TenantContext.getRequiredTenantId(), hoje).stream()
                 .filter(r -> activityTypeCompatibilityMatrix.isCompatible(r.getTipoTreino(), tp.getTipoTreino()))
-                .filter(r -> !(r.getReconciliationStatus() == ReconciliationStatus.NAO_PLANEJADO
-                        && !ATOR_SISTEMA.equals(r.getReconciledBy())))
+                .filter(r -> !r.isHumanMarkedUnplanned())
                 .toList();
         if (elegiveis.size() <= 1) {
             return elegiveis.stream().findFirst();
@@ -277,7 +273,9 @@ public class AtletaTreinoHojeServiceImpl implements AtletaTreinoHojeService {
         LocalDate hoje = hojeResolver.hojeDe(atleta);
         TreinoPlanejado tp = travarPlanejadoDeHoje(atletaId, hoje);
         exigirMesmoPlanejado(tp, plannedWorkoutId);
-        if (tp.getPartialProposalShownAt() == null) {
+        // Só conta exibição de proposta que existe: a métrica é confirmadas ÷ exibidas.
+        if (tp.getPartialProposalShownAt() == null && partialProposalResolver
+                .resolve(atleta, tp, hoje, TenantContext.getRequiredTenantId()).isPresent()) {
             tp.setPartialProposalShownAt(Instant.now());
             tp = treinoPlanejadoRepository.save(tp);
         }
