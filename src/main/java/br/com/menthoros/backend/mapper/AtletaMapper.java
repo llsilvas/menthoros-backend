@@ -21,6 +21,6 @@ public interface AtletaMapper {
     @Mapping(target = "nextDueDate", ignore = true)
     AtletaOutputDto toOutputDto(Atleta atleta);
 
-    @BeanMapping(ignoreByDefault = false)
+    @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     void updateEntity(AtletaInputDto atletaInputDto, @MappingTarget Atleta atleta);
 }

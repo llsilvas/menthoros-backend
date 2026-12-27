@@ -10,7 +10,8 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Set;
 
-@Schema(description = "Dados de entrada para cadastro ou atualização de atleta")
+@Schema(description = "Dados de entrada para cadastro ou atualização de atleta. Na atualização, campo ausente preserva o "
+        + "valor atual; objetivo, nível, dias e temLesao são obrigatórios só no cadastro")
 public record AtletaInputDto(
         @Schema(description = "Nome completo do atleta", example = "João Silva", requiredMode = Schema.RequiredMode.REQUIRED)
         @NotBlank(message = "Nome é obrigatório")
@@ -31,24 +32,26 @@ public record AtletaInputDto(
         BigDecimal alturaCm,
 
         @Schema(description = "Objetivo do atleta com o treinamento", example = "Completar maratona em menos de 4 horas", requiredMode = Schema.RequiredMode.REQUIRED)
-        @NotBlank(message = "Objetivo é obrigatório")
+        @NotBlank(message = "Objetivo é obrigatório", groups = OnCreate.class)
+        @Pattern(regexp = "(?s).*\\S.*", message = "Objetivo não pode ficar em branco")
         @Size(max = 500, message = "Objetivo deve ter no máximo 500 caracteres")
         String objetivo,
 
         @Schema(description = "Nível de experiência do atleta em corrida", example = "INTERMEDIARIO", requiredMode = Schema.RequiredMode.REQUIRED)
-        @NotNull(message = "Nível de experiência é obrigatório")
+        @NotNull(message = "Nível de experiência é obrigatório", groups = OnCreate.class)
         NivelExperiencia nivelExperiencia,
 
         @Schema(description = "Dias da semana disponíveis para treino", example = "[\"SEGUNDA\", \"QUARTA\", \"SEXTA\"]", requiredMode = Schema.RequiredMode.REQUIRED)
-        @NotEmpty(message = "Pelo menos um dia disponível deve ser informado")
+        @NotEmpty(message = "Pelo menos um dia disponível deve ser informado", groups = OnCreate.class)
+        @Size(min = 1, message = "Pelo menos um dia disponível deve ser informado")
         Set<DiaSemana> diasDisponiveis,
 
         @Schema(description = "Dia preferido para treino longo", example = "SABADO")
         DiaSemana diaPreferidoLongo,
 
         @Schema(description = "Indica se o atleta possui alguma lesão", example = "false", requiredMode = Schema.RequiredMode.REQUIRED)
-        // Boolean + @NotNull: com o primitivo, payload sem o campo virava false e liberava a lesão
-        @NotNull(message = "temLesao é obrigatório")
+        // Boolean: com o primitivo, payload sem o campo virava false e liberava a lesão
+        @NotNull(message = "temLesao é obrigatório", groups = OnCreate.class)
         Boolean temLesao,
 
         @Schema(description = "Descrição detalhada da lesão, caso exista", example = "Tendinite no joelho direito")
@@ -63,4 +66,8 @@ public record AtletaInputDto(
         @Schema(description = "Sexo do atleta; opcional", example = "MASCULINO")
         Sexo sexo
 ) {
+
+    /** Obrigatoriedades que valem só no cadastro. */
+    public interface OnCreate {
+    }
 }

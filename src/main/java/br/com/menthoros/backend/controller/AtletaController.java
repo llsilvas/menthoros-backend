@@ -22,6 +22,7 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import jakarta.validation.Valid;
+import jakarta.validation.groups.Default;
 import java.util.List;
 import java.util.UUID;
 
@@ -53,7 +54,7 @@ public class AtletaController {
                 content = @Content(mediaType = "application/json"))
     })
     public ResponseEntity<AtletaOutputDto> cadastraAtleta(
-            @Valid @RequestBody @Parameter(description = "Dados do atleta a ser criado") AtletaInputDto atletaInputDto){
+            @Validated({Default.class, AtletaInputDto.OnCreate.class}) @RequestBody @Parameter(description = "Dados do atleta a ser criado") AtletaInputDto atletaInputDto){
         Atleta atleta = atletaService.createAtleta(atletaInputDto);
         return ResponseEntity.status(HttpStatus.CREATED).body(atletaMapper.toOutputDto(atleta));
     }

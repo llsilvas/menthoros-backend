@@ -249,13 +249,57 @@ class AtletaServiceImplTest {
         }
 
         @Test
-        @DisplayName("temLesao null no payload é rejeitado sem gravar")
-        void temLesaoNullNoPayloadRejeitado() {
-            assertThatThrownBy(() -> service.updateAtleta(atletaId, payload(null, null)))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("temLesao");
+        @DisplayName("PUT só com nome não altera os demais campos nem libera a lesão")
+        void putSoComNomePreserva() {
+            stubAtleta();
+            comLesao(true, "lombalgia", null, null);
+            atletaEntity.setEmail("atleta@teste.com");
+            String objetivo = atletaEntity.getObjetivo();
 
-            verify(atletaRepository, never()).save(any());
+            service.updateAtleta(atletaId, parcial("Novo Nome", null, null));
+
+            assertThat(atletaEntity.getNome()).isEqualTo("Novo Nome");
+            assertThat(atletaEntity.getEmail()).isEqualTo("atleta@teste.com");
+            assertThat(atletaEntity.getObjetivo()).isEqualTo(objetivo);
+            assertThat(atletaEntity.getDiasDisponiveis()).isNotEmpty();
+            assertThat(atletaEntity.getTemLesao()).isTrue();
+            assertThat(atletaEntity.getDescricaoLesao()).isEqualTo("lombalgia");
+            assertThat(atletaEntity.getHistoricoLesoes()).isNull();
+            verifyNoInteractions(injuryClearanceService);
+        }
+
+        @Test
+        @DisplayName("sem campos de lesão no payload, a descrição de atleta sem lesão ativa fica como está")
+        void semCamposDeLesaoNaoMexeNaDescricao() {
+            stubAtleta();
+            comLesao(false, "dor antiga", null, null);
+
+            service.updateAtleta(atletaId, parcial("Novo Nome", null, null));
+
+            assertThat(atletaEntity.getDescricaoLesao()).isEqualTo("dor antiga");
+            assertThat(atletaEntity.getHistoricoLesoes()).isNull();
+        }
+
+        @Test
+        @DisplayName("mudar os dias limpa o dia longo que ficou fora deles")
+        void limpaDiaLongoForaDosDias() {
+            stubAtleta();
+            atletaEntity.setDiaPreferidoLongo(DiaSemana.SABADO);
+
+            service.updateAtleta(atletaId, parcial("Novo Nome", Set.of(DiaSemana.SEGUNDA), null));
+
+            assertThat(atletaEntity.getDiaPreferidoLongo()).isNull();
+        }
+
+        @Test
+        @DisplayName("PUT sem os dias não mexe no dia longo")
+        void semDiasNaoMexeNoDiaLongo() {
+            stubAtleta();
+            atletaEntity.setDiaPreferidoLongo(DiaSemana.DOMINGO);
+
+            service.updateAtleta(atletaId, parcial("Novo Nome", null, null));
+
+            assertThat(atletaEntity.getDiaPreferidoLongo()).isEqualTo(DiaSemana.DOMINGO);
         }
 
         @Test
@@ -419,6 +463,10 @@ class AtletaServiceImplTest {
             assertThat(atletaEntity.getDescricaoLesao()).isNull();
             assertThat(atletaEntity.getDataUltimaLesao()).isEqualTo(HOJE);
             assertThat(atletaEntity.getHistoricoLesoes()).isEqualTo("2026-11-28 — liberada");
+        }
+
+        private AtletaInputDto parcial(String nome, Set<DiaSemana> dias, Boolean temLesao) {
+            return new AtletaInputDto(nome, null, null, null, null, null, dias, null, temLesao, null, null, null);
         }
 
         private void comLesao(Boolean temLesao, String descricao, LocalDate data, String historico) {

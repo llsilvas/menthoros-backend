@@ -87,18 +87,18 @@ class AtletaMapperTest {
         }
 
         @Test
-        @DisplayName("sexo e email nulos no input → ficam nulos (atleta legado sem cadastro)")
-        void aceitaNulos() {
+        @DisplayName("sexo e email nulos no input preservam o valor atual")
+        void nulosPreservam() {
             Atleta atleta = atletaBase().sexo(Sexo.MASCULINO).email("antigo@teste.com").build();
 
             mapper.updateEntity(inputCom(null, null), atleta);
 
-            assertThat(atleta.getSexo()).isNull();
-            assertThat(atleta.getEmail()).isNull();
+            assertThat(atleta.getSexo()).isEqualTo(Sexo.MASCULINO);
+            assertThat(atleta.getEmail()).isEqualTo("antigo@teste.com");
         }
 
         @Test
-        @DisplayName("updateEntity preserva nome e objetivo (PUT é full update dos campos do input)")
+        @DisplayName("updateEntity preserva nome e objetivo (campos presentes no input)")
         void preservaDemaisCampos() {
             Atleta atleta = atletaBase().build();
 
