@@ -82,6 +82,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -100,6 +101,8 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
     private static final String CONCLUIR = "/api/v1/atletas/me/treinos/hoje/concluir";
     private static final String PARCIAL = "/api/v1/atletas/me/treinos/hoje/parcial";
     private static final String PULAR = "/api/v1/atletas/me/treinos/hoje/pular";
+    private static final String PROPOSTA = "/api/v1/atletas/me/treinos/hoje/partial-proposal/";
+    private static final String HOJE = "/api/v1/atletas/me/treinos/hoje";
     private static final String MARCAR_REALIZADO = "/api/v1/treinos/{id}/marcar-realizado";
     private static final String MARCAR_PERDIDO = "/api/v1/treinos/{id}/marcar-perdido";
 
@@ -119,6 +122,7 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
     @Autowired private EventosRegistrados eventos;
     @Autowired private TreinoService treinoService;
     @Autowired private ManualReconciliationService manualReconciliationService;
+    @Autowired private br.com.menthoros.backend.services.helper.FitWorkoutReconciler fitWorkoutReconciler;
     @Autowired private CoachAttentionQueueService coachAttentionQueueService;
 
     private UUID tenantId;
@@ -750,6 +754,110 @@ class AtletaTreinoExecucaoIT extends AbstractIntegrationTest {
     }
 
     // ---- helpers ----
+
+    @Nested
+    @DisplayName("proposta de parcial pela importação")
+    class PropostaDeParcial {
+
+        @Test
+        @DisplayName("A1/A2/A6: ver, exibir, confirmar → PARCIAL sem realizado novo; cópia posterior não vincula")
+        void confirmar() throws Exception {
+            UUID treinoId = salvarTreinoHoje(PlanoReviewStatus.APROVADO, null, false);
+            UUID atividadeId = salvarImportada(FonteDados.GARMIN, 24);
+
+            mockMvc.perform(get(HOJE).with(jwtAtleta()))
+                    .andExpect(jsonPath("$.statusTreino").value("PENDENTE"))
+                    .andExpect(jsonPath("$.partialProposal.activityId").value(atividadeId.toString()))
+                    .andExpect(jsonPath("$.partialProposal.fraction").value(0.6));
+            acao("shown", "{\"plannedWorkoutId\":\"%s\"}".formatted(treinoId)).andExpect(status().isOk());
+
+            String corpo = "{\"plannedWorkoutId\":\"%s\",\"activityId\":\"%s\",\"fraction\":0.6}"
+                    .formatted(treinoId, atividadeId);
+            acao("confirm", corpo)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.statusTreino").value("PARCIAL"))
+                    .andExpect(jsonPath("$.fracaoExecucao").value(0.6))
+                    .andExpect(jsonPath("$.partialProposal").doesNotExist());
+            acao("confirm", corpo).andExpect(status().isOk());
+
+            TreinoPlanejado tp = treinoPlanejadoRepository.findById(treinoId).orElseThrow();
+            assertThat(tp.getPartialProposalShownAt()).isNotNull();
+            assertThat(tp.getPartialConfirmedAt()).isNotNull();
+            assertThat(realizadosDeHoje()).hasSize(1);
+
+            UUID copiaId = salvarImportada(FonteDados.STRAVA, 40);
+            fitWorkoutReconciler.reconcile(copiaId, tenantId);
+            fitWorkoutReconciler.reconcile(atividadeId, tenantId);
+
+            assertThat(realizadosDeHoje()).allSatisfy(r -> assertThat(r.getTreinoPlanejadoId()).isNull());
+            assertThat(treinoPlanejadoRepository.findById(treinoId).orElseThrow().getStatusTreino())
+                    .isEqualTo(TreinoExecucaoStatus.PARCIAL);
+        }
+
+        @Test
+        @DisplayName("A3/A4: recusar mantém PENDENTE, a proposta não volta e a conciliação não grava PARCIAL")
+        void recusar() throws Exception {
+            UUID treinoId = salvarTreinoHoje(PlanoReviewStatus.APROVADO, null, false);
+            UUID atividadeId = salvarImportada(FonteDados.GARMIN, 24);
+
+            acao("dismiss", "{\"plannedWorkoutId\":\"%s\"}".formatted(treinoId))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.statusTreino").value("PENDENTE"))
+                    .andExpect(jsonPath("$.partialProposal").doesNotExist());
+            mockMvc.perform(get(HOJE).with(jwtAtleta()))
+                    .andExpect(jsonPath("$.partialProposal").doesNotExist());
+
+            fitWorkoutReconciler.reconcile(atividadeId, tenantId);
+            assertPendente(treinoId);
+        }
+
+        @Test
+        @DisplayName("A7: fração diferente → 409; segunda atividade no dia → 422; nada vira PARCIAL")
+        void propostaMudou() throws Exception {
+            UUID treinoId = salvarTreinoHoje(PlanoReviewStatus.APROVADO, null, false);
+            UUID atividadeId = salvarImportada(FonteDados.GARMIN, 24);
+            String corpo = "{\"plannedWorkoutId\":\"%s\",\"activityId\":\"%s\",\"fraction\":%s}";
+
+            acao("confirm", corpo.formatted(treinoId, atividadeId, "0.5")).andExpect(status().isConflict());
+            acao("confirm", corpo.formatted(UUID.randomUUID(), atividadeId, "0.6"))
+                    .andExpect(status().isConflict());
+            salvarImportada(FonteDados.STRAVA, 24);
+            acao("confirm", corpo.formatted(treinoId, atividadeId, "0.6"))
+                    .andExpect(status().isUnprocessableEntity());
+
+            assertPendente(treinoId);
+        }
+
+        @Test
+        @DisplayName("papel TECNICO → 403; corpo vazio → 400")
+        void seguranca() throws Exception {
+            mockMvc.perform(post(PROPOSTA + "dismiss").with(jwtComPapel("TECNICO"))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"plannedWorkoutId\":\"%s\"}".formatted(UUID.randomUUID())))
+                    .andExpect(status().isForbidden());
+            acao("confirm", "{}").andExpect(status().isBadRequest());
+        }
+
+        private void assertPendente(UUID treinoId) {
+            TreinoPlanejado tp = treinoPlanejadoRepository.findById(treinoId).orElseThrow();
+            assertThat(tp.getStatusTreino()).isEqualTo(TreinoExecucaoStatus.PENDENTE);
+            assertThat(tp.getPartialConfirmedAt()).isNull();
+            assertThat(realizadosDeHoje()).allSatisfy(r -> assertThat(r.getTreinoPlanejadoId()).isNull());
+        }
+
+        private org.springframework.test.web.servlet.ResultActions acao(String nome, String corpo) throws Exception {
+            return mockMvc.perform(post(PROPOSTA + nome).with(jwtAtleta())
+                    .contentType(MediaType.APPLICATION_JSON).content(corpo));
+        }
+
+        private UUID salvarImportada(FonteDados fonte, int minutos) {
+            TreinoRealizado tr = salvarAvulso(atleta, hoje, null, null, null);
+            tr.setFonteDados(fonte);
+            tr.setDuracaoMin(Duration.ofMinutes(minutos));
+            tr.setDistanciaKm(new BigDecimal("4.800"));
+            return treinoRealizadoRepository.save(tr).getId();
+        }
+    }
 
     private void enviarCincoSinais(UUID realizadoId) throws Exception {
         mockMvc.perform(post("/api/v1/atletas/me/realizados/{id}/feedback", realizadoId).with(jwtAtleta())

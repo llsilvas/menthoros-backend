@@ -56,7 +56,10 @@ public record TreinoHojeDto(
         BigDecimal fracaoExecucao,
 
         @Schema(description = "Id do treino realizado vinculado; omitido sem vínculo")
-        UUID treinoRealizadoId
+        UUID treinoRealizadoId,
+
+        @Schema(description = "Proposta de execução parcial; omitida quando não há")
+        PartialProposalDto partialProposal
 ) {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

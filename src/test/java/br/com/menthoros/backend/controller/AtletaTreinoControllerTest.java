@@ -256,7 +256,7 @@ class AtletaTreinoControllerTest {
                     LocalDate.of(2026, 8, 27), treinoId, "INTERVALADO", "2x(4' forte)", 45, "Z4", 70, "PENDENTE",
                     null, null,
                     List.of(new TreinoHojeDto.EtapaAlvoDto(1, "INTERVALADO", "Tiro", 4, null, null, null,
-                            AlvoPrimario.FC, 145, 151, null, "4:30-4:45")), null, null)));
+                            AlvoPrimario.FC, 145, 151, null, "4:30-4:45")), null, null, null)));
 
             mockMvc.perform(get("/api/v1/atletas/me/treinos/hoje"))
                     .andExpect(status().isOk())
@@ -288,7 +288,7 @@ class AtletaTreinoControllerTest {
             UUID realizadoId = UUID.randomUUID();
             when(treinoHojeService.concluirHoje(atletaId)).thenReturn(new TreinoHojeDto(
                     LocalDate.of(2026, 8, 27), UUID.randomUUID(), "FACIL", null, 40, null, null,
-                    "REALIZADO", null, null, null, null, realizadoId));
+                    "REALIZADO", null, null, null, null, realizadoId, null));
 
             mockMvc.perform(post("/api/v1/atletas/me/treinos/hoje/concluir"))
                     .andExpect(status().isOk())
@@ -320,7 +320,7 @@ class AtletaTreinoControllerTest {
                     new br.com.menthoros.backend.dto.input.ExecucaoParcialInputDto(2, null)))
                     .thenReturn(new TreinoHojeDto(LocalDate.of(2026, 8, 27), UUID.randomUUID(), "INTERVALADO",
                             null, 40, null, null, "PARCIAL", null, null, null,
-                            new java.math.BigDecimal("0.500"), null));
+                            new java.math.BigDecimal("0.500"), null, null));
 
             mockMvc.perform(post("/api/v1/atletas/me/treinos/hoje/parcial")
                             .contentType(MediaType.APPLICATION_JSON)
@@ -336,7 +336,7 @@ class AtletaTreinoControllerTest {
         void semCorpo() throws Exception {
             when(treinoHojeService.declararParcialHoje(atletaId, null)).thenReturn(new TreinoHojeDto(
                     LocalDate.of(2026, 8, 27), UUID.randomUUID(), "FACIL", null, null, null, null,
-                    "PARCIAL", null, null, null, null, null));
+                    "PARCIAL", null, null, null, null, null, null));
 
             mockMvc.perform(post("/api/v1/atletas/me/treinos/hoje/parcial"))
                     .andExpect(status().isOk());
@@ -376,7 +376,7 @@ class AtletaTreinoControllerTest {
 
         private TreinoHojeDto pulado(String motivo) {
             return new TreinoHojeDto(LocalDate.of(2026, 8, 27), UUID.randomUUID(), "FACIL", null, 40, null, null,
-                    "PERDIDO", motivo, java.time.LocalDateTime.of(2026, 8, 27, 7, 0), null, null, null);
+                    "PERDIDO", motivo, java.time.LocalDateTime.of(2026, 8, 27, 7, 0), null, null, null, null);
         }
 
         @Test

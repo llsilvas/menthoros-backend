@@ -27,6 +27,7 @@ import br.com.menthoros.backend.services.TreinoService;
 import br.com.menthoros.backend.services.helper.AtletaHojeResolver;
 import br.com.menthoros.backend.services.helper.EtapaAlvoResolver;
 import br.com.menthoros.backend.services.helper.IntervalsIcuFcAlvoResolver;
+import br.com.menthoros.backend.services.helper.PartialProposalResolver;
 import br.com.menthoros.backend.services.helper.ZonaTreinoService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
@@ -84,6 +85,7 @@ class AtletaTreinoHojeServiceImplTest {
     @Mock private MatchingScoreCalculator matchingScoreCalculator;
     @Mock private ActivityTypeCompatibilityMatrix activityTypeCompatibilityMatrix;
     @Mock private AuthenticatedPrincipalResolver principalResolver;
+    @Mock private PartialProposalResolver partialProposalResolver;
 
     private AtletaTreinoHojeServiceImpl service;
     private SimpleMeterRegistry meterRegistry;
@@ -105,7 +107,7 @@ class AtletaTreinoHojeServiceImplTest {
                 new EtapaAlvoResolver(new IntervalsIcuFcAlvoResolver(new ZonaTreinoService())),
                 meterRegistry, treinoService, entityManager, treinoRealizadoRepository,
                 manualReconciliationService, matchingScoreCalculator, activityTypeCompatibilityMatrix,
-                principalResolver);
+                principalResolver, partialProposalResolver);
     }
 
     @AfterEach
