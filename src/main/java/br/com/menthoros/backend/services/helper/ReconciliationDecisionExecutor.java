@@ -65,6 +65,13 @@ public class ReconciliationDecisionExecutor {
     private final ProvaResultadoSyncer provaResultadoSyncer;
 
     public MatchingDecision executar(TreinoRealizado realizado, List<TreinoPlanejado> candidatos, Atleta atleta) {
+        MatchingDecision decision = avaliar(realizado, candidatos, atleta);
+        persistir(realizado, decision, atleta);
+        return decision;
+    }
+
+    /** A decisão que {@link #executar} gravaria, sem gravar. Idempotent: YES. Side Effects: NONE. */
+    public MatchingDecision avaliar(TreinoRealizado realizado, List<TreinoPlanejado> candidatos, Atleta atleta) {
         List<MatchingCandidate> scoredCandidates = new ArrayList<>();
         int rank = 1;
         for (TreinoPlanejado candidato : candidatos) {
@@ -73,10 +80,7 @@ public class ReconciliationDecisionExecutor {
         }
 
         MatchingDecision decision = matchingDecisionEngine.decide(realizado, scoredCandidates);
-        decision = aplicarGuardaCamposAusentes(realizado, decision);
-
-        persistir(realizado, decision, atleta);
-        return decision;
+        return aplicarGuardaCamposAusentes(realizado, decision);
     }
 
     /**

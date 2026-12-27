@@ -106,6 +106,22 @@ class CandidateSelectorTest {
         }
 
         @Test
+        @DisplayName("D6: dia com parcial confirmado não oferece candidato algum, nem o vizinho")
+        void diaConfirmadoNaoConcilia() {
+            TreinoRealizado activity = activity(LocalDate.of(2026, 7, 16));
+            TreinoPlanejado confirmado = planejado(TipoTreino.FACIL);
+            confirmado.setDataTreino(LocalDate.of(2026, 7, 16));
+            confirmado.setPartialConfirmedAt(java.time.Instant.now());
+            TreinoPlanejado vizinho = planejado(TipoTreino.FACIL);
+            vizinho.setDataTreino(LocalDate.of(2026, 7, 17));
+            when(treinoPlanejadoRepository.findByAtletaIdAndDataBetween(any(), any(), any()))
+                    .thenReturn(List.of(confirmado, vizinho));
+            when(activityTypeCompatibilityMatrix.isCompatible(any(), any())).thenReturn(true);
+
+            assertThat(selector.buscarCandidatos(activity, tenantId)).isEmpty();
+        }
+
+        @Test
         @DisplayName("sem candidatos na janela retorna lista vazia, sem chamar o matcher de compatibilidade")
         void semCandidatosRetornaListaVazia() {
             TreinoRealizado activity = activity(LocalDate.of(2026, 7, 16));
