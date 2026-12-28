@@ -8,6 +8,7 @@ import br.com.menthoros.backend.enums.ModoZonas;
 import br.com.menthoros.backend.enums.NivelExperiencia;
 import br.com.menthoros.backend.enums.Sexo;
 import jakarta.persistence.*;
+import org.hibernate.annotations.BatchSize;
 import lombok.*;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -161,6 +162,8 @@ public class Atleta extends AuditableEntity {
     @Column(name = "atl_time_constant")
     private Integer atlTimeConstant;
 
+    // @BatchSize: a carteira lê os dias de todos os atletas
+    @BatchSize(size = 100)
     @ElementCollection(fetch = FetchType.LAZY)
     @Enumerated(EnumType.STRING)
     @CollectionTable(name = "tb_dias_disponiveis", joinColumns = @JoinColumn(name = "atleta_id"))

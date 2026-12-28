@@ -83,7 +83,7 @@ class PlanoServiceTenantTest {
     @BeforeEach
     void montarServico() {
         var contextLoader = new br.com.menthoros.backend.services.helper.PlanGenerationContextLoader(
-                atletaRepository, planoMetadadosService, treinoRealizadoRepository, treinoMapper,
+                org.mockito.Mockito.mock(br.com.menthoros.backend.services.helper.CadastroAtletaService.class), atletaRepository, planoMetadadosService, treinoRealizadoRepository, treinoMapper,
                 planoSemanalRepository, planoSemanalMapper, progressaoTreinoService, weeklyReviewPromptProvider,
                 onboardingService,
                 new br.com.menthoros.backend.services.helper.SeasonWeekContextResolver(null, null, false));

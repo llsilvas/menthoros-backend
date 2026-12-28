@@ -89,7 +89,7 @@ class OnboardingServiceTest {
     @BeforeEach
     void setUp() {
         service = new OnboardingServiceImpl(
-                atletaRepository, treinoRealizadoRepository, perfilOnboardingAtletaRepository,
+                org.mockito.Mockito.mock(br.com.menthoros.backend.services.helper.CadastroAtletaService.class), atletaRepository, treinoRealizadoRepository, perfilOnboardingAtletaRepository,
                 athleteBaselineStateRepository, athleteBaselineHistoryRepository, provaRepository,
                 activityNormalizer, activityDedupService,
                 baselineCalculator, confidenceScorer, planningPolicyResolver, calibrationService,

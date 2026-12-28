@@ -31,6 +31,9 @@ class CoachOnboardingServiceImplTest {
     @Mock private UsuarioRepository usuarioRepository;
     @Mock private AuthenticatedPrincipalResolver principalResolver;
 
+    @Mock
+    private br.com.menthoros.backend.services.helper.CadastroAtletaService cadastroAtletaService;
+
     @InjectMocks private CoachOnboardingServiceImpl service;
 
     private UUID tenantId;

@@ -29,6 +29,7 @@ import br.com.menthoros.backend.repository.PerfilOnboardingAtletaRepository;
 import br.com.menthoros.backend.repository.PlanoTreinoRepository;
 import br.com.menthoros.backend.repository.ProvaRepository;
 import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
+import br.com.menthoros.backend.services.helper.CadastroAtletaService;
 import br.com.menthoros.backend.services.AtletaProgressService;
 import br.com.menthoros.backend.services.helper.ProvaEnricher;
 import br.com.menthoros.backend.services.onboarding.ActivityDedupService;
@@ -86,6 +87,7 @@ public class OnboardingServiceImpl implements OnboardingService {
     private static final String TENANT_KEY =
             "T(br.com.menthoros.backend.multitenancy.TenantContext).getTenantId()";
 
+    private final CadastroAtletaService cadastroAtletaService;
     private final AtletaRepository atletaRepository;
     private final TreinoRealizadoRepository treinoRealizadoRepository;
     private final PerfilOnboardingAtletaRepository perfilOnboardingAtletaRepository;
@@ -323,6 +325,7 @@ public class OnboardingServiceImpl implements OnboardingService {
 
         perfil.setStatus("COMPLETO");
         PerfilOnboardingAtleta perfilConcluido = perfilOnboardingAtletaRepository.save(perfil);
+        cadastroAtletaService.encerrarSePronto(atleta, false);
 
         // Prova alvo opcional (improve-athlete-onboarding-usability): sem dataProva, conclui sem
         // prova — o atleta cadastra depois em Provas. Com dataProva, a prova tem de vir inteira.

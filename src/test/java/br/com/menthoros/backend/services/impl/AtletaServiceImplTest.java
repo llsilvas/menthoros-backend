@@ -79,6 +79,9 @@ class AtletaServiceImplTest {
     @org.mockito.Spy
     private java.time.Clock clock = java.time.Clock.systemUTC();
 
+    @Mock
+    private br.com.menthoros.backend.services.helper.CadastroAtletaService cadastroAtletaService;
+
     @InjectMocks
     private AtletaServiceImpl atletaService;
 
@@ -250,7 +253,7 @@ class AtletaServiceImplTest {
             atletaEntity.setDiasDisponiveis(new ArrayList<>(atletaEntity.getDiasDisponiveis()));
             mapperReal = spy(new AtletaMapperImpl(mock(ProvaMapper.class)));
             Clock fixo = Clock.fixed(HOJE.atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC);
-            service = new AtletaServiceImpl(atletaRepository, assessoriaRepository, mapperReal,
+            service = new AtletaServiceImpl(org.mockito.Mockito.mock(br.com.menthoros.backend.services.helper.CadastroAtletaService.class), atletaRepository, assessoriaRepository, mapperReal,
                     planoMetadadosRepository, tsbService, null /* athleteInviteService */, llmCallLedger,
                     athleteContractService, fixo, injuryClearanceService);
         }

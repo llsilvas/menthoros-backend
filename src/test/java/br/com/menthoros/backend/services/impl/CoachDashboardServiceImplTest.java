@@ -89,7 +89,7 @@ class CoachDashboardServiceImplTest {
         tenantId = UUID.randomUUID();
         TenantContext.setTenantId(tenantId);
         Clock clock = Clock.fixed(Instant.parse("2026-06-17T12:00:00Z"), ZoneOffset.UTC);
-        service = new CoachDashboardServiceImpl(
+        service = new CoachDashboardServiceImpl(org.mockito.Mockito.mock(br.com.menthoros.backend.repository.PerfilOnboardingAtletaRepository.class), 
                 atletaRepository, metricasDiariasRepository, planoMetadadosRepository,
                 treinoRealizadoRepository, treinoPlanejadoRepository, atletaProgressService,
                 coachAttentionQueueService, athleteContractService, sugestaoCoachRepository, clock);

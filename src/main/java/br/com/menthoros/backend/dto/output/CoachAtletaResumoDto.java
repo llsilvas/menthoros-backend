@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -55,5 +56,11 @@ public record CoachAtletaResumoDto(
         LocalDate nextDueDate,
 
         @Schema(description = "Há SugestaoCoach PENDING não-expirada para este atleta", example = "true")
-        boolean hasPendingSuggestion
+        boolean hasPendingSuggestion,
+
+        @Schema(description = "Itens que faltam no cadastro (objetivo, diasDisponiveis, dataNascimento, sexo, pesoKg, alturaCm, diaPreferidoLongo, onboarding); vazio quando completo")
+        List<String> pendingFields,
+
+        @Schema(description = "true quando o atleta não pode receber plano até completar o cadastro")
+        boolean registrationBlocked
 ) {}

@@ -18,6 +18,7 @@ import br.com.menthoros.backend.repository.AssessoriaRepository;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.PlanoMetadadosRepository;
 import br.com.menthoros.backend.repository.specification.AtletaSpecification;
+import br.com.menthoros.backend.services.helper.CadastroAtletaService;
 import br.com.menthoros.backend.services.AthleteContractService;
 import br.com.menthoros.backend.services.InjuryClearanceService;
 import br.com.menthoros.backend.services.AtletaService;
@@ -46,6 +47,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class AtletaServiceImpl implements AtletaService {
 
+    private final CadastroAtletaService cadastroAtletaService;
     private final AtletaRepository atletaRepository;
     private final AssessoriaRepository assessoriaRepository;
     private final AtletaMapper atletaMapper;
@@ -166,6 +168,7 @@ public class AtletaServiceImpl implements AtletaService {
         if (tinhaLesao && !Boolean.TRUE.equals(atleta.getTemLesao())) {
             log.info("Lesão liberada: atletaId={}, data={}", atleta.getId(), atleta.getDataUltimaLesao());
         }
+        cadastroAtletaService.encerrarSePronto(atleta, false);
         Atleta saved = atletaRepository.save(atleta);
         return comCobranca(atletaMapper.toOutputDto(saved));
     }

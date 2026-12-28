@@ -7,6 +7,7 @@ import br.com.menthoros.backend.entity.BatchPlanJob;
 import br.com.menthoros.backend.entity.PlanoSemanal;
 import br.com.menthoros.backend.enums.BatchJobStatus;
 import br.com.menthoros.backend.enums.ModoGeracaoPlano;
+import br.com.menthoros.backend.exception.CadastroPendenteException;
 import br.com.menthoros.backend.exception.DomainRuleViolationException;
 import br.com.menthoros.backend.exception.PlanoJaExistenteException;
 import br.com.menthoros.backend.multitenancy.TenantContext;
@@ -179,6 +180,9 @@ public class BatchPlanProcessor {
                     atletaId, jobId, e.getMostSpecificCause().getMessage());
             falhasConsecutivas.incrementAndGet();
             return registrarErro(jobId, atletaId, MOTIVO_ERRO_GERACAO);
+        } catch (CadastroPendenteException e) {
+            // resultado de negócio esperado: o motivo vai ao treinador e não conta para o corte
+            return registrarErro(jobId, atletaId, e.getMessage());
         } catch (DomainRuleViolationException e) {
             // Outras violações de regra (ex.: "sem dias disponíveis", compliance do planner esgotado) —
             // erro genérico ao coach; o detalhe fica no log estruturado (nunca no relatório do job).

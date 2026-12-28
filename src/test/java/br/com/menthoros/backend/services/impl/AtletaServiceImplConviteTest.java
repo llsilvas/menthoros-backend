@@ -27,6 +27,9 @@ class AtletaServiceImplConviteTest {
     @Mock private br.com.menthoros.backend.services.TsbService tsbService;
     @Mock private AthleteInviteService athleteInviteService;
 
+    @Mock
+    private br.com.menthoros.backend.services.helper.CadastroAtletaService cadastroAtletaService;
+
     @InjectMocks
     private AtletaServiceImpl atletaService;
 
