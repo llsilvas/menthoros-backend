@@ -19,7 +19,6 @@ import br.com.menthoros.backend.enums.DistanciaProva;
 import br.com.menthoros.backend.enums.ProvaStatus;
 import br.com.menthoros.backend.enums.TipoProva;
 import br.com.menthoros.backend.exception.AccessDeniedException;
-import br.com.menthoros.backend.exception.DomainConflictException;
 import br.com.menthoros.backend.exception.DomainNotFoundException;
 import br.com.menthoros.backend.exception.DomainRuleViolationException;
 import br.com.menthoros.backend.repository.AthleteBaselineHistoryRepository;
@@ -295,27 +294,33 @@ public class OnboardingServiceImpl implements OnboardingService {
             throw new DomainRuleViolationException("dispositivoMarca e obrigatorio para concluir o onboarding");
         }
 
-        if (atleta.getUpdatedAt() != null) {
-            Instant atletaAtualizadoEm = atleta.getUpdatedAt().atZone(ZoneId.systemDefault()).toInstant();
-            if (atletaAtualizadoEm.isAfter(perfil.getAtualizadoEm())) {
-                throw new DomainConflictException(
-                        "Atleta " + atletaId + " foi editado depois da ultima atualizacao do rascunho de onboarding — "
-                                + "revise o rascunho (ele reflete os dados atuais) e conclua novamente.");
-            }
+        if (CadastroAtletaService.pendente(atleta) && perfil.getTemLesao() == null) {
+            throw new DomainRuleViolationException("Informe se ha alguma lesao para concluir o onboarding");
         }
 
-        atleta.setObjetivo(perfil.getObjetivo());
-        atleta.setNivelExperiencia(perfil.getNivelExperiencia());
-        // copia para uma nova lista — reusar a mesma instancia (colecao gerenciada do Hibernate)
-        // entre Atleta.diasDisponiveis e PerfilOnboardingAtleta.diasDisponiveis causa
-        // "Found shared references to a collection" no flush (achado ao testar manualmente a
-        // conclusao do onboarding, task 9.1)
-        atleta.setDiasDisponiveis(perfil.getDiasDisponiveis() == null ? null : new ArrayList<>(perfil.getDiasDisponiveis()));
-        atleta.setVolumeSemanalMax(perfil.getVolumeSemanalMax());
+        // A resposta do atleta prevalece (DEC-20), mas o que ele não respondeu não apaga o que está gravado.
+        // O nível é só do treinador (DEC-8) e não vem do rascunho.
+        if (perfil.getObjetivo() != null && !perfil.getObjetivo().isBlank()) {
+            atleta.setObjetivo(perfil.getObjetivo());
+        }
+        if (perfil.getDiasDisponiveis() != null && !perfil.getDiasDisponiveis().isEmpty()) {
+            // copia para uma nova lista — reusar a mesma instancia (colecao gerenciada do Hibernate)
+            // entre Atleta.diasDisponiveis e PerfilOnboardingAtleta.diasDisponiveis causa
+            // "Found shared references to a collection" no flush (achado ao testar manualmente a
+            // conclusao do onboarding, task 9.1)
+            atleta.setDiasDisponiveis(new ArrayList<>(perfil.getDiasDisponiveis()));
+            if (atleta.getDiaPreferidoLongo() != null
+                    && !atleta.getDiasDisponiveis().contains(atleta.getDiaPreferidoLongo())) {
+                atleta.setDiaPreferidoLongo(null);
+            }
+        }
+        if (perfil.getVolumeSemanalMax() != null) {
+            atleta.setVolumeSemanalMax(perfil.getVolumeSemanalMax());
+        }
         // A lesão do rascunho só entra na primeira conclusão e nunca por cima de uma lesão ativa: o atleta
         // pode ter reportado depois de preencher o rascunho, e o rascunho antigo viraria true → false (D8).
         boolean primeiraConclusao = !"COMPLETO".equals(perfil.getStatus());
-        if (primeiraConclusao && !Boolean.TRUE.equals(atleta.getTemLesao())) {
+        if (primeiraConclusao && perfil.getTemLesao() != null && !Boolean.TRUE.equals(atleta.getTemLesao())) {
             atleta.setTemLesao(perfil.getTemLesao());
             atleta.setDescricaoLesao(perfil.getDescricaoLesao());
             atleta.setDataUltimaLesao(perfil.getDataUltimaLesao());

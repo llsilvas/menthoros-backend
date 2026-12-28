@@ -27,6 +27,7 @@ import br.com.menthoros.backend.services.onboarding.OnboardingDraftInput;
 import br.com.menthoros.backend.services.onboarding.OnboardingService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -128,11 +129,11 @@ class OnboardingControllerTest {
         }
 
         @Test
-        @DisplayName("passa chamadorEhCoach=true quando o usuário tem role TECNICO")
-        void passaFlagCoachQuandoRoleTecnico() throws Exception {
+        @DisplayName("quem também é treinador salva como atleta, com a checagem de posse (CA11)")
+        void treinadorSalvaComoAtleta() throws Exception {
             setTecnicoAuth();
-            when(onboardingMapper.toDraftInput(any(), eq(true))).thenReturn(draftInput());
-            when(onboardingService.salvarRascunho(eq(atletaId), eq(tenantId), any(), eq(true)))
+            when(onboardingMapper.toDraftInput(any(), eq(false))).thenReturn(draftInput());
+            when(onboardingService.salvarRascunho(eq(atletaId), eq(tenantId), any(), eq(false)))
                     .thenReturn(new PerfilOnboardingAtleta());
             when(onboardingMapper.toOutputDto(any())).thenReturn(stubOutputDto());
 
@@ -141,7 +142,16 @@ class OnboardingControllerTest {
                             .content(bodyValido()))
                     .andExpect(status().isOk());
 
-            verify(onboardingService).salvarRascunho(eq(atletaId), eq(tenantId), any(), eq(true));
+            verify(onboardingService).salvarRascunho(eq(atletaId), eq(tenantId), any(), eq(false));
+        }
+
+        @Test
+        @DisplayName("POST de rascunho e conclusão aceitam só a role ATLETA")
+        void escritaSoDoAtleta() {
+            assertThat(java.util.Arrays.stream(br.com.menthoros.backend.controller.OnboardingController.class.getMethods())
+                    .filter(m -> m.getName().equals("salvarRascunho") || m.getName().equals("concluirOnboarding"))
+                    .map(m -> m.getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class).value()))
+                    .containsExactly("hasRole('ATLETA')", "hasRole('ATLETA')");
         }
 
         @Test

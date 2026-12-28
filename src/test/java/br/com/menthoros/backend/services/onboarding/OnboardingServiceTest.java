@@ -19,7 +19,6 @@ import br.com.menthoros.backend.enums.DispositivoMarca;
 import br.com.menthoros.backend.enums.DistanciaProva;
 import br.com.menthoros.backend.enums.NivelExperiencia;
 import br.com.menthoros.backend.enums.TipoProva;
-import br.com.menthoros.backend.exception.DomainConflictException;
 import br.com.menthoros.backend.exception.DomainNotFoundException;
 import br.com.menthoros.backend.exception.DomainRuleViolationException;
 import br.com.menthoros.backend.repository.AthleteBaselineHistoryRepository;
@@ -737,38 +736,40 @@ class OnboardingServiceTest {
         }
 
         @Test
-        @DisplayName("lanca DomainConflictException quando Atleta foi editado depois da ultima atualizacao do rascunho")
-        void lancaConflitoQuandoAtletaEditadoDepoisDoRascunho() {
-            Instant inicioRascunho = Instant.now().minusSeconds(3600);
-            atleta.setUpdatedAt(LocalDateTime.ofInstant(inicioRascunho.plusSeconds(60), ZoneId.systemDefault()));
-            PerfilOnboardingAtleta perfil = rascunhoPreenchido(inicioRascunho);
+        @DisplayName("a resposta do atleta prevalece sobre edição posterior, sem tocar no nível nem apagar o resto (CA16, CA17)")
+        void respostaDoAtletaPrevaleceSemApagar() {
+            atleta.setUpdatedAt(LocalDateTime.now());
+            atleta.setNivelExperiencia(br.com.menthoros.backend.enums.NivelExperiencia.AVANCADO);
+            atleta.setVolumeSemanalMax(60);
+            atleta.setObjetivo("do treinador");
+            PerfilOnboardingAtleta perfil = rascunhoPreenchido(Instant.now().minusSeconds(3600));
+            perfil.setObjetivo(null);
+            perfil.setVolumeSemanalMax(null);
+            stubFluxoDeConclusaoSemProva(perfil);
 
-            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
-            when(perfilOnboardingAtletaRepository.findByAtletaIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(perfil));
+            service.concluirOnboarding(atletaId, tenantId, true, null, null, null, null, null);
 
-            assertThatThrownBy(() -> service.concluirOnboarding(
-                    atletaId, tenantId, true, LocalDate.now().plusMonths(3),
-                    TipoProva.CORRIDA_RUA, DistanciaProva.KM_21, null, "Meia SP"))
-                    .isInstanceOf(DomainConflictException.class);
-            verify(atletaRepository, org.mockito.Mockito.never()).save(any());
-            verify(perfilOnboardingAtletaRepository, org.mockito.Mockito.never()).save(any());
+            assertThat(atleta.getObjetivo()).isEqualTo("do treinador");
+            assertThat(atleta.getVolumeSemanalMax()).isEqualTo(60);
+            assertThat(atleta.getNivelExperiencia())
+                    .isEqualTo(br.com.menthoros.backend.enums.NivelExperiencia.AVANCADO);
         }
 
         @Test
-        @DisplayName("conflito 'cura' quando o atleta revisita e resalva o rascunho apos a edicao direta (CA8, correcao QA 2026-07-21)")
-        void naoLancaConflitoQuandoRascunhoResalvoDepoisDaEdicaoDireta() {
-            Instant inicioRascunho = Instant.now().minusSeconds(7200);
-            Instant edicaoDiretaDoAtleta = inicioRascunho.plusSeconds(60);
-            Instant resalvoDoRascunho = edicaoDiretaDoAtleta.plusSeconds(60); // atleta revisita e salva de novo
-            atleta.setUpdatedAt(LocalDateTime.ofInstant(edicaoDiretaDoAtleta, ZoneId.systemDefault()));
-            PerfilOnboardingAtleta perfil = rascunhoPreenchido(inicioRascunho, resalvoDoRascunho);
-            stubFluxoDeConclusao(perfil);
+        @DisplayName("atleta pendente não conclui sem responder sobre lesão (CA10)")
+        void pendenteSemRespostaDeLesao() {
+            atleta.setRequiresOnboarding(true);
+            PerfilOnboardingAtleta perfil = rascunhoPreenchido(Instant.now());
+            perfil.setTemLesao(null);
+            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+            when(perfilOnboardingAtletaRepository.findByAtletaIdAndTenantId(atletaId, tenantId))
+                    .thenReturn(Optional.of(perfil));
 
-            OnboardingConclusionResult resultado = service.concluirOnboarding(
-                    atletaId, tenantId, true, LocalDate.now().plusMonths(3),
-                    TipoProva.CORRIDA_RUA, DistanciaProva.KM_21, null, "Meia SP");
-
-            assertThat(resultado.perfil().getStatus()).isEqualTo("COMPLETO");
+            assertThatThrownBy(() -> service.concluirOnboarding(
+                    atletaId, tenantId, true, null, null, null, null, null))
+                    .isInstanceOf(br.com.menthoros.backend.exception.DomainRuleViolationException.class)
+                    .hasMessageContaining("lesao");
+            verify(atletaRepository, org.mockito.Mockito.never()).save(any());
         }
 
         @Test

@@ -36,8 +36,8 @@ import java.util.UUID;
 @Validated
 @RequestMapping("/api/v1/atletas/{atletaId}")
 @Tag(name = "onboarding", description = "Onboarding do atleta (rascunho, conclusão) e status de calibração "
-        + "(athlete-onboarding-baseline). Acesso: o próprio atleta (dono) OU qualquer TECNICO/ADMIN do "
-        + "mesmo tenant (coach-como-proxy) — não existe hoje um vínculo de \"técnico responsável\" "
+        + "(athlete-onboarding-baseline). Escrita: só o próprio atleta. Leitura: o atleta ou "
+        + "TECNICO/ADMIN do mesmo tenant — não existe hoje um vínculo de \"técnico responsável\" "
         + "individual por atleta; o controle é por tenant + papel (design.md Decisão 9, CA12).")
 public class OnboardingController {
 
@@ -45,7 +45,7 @@ public class OnboardingController {
     private final OnboardingMapper onboardingMapper;
 
     @PostMapping("/onboarding")
-    @PreAuthorize("hasAnyRole('ATLETA','TECNICO','ADMIN')")
+    @PreAuthorize("hasRole('ATLETA')")
     @RequireTenant(resourceParamIndex = 0)
     @Operation(summary = "Salvar rascunho de onboarding",
             description = "Cria ou atualiza o rascunho (parcial ou completo) — nada é escrito em Atleta "
@@ -61,9 +61,8 @@ public class OnboardingController {
             @Parameter(description = "ID do atleta") @PathVariable UUID atletaId,
             @Valid @RequestBody AtletaOnboardingInputDto input) {
         UUID tenantId = TenantContext.getRequiredTenantId();
-        boolean chamadorEhCoach = isCoach();
-        OnboardingDraftInput draftInput = onboardingMapper.toDraftInput(input, chamadorEhCoach);
-        PerfilOnboardingAtleta salvo = onboardingService.salvarRascunho(atletaId, tenantId, draftInput, chamadorEhCoach);
+        OnboardingDraftInput draftInput = onboardingMapper.toDraftInput(input, false);
+        PerfilOnboardingAtleta salvo = onboardingService.salvarRascunho(atletaId, tenantId, draftInput, false);
         return ResponseEntity.ok(onboardingMapper.toOutputDto(salvo));
     }
 
@@ -87,27 +86,27 @@ public class OnboardingController {
     }
 
     @PostMapping("/onboarding/concluir")
-    @PreAuthorize("hasAnyRole('ATLETA','TECNICO','ADMIN')")
+    @PreAuthorize("hasRole('ATLETA')")
     @RequireTenant(resourceParamIndex = 0)
     @Operation(summary = "Concluir onboarding",
             description = "Migra os campos do rascunho para Atleta, cria/atualiza a Prova alvo a partir de "
                     + "dataProva (CA13, opcional — corpo vazio conclui sem prova) e calcula o baseline/score "
-                    + "iniciais, tudo numa única transação. "
-                    + "Retorna 409 se Atleta foi editado diretamente após o início do rascunho (conflito).")
+                    + "iniciais, tudo numa única transação. A resposta do atleta prevalece; o que ele não "
+                    + "respondeu não apaga o cadastro, e o nível não é alterado.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Onboarding concluído com sucesso",
                     content = @Content(schema = @Schema(implementation = OnboardingConclusaoOutputDto.class))),
             @ApiResponse(responseCode = "400", description = "Dados de entrada inválidos"),
             @ApiResponse(responseCode = "403", description = "Acesso negado — atleta tentando concluir onboarding de outro atleta"),
             @ApiResponse(responseCode = "404", description = "Atleta ou rascunho não encontrado"),
-            @ApiResponse(responseCode = "409", description = "Atleta foi editado diretamente após o início do rascunho")
+            @ApiResponse(responseCode = "422", description = "Marca do relógio ou resposta sobre lesão faltando")
     })
     public ResponseEntity<OnboardingConclusaoOutputDto> concluirOnboarding(
             @Parameter(description = "ID do atleta") @PathVariable UUID atletaId,
             @Valid @RequestBody OnboardingConclusaoInputDto input) {
         UUID tenantId = TenantContext.getRequiredTenantId();
         OnboardingConclusionResult resultado = onboardingService.concluirOnboarding(
-                atletaId, tenantId, isCoach(),
+                atletaId, tenantId, false,
                 input.dataProva(), input.tipoProva(), input.distancia(), input.distanciaKm(), input.nomeProva());
         return ResponseEntity.ok(onboardingMapper.toConclusaoOutputDto(resultado));
     }
