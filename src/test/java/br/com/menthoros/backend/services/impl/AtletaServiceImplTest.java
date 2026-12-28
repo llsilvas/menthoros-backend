@@ -196,6 +196,21 @@ class AtletaServiceImplTest {
     }
 
     @Test
+    @DisplayName("lesão informada sobre lesão ativa encerra o pedido de liberação pendente")
+    void liberacaoSubstituiLesaoAtiva() {
+        Atleta atleta = new Atleta();
+        atleta.setTemLesao(true);
+        atleta.setDescricaoLesao("antiga");
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+
+        atletaService.liberarParaTreino(atletaId,
+                new br.com.menthoros.backend.dto.input.LiberacaoTreinoInputDto(true, "nova"));
+
+        verify(injuryClearanceService).cancelarPedidoDeLiberacao(atleta);
+        assertThat(atleta.getDescricaoLesao()).isEqualTo("nova");
+    }
+
+    @Test
     @DisplayName("liberação sem lesão não remove lesão ativa (CA9)")
     void liberacaoSemLesaoPreservaLesaoAtiva() {
         Atleta atleta = new Atleta();
