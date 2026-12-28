@@ -3,6 +3,7 @@ package br.com.menthoros.backend.services.impl;
 import br.com.menthoros.backend.domain.billing.AthleteBilling;
 import br.com.menthoros.backend.domain.injury.InjuryClearanceRule;
 import br.com.menthoros.backend.dto.input.AtletaInputDto;
+import br.com.menthoros.backend.dto.input.LiberacaoTreinoInputDto;
 import br.com.menthoros.backend.dto.output.AtletaOutputDto;
 import br.com.menthoros.backend.entity.Assessoria;
 import br.com.menthoros.backend.entity.Atleta;
@@ -171,6 +172,32 @@ public class AtletaServiceImpl implements AtletaService {
         cadastroAtletaService.encerrarSePronto(atleta, false);
         Atleta saved = atletaRepository.save(atleta);
         return comCobranca(atletaMapper.toOutputDto(saved));
+    }
+
+    @Transactional
+    @Override
+    @Caching(evict = {
+            @CacheEvict(value = "atletas", key = "#id + '_' + " + TENANT_KEY, condition = HAS_TENANT),
+            @CacheEvict(value = "atletas-list", key = TENANT_KEY, condition = HAS_TENANT),
+            @CacheEvict(value = "metadados-atleta", key = "#id + '_' + " + TENANT_KEY, condition = HAS_TENANT)
+    })
+    public void liberarParaTreino(UUID id, LiberacaoTreinoInputDto input) {
+        UUID tenantId = TenantContext.getRequiredTenantId();
+        Atleta atleta = atletaRepository.findByIdAndTenantIdForUpdate(id, tenantId)
+                .filter(a -> a.getAtivo() != AtletaStatus.INATIVO)
+                .orElseThrow(() -> new ResourceNotFoundException("Atleta não encontrado: " + id));
+        CadastroAtletaService.exigirCamposParaLiberar(atleta);
+
+        if (input.temLesao()) {
+            if (Boolean.TRUE.equals(atleta.getTemLesao())) {
+                injuryClearanceService.cancelarPedidoDeLiberacao(atleta);
+                log.info("Descrição de lesão ativa substituída na liberação: atletaId={}", id);
+            }
+            atleta.setTemLesao(true);
+            atleta.setDescricaoLesao(input.descricaoLesao().strip());
+        }
+        cadastroAtletaService.encerrarSePronto(atleta, true);
+        atletaRepository.save(atleta);
     }
 
     /**

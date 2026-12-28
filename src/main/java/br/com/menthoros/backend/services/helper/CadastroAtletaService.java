@@ -3,6 +3,7 @@ package br.com.menthoros.backend.services.helper;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.PerfilOnboardingAtleta;
 import br.com.menthoros.backend.exception.CadastroPendenteException;
+import br.com.menthoros.backend.exception.DomainRuleViolationException;
 import br.com.menthoros.backend.repository.PerfilOnboardingAtletaRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -80,6 +81,15 @@ public class CadastroAtletaService {
         }
         List<String> rotulos = faltantes(atleta, onboardingConcluido(atleta)).stream().map(ROTULOS::get).toList();
         throw new CadastroPendenteException("Cadastro pendente: falta " + String.join(", ", rotulos) + ".");
+    }
+
+    /** A liberação não dispensa os sete campos. */
+    public static void exigirCamposParaLiberar(Atleta atleta) {
+        List<String> faltantes = camposFaltantes(atleta);
+        if (pendente(atleta) && !faltantes.isEmpty()) {
+            throw new DomainRuleViolationException("Não é possível liberar: falta "
+                    + String.join(", ", faltantes.stream().map(ROTULOS::get).toList()) + ".");
+        }
     }
 
     /**

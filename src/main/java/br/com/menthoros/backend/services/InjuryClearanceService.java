@@ -63,6 +63,13 @@ public interface InjuryClearanceService {
     void registrarLiberacaoPeloCadastro(br.com.menthoros.backend.entity.Atleta atleta);
 
     /**
+     * Encerra o pedido de liberação em aberto quando o treinador registra a lesão de novo, como o reporte
+     * do atleta. Não cria evento. Roda na transação do chamador, que já leu o atleta com a trava.
+     * Idempotent: SIM. Side Effects: {@code tb_injury_event}. Tenant-aware: YES.
+     */
+    void cancelarPedidoDeLiberacao(br.com.menthoros.backend.entity.Atleta atleta);
+
+    /**
      * Anula o texto livre de lesão do atleta que sai (exclusão): {@code tb_injury_event.text} e os campos
      * {@code descricaoLesao}/{@code historicoLesoes} do rascunho de onboarding. Os campos de {@code tb_atleta}
      * ficam com o chamador. Roda na transação do chamador, que já leu o atleta com a trava.

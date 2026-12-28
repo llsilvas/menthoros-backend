@@ -1,6 +1,7 @@
 package br.com.menthoros.backend.controller;
 
 import br.com.menthoros.backend.dto.input.AtletaInputDto;
+import br.com.menthoros.backend.dto.input.LiberacaoTreinoInputDto;
 import br.com.menthoros.backend.dto.output.AtletaOutputDto;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.enums.NivelExperiencia;
@@ -57,6 +58,25 @@ public class AtletaController {
             @Validated({Default.class, AtletaInputDto.OnCreate.class}) @RequestBody @Parameter(description = "Dados do atleta a ser criado") AtletaInputDto atletaInputDto){
         Atleta atleta = atletaService.createAtleta(atletaInputDto);
         return ResponseEntity.status(HttpStatus.CREATED).body(atletaMapper.toOutputDto(atleta));
+    }
+
+    @PostMapping("/{id}/release")
+    @PreAuthorize("hasAnyRole('TECNICO', 'ADMIN')")
+    @RequireTenant(resourceParamIndex = 0)
+    @Operation(summary = "Liberar para treino",
+            description = "Libera um atleta com cadastro pendente, informando se há lesão")
+    @ApiResponses(value = {
+        @ApiResponse(responseCode = "204", description = "Atleta liberado, ou já liberado"),
+        @ApiResponse(responseCode = "400", description = "Dados inválidos"),
+        @ApiResponse(responseCode = "403", description = "Acesso negado ou atleta de outra assessoria"),
+        @ApiResponse(responseCode = "404", description = "Atleta inativo"),
+        @ApiResponse(responseCode = "422", description = "Campos do cadastro faltando")
+    })
+    public ResponseEntity<Void> liberarParaTreino(
+            @Parameter(description = "ID do atleta") @PathVariable UUID id,
+            @Valid @RequestBody LiberacaoTreinoInputDto input) {
+        atletaService.liberarParaTreino(id, input);
+        return ResponseEntity.noContent().build();
     }
 
     @PutMapping("/{id}")

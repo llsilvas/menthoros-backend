@@ -181,6 +181,64 @@ class AtletaServiceImplTest {
     }
 
     @Test
+    @DisplayName("liberação com lesão grava a lesão mesmo com o atleta já liberado (CA15)")
+    void liberacaoComLesaoSempreGrava() {
+        Atleta liberado = new Atleta();
+        liberado.setRequiresOnboarding(true);
+        liberado.setRegistrationCompletedAt(java.time.Instant.now());
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(liberado));
+
+        atletaService.liberarParaTreino(atletaId,
+                new br.com.menthoros.backend.dto.input.LiberacaoTreinoInputDto(true, " joelho "));
+
+        assertThat(liberado.getTemLesao()).isTrue();
+        assertThat(liberado.getDescricaoLesao()).isEqualTo("joelho");
+    }
+
+    @Test
+    @DisplayName("liberação sem lesão não remove lesão ativa (CA9)")
+    void liberacaoSemLesaoPreservaLesaoAtiva() {
+        Atleta atleta = new Atleta();
+        atleta.setTemLesao(true);
+        atleta.setDescricaoLesao("tendinite");
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+
+        atletaService.liberarParaTreino(atletaId,
+                new br.com.menthoros.backend.dto.input.LiberacaoTreinoInputDto(false, null));
+
+        assertThat(atleta.getDescricaoLesao()).isEqualTo("tendinite");
+        verify(cadastroAtletaService).encerrarSePronto(atleta, true);
+    }
+
+    @Test
+    @DisplayName("liberação de pendente com campo faltando é recusada sem gravar a lesão (CA6)")
+    void liberacaoComCampoFaltando() {
+        Atleta atleta = new Atleta();
+        atleta.setRequiresOnboarding(true);
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+
+        assertThatThrownBy(() -> atletaService.liberarParaTreino(atletaId,
+                new br.com.menthoros.backend.dto.input.LiberacaoTreinoInputDto(true, "joelho")))
+                .isInstanceOf(br.com.menthoros.backend.exception.DomainRuleViolationException.class)
+                .hasMessageContaining("peso");
+
+        assertThat(atleta.getDescricaoLesao()).isNull();
+        verify(atletaRepository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    @DisplayName("liberação de atleta inativo responde não encontrado")
+    void liberacaoDeInativo() {
+        Atleta atleta = new Atleta();
+        atleta.setAtivo(br.com.menthoros.backend.enums.AtletaStatus.INATIVO);
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+
+        assertThatThrownBy(() -> atletaService.liberarParaTreino(atletaId,
+                new br.com.menthoros.backend.dto.input.LiberacaoTreinoInputDto(false, null)))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
     @DisplayName("createAtleta sem nível grava INICIANTE e marca o cadastro como pendente")
     void testCreateAtletaMinimo() {
         when(assessoriaRepository.findById(tenantId)).thenReturn(Optional.of(assessoria));

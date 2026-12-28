@@ -149,6 +149,19 @@ class AtletaPorIdContratoTest {
         verifyNoInteractions(atletaService);
     }
 
+    @Test
+    @DisplayName("POST release responde 204 e exige descrição quando há lesão")
+    void liberarParaTreino() throws Exception {
+        mockMvc.perform(post("/api/v1/atletas/{id}/release", atletaId).with(tecnicoJwt())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"temLesao\":false}"))
+                .andExpect(status().isNoContent());
+        for (String corpo : new String[]{"{}", "{\"temLesao\":true}", "{\"temLesao\":true,\"descricaoLesao\":\" \"}"}) {
+            mockMvc.perform(post("/api/v1/atletas/{id}/release", atletaId).with(tecnicoJwt())
+                            .contentType(MediaType.APPLICATION_JSON).content(corpo))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
     private AtletaOutputDto atleta(LocalDate dataNascimento) {
         return new AtletaOutputDto(atletaId, "Ana Silva", 35, new BigDecimal("60.0"), new BigDecimal("165.0"),
                 "Correr 10km", NivelExperiencia.INTERMEDIARIO, Set.of(), null, false, null, List.of(),
