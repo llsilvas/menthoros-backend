@@ -13,6 +13,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -56,8 +57,17 @@ public class Atleta extends AuditableEntity {
     @Column(name = "altura_cm", precision = 5, scale = 2)
     private BigDecimal alturaCm;
 
-    @Column(nullable = false, length = 500)
+    @Column(length = 500)
     private String objetivo;
+
+    // Só createAtleta liga: atletas anteriores à regra são avisados, nunca bloqueados.
+    @Builder.Default
+    @Column(name = "requires_onboarding", nullable = false)
+    private boolean requiresOnboarding = false;
+
+    /** Gravado uma única vez, quando o cadastro pendente se encerra. */
+    @Column(name = "registration_completed_at")
+    private Instant registrationCompletedAt;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "nivel_experiencia", nullable = false)
