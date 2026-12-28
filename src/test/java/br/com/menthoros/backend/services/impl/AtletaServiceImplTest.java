@@ -178,6 +178,19 @@ class AtletaServiceImplTest {
     }
 
     @Test
+    @DisplayName("createAtleta sem nível grava INICIANTE e marca o cadastro como pendente")
+    void testCreateAtletaMinimo() {
+        when(assessoriaRepository.findById(tenantId)).thenReturn(Optional.of(assessoria));
+        when(atletaMapper.toEntity(atletaInputDto)).thenReturn(new Atleta());
+        when(atletaRepository.save(any(Atleta.class))).thenAnswer(i -> i.getArgument(0));
+
+        Atleta result = atletaService.createAtleta(atletaInputDto);
+
+        assertThat(result.getNivelExperiencia()).isEqualTo(br.com.menthoros.backend.enums.NivelExperiencia.INICIANTE);
+        assertThat(result.isRequiresOnboarding()).isTrue();
+    }
+
+    @Test
     @DisplayName("createAtleta deve lançar exceção quando assessoria não existe")
     void testCreateAtletaAssessoriaNotFound() {
         when(assessoriaRepository.findById(tenantId)).thenReturn(Optional.empty());

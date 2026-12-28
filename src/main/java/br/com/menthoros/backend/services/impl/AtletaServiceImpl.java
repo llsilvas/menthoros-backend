@@ -106,6 +106,10 @@ public class AtletaServiceImpl implements AtletaService {
         Atleta entity = atletaMapper.toEntity(atletaInputDto);
         entity.setAtivo(AtletaStatus.ATIVO);
         entity.setAssessoria(assessoria);
+        entity.setRequiresOnboarding(true);
+        if (entity.getNivelExperiencia() == null) {
+            entity.setNivelExperiencia(NivelExperiencia.INICIANTE);
+        }
         return atletaRepository.save(entity);
     }
 
