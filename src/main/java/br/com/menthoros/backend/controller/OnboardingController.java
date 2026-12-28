@@ -62,7 +62,7 @@ public class OnboardingController {
             @Valid @RequestBody AtletaOnboardingInputDto input) {
         UUID tenantId = TenantContext.getRequiredTenantId();
         OnboardingDraftInput draftInput = onboardingMapper.toDraftInput(input, false);
-        PerfilOnboardingAtleta salvo = onboardingService.salvarRascunho(atletaId, tenantId, draftInput, false);
+        PerfilOnboardingAtleta salvo = onboardingService.salvarRascunho(atletaId, tenantId, draftInput);
         return ResponseEntity.ok(onboardingMapper.toOutputDto(salvo));
     }
 
@@ -106,7 +106,7 @@ public class OnboardingController {
             @Valid @RequestBody OnboardingConclusaoInputDto input) {
         UUID tenantId = TenantContext.getRequiredTenantId();
         OnboardingConclusionResult resultado = onboardingService.concluirOnboarding(
-                atletaId, tenantId, false,
+                atletaId, tenantId,
                 input.dataProva(), input.tipoProva(), input.distancia(), input.distanciaKm(), input.nomeProva());
         return ResponseEntity.ok(onboardingMapper.toConclusaoOutputDto(resultado));
     }

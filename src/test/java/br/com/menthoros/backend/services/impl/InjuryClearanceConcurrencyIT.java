@@ -197,12 +197,12 @@ class InjuryClearanceConcurrencyIT extends AbstractIntegrationTest {
     // ---- concluirOnboarding x reporte (uma única transação que lê, recebe o reporte commitado e conclui) ----
 
     @Test
-    @DisplayName("concluirOnboarding com o chamador atleta (Atleta já no contexto): o reporte commitado no meio sobrevive")
-    void concluirComChamadorAtleta() throws Exception {
+    @DisplayName("concluirOnboarding com o Atleta já no contexto: o reporte commitado no meio sobrevive")
+    void concluirComAtletaNoContexto() throws Exception {
         novoComRascunho();
         when(atletaProgressService.resolverAtletaIdAtual()).thenReturn(atleta);
 
-        concluirDepoisDeUmReporte(false, true);
+        concluirDepoisDeUmReporte(true);
 
         Atleta a = recarregar();
         assertThat(a.getTemLesao()).isTrue();
@@ -211,11 +211,12 @@ class InjuryClearanceConcurrencyIT extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("concluirOnboarding com o coach: o reporte commitado no meio sobrevive")
-    void concluirComCoach() throws Exception {
+    @DisplayName("concluirOnboarding sem o Atleta no contexto: o reporte commitado no meio sobrevive")
+    void concluirSemAtletaNoContexto() throws Exception {
         novoComRascunho();
+        when(atletaProgressService.resolverAtletaIdAtual()).thenReturn(atleta);
 
-        concluirDepoisDeUmReporte(true, false);
+        concluirDepoisDeUmReporte(false);
 
         Atleta a = recarregar();
         assertThat(a.getTemLesao()).isTrue();
@@ -350,7 +351,7 @@ class InjuryClearanceConcurrencyIT extends AbstractIntegrationTest {
     }
 
     /** Conclui o onboarding numa transação que já leu o atleta, depois de um reporte commitado por outra. */
-    private void concluirDepoisDeUmReporte(boolean coach, boolean preCarregaAtleta) throws Exception {
+    private void concluirDepoisDeUmReporte(boolean preCarregaAtleta) throws Exception {
         CountDownLatch leu = new CountDownLatch(1);
         CountDownLatch reportou = new CountDownLatch(1);
         CompletableFuture<Void> conclusao = CompletableFuture.runAsync(() -> comTenant(() ->
@@ -361,7 +362,7 @@ class InjuryClearanceConcurrencyIT extends AbstractIntegrationTest {
                     }
                     leu.countDown();
                     esperar(reportou);
-                    onboardingService.concluirOnboarding(atleta, tenant, coach, null, null, null, null, null);
+                    onboardingService.concluirOnboarding(atleta, tenant, null, null, null, null, null);
                 })));
         assertThat(leu.await(15, TimeUnit.SECONDS)).isTrue();
 

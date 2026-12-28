@@ -206,11 +206,11 @@ public class OnboardingServiceImpl implements OnboardingService {
     @Override
     @Transactional
     public PerfilOnboardingAtleta salvarRascunho(
-            UUID atletaId, UUID tenantId, OnboardingDraftInput input, boolean chamadorEhCoach) {
+            UUID atletaId, UUID tenantId, OnboardingDraftInput input) {
         if (atletaId == null || tenantId == null || input == null) {
             throw new IllegalArgumentException("atletaId, tenantId e input nao podem ser nulos");
         }
-        validarPosseOuCoach(atletaId, chamadorEhCoach);
+        validarPosseOuCoach(atletaId, false);
         validarCanalPorMarca(input.canalIntegracao(), input.dispositivoMarca());
         atletaRepository.findByIdAndTenantId(atletaId, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Atleta nao encontrado: " + atletaId));
@@ -271,18 +271,18 @@ public class OnboardingServiceImpl implements OnboardingService {
             @CacheEvict(value = "atletas-list", key = TENANT_KEY, condition = HAS_TENANT),
             @CacheEvict(value = "metadados-atleta", key = "#atletaId + '_' + " + TENANT_KEY, condition = HAS_TENANT)
     })
-    public OnboardingConclusionResult concluirOnboarding(UUID atletaId, UUID tenantId, boolean chamadorEhCoach,
+    public OnboardingConclusionResult concluirOnboarding(UUID atletaId, UUID tenantId,
             LocalDate dataProva, TipoProva tipoProva, DistanciaProva distancia, BigDecimal distanciaKm, String nomeProva) {
         if (atletaId == null || tenantId == null) {
             throw new IllegalArgumentException("atletaId e tenantId nao podem ser nulos");
         }
-        validarPosseOuCoach(atletaId, chamadorEhCoach);
+        validarPosseOuCoach(atletaId, false);
         Atleta atleta = atletaRepository.findByIdAndTenantId(atletaId, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Atleta nao encontrado: " + atletaId));
-        // Para o chamador atleta o validarPosseOuCoach já carregou o Atleta no contexto (o resolver junta a
+        // O validarPosseOuCoach já carregou o Atleta no contexto (o resolver junta a
         // transação), então uma consulta com FOR UPDATE devolveria a instância velha. Trava a linha e só então
         // faz o refresh: refresh(.., PESSIMISTIC_WRITE) leria os dados antes da trava (follow-on locking do
-        // Hibernate, HHH000444). Vale também para o coach, sem custo relevante. Ver ADR-0016.
+        // Hibernate, HHH000444). Ver ADR-0016.
         atletaRepository.lockRow(atletaId, tenantId);
         entityManager.refresh(atleta);
         PerfilOnboardingAtleta perfil = perfilOnboardingAtletaRepository
@@ -300,7 +300,7 @@ public class OnboardingServiceImpl implements OnboardingService {
 
         // A resposta do atleta prevalece (DEC-20), mas o que ele não respondeu não apaga o que está gravado.
         // O nível é só do treinador (DEC-8) e não vem do rascunho.
-        if (perfil.getObjetivo() != null && !perfil.getObjetivo().isBlank()) {
+        if (preenchido(perfil.getObjetivo())) {
             atleta.setObjetivo(perfil.getObjetivo());
         }
         if (perfil.getDiasDisponiveis() != null && !perfil.getDiasDisponiveis().isEmpty()) {
@@ -322,9 +322,16 @@ public class OnboardingServiceImpl implements OnboardingService {
         boolean primeiraConclusao = !"COMPLETO".equals(perfil.getStatus());
         if (primeiraConclusao && perfil.getTemLesao() != null && !Boolean.TRUE.equals(atleta.getTemLesao())) {
             atleta.setTemLesao(perfil.getTemLesao());
-            atleta.setDescricaoLesao(perfil.getDescricaoLesao());
-            atleta.setDataUltimaLesao(perfil.getDataUltimaLesao());
-            atleta.setHistoricoLesoes(perfil.getHistoricoLesoes());
+            // detalhe não preenchido não apaga o histórico (CA10)
+            if (preenchido(perfil.getDescricaoLesao())) {
+                atleta.setDescricaoLesao(perfil.getDescricaoLesao());
+            }
+            if (perfil.getDataUltimaLesao() != null) {
+                atleta.setDataUltimaLesao(perfil.getDataUltimaLesao());
+            }
+            if (preenchido(perfil.getHistoricoLesoes())) {
+                atleta.setHistoricoLesoes(perfil.getHistoricoLesoes());
+            }
         }
         atletaRepository.save(atleta);
 
@@ -373,6 +380,10 @@ public class OnboardingServiceImpl implements OnboardingService {
                 TrainingPhase.CALIBRATION, stage, semanaDesdeInicioCalibracao, estado.getConfidenceScore()));
     }
 
+    private static boolean preenchido(String texto) {
+        return texto != null && !texto.isBlank();
+    }
+
     /**
      * D9 de garmin-connection: o canal GARMIN so vale para relogio Garmin, e com o canal habilitado
      * o relogio Garmin so vale com canal GARMIN. Canal nulo passa — o rascunho e parcial (CA8).
@@ -395,7 +406,7 @@ public class OnboardingServiceImpl implements OnboardingService {
      * Bloqueia acesso de um atleta ao onboarding de outro atleta do mesmo tenant (IDOR) — mesmo
      * padrao de {@code CheckinProntidaoServiceImpl.validarPosseOuAdmin}. {@code @RequireTenant}
      * no controller so valida que {@code atletaId} pertence ao tenant, nao que pertence ao
-     * chamador. TECNICO/ADMIN (coach-como-proxy, design.md Decisao 3) tem acesso irrestrito.
+     * chamador. So as leituras aceitam TECNICO/ADMIN; as escritas sao exclusivas do atleta.
      */
     private void validarPosseOuCoach(UUID atletaId, boolean chamadorEhCoach) {
         if (chamadorEhCoach) {

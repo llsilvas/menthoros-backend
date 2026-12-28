@@ -97,6 +97,8 @@ class OnboardingServiceTest {
         atletaId = UUID.randomUUID();
         tenantId = UUID.randomUUID();
         atleta = Atleta.builder().id(atletaId).nome("João").nivelExperiencia(NivelExperiencia.INTERMEDIARIO).build();
+        // escritas do onboarding exigem o próprio atleta; lenient porque nem todo teste passa por elas
+        org.mockito.Mockito.lenient().when(atletaProgressService.resolverAtletaIdAtual()).thenReturn(atletaId);
     }
 
     @Nested
@@ -489,7 +491,7 @@ class OnboardingServiceTest {
             when(perfilOnboardingAtletaRepository.findByAtletaIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
             when(perfilOnboardingAtletaRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            PerfilOnboardingAtleta salvo = service.salvarRascunho(atletaId, tenantId, draftInput(), true);
+            PerfilOnboardingAtleta salvo = service.salvarRascunho(atletaId, tenantId, draftInput());
 
             assertThat(salvo.getObjetivo()).isEqualTo("Correr uma maratona");
             assertThat(salvo.getNivelExperiencia()).isEqualTo(NivelExperiencia.INTERMEDIARIO);
@@ -508,32 +510,32 @@ class OnboardingServiceTest {
             when(perfilOnboardingAtletaRepository.findByAtletaIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(existente));
             when(perfilOnboardingAtletaRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            PerfilOnboardingAtleta salvo = service.salvarRascunho(atletaId, tenantId, draftInput(), true);
+            PerfilOnboardingAtleta salvo = service.salvarRascunho(atletaId, tenantId, draftInput());
 
             assertThat(salvo.getId()).isEqualTo(existente.getId());
             assertThat(salvo.getObjetivo()).isEqualTo("Correr uma maratona");
         }
 
         @Test
-        @DisplayName("atleta autentica como o proprio dono (chamadorEhCoach=false) -> permitido")
+        @DisplayName("atleta autentica como o proprio dono -> permitido")
         void atletaAcessaProprioRascunho() {
             when(atletaProgressService.resolverAtletaIdAtual()).thenReturn(atletaId);
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
             when(perfilOnboardingAtletaRepository.findByAtletaIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
             when(perfilOnboardingAtletaRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            PerfilOnboardingAtleta salvo = service.salvarRascunho(atletaId, tenantId, draftInput(), false);
+            PerfilOnboardingAtleta salvo = service.salvarRascunho(atletaId, tenantId, draftInput());
 
             assertThat(salvo.getObjetivo()).isEqualTo("Correr uma maratona");
         }
 
         @Test
-        @DisplayName("atleta tenta editar rascunho de outro atleta (chamadorEhCoach=false) -> AccessDeniedException")
+        @DisplayName("atleta tenta editar rascunho de outro atleta -> AccessDeniedException")
         void atletaNaoAcessaRascunhoDeOutro() {
             UUID outroAtletaId = UUID.randomUUID();
             when(atletaProgressService.resolverAtletaIdAtual()).thenReturn(outroAtletaId);
 
-            assertThatThrownBy(() -> service.salvarRascunho(atletaId, tenantId, draftInput(), false))
+            assertThatThrownBy(() -> service.salvarRascunho(atletaId, tenantId, draftInput()))
                     .isInstanceOf(br.com.menthoros.backend.exception.AccessDeniedException.class);
             verify(perfilOnboardingAtletaRepository, org.mockito.Mockito.never()).save(any());
         }
@@ -543,7 +545,7 @@ class OnboardingServiceTest {
         void lancaExcecaoQuandoAtletaNaoExiste() {
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
 
-            assertThatThrownBy(() -> service.salvarRascunho(atletaId, tenantId, draftInput(), true))
+            assertThatThrownBy(() -> service.salvarRascunho(atletaId, tenantId, draftInput()))
                     .isInstanceOf(DomainNotFoundException.class);
         }
 
@@ -562,7 +564,7 @@ class OnboardingServiceTest {
             when(perfilOnboardingAtletaRepository.findByAtletaIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
             when(perfilOnboardingAtletaRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            PerfilOnboardingAtleta salvo = service.salvarRascunho(atletaId, tenantId, semMarca, true);
+            PerfilOnboardingAtleta salvo = service.salvarRascunho(atletaId, tenantId, semMarca);
 
             assertThat(salvo.getDispositivoMarca()).isNull();
         }
@@ -591,7 +593,7 @@ class OnboardingServiceTest {
                     base.dispositivoModelo());
 
             if (rejeita) {
-                assertThatThrownBy(() -> service.salvarRascunho(atletaId, tenantId, input, true))
+                assertThatThrownBy(() -> service.salvarRascunho(atletaId, tenantId, input))
                         .isInstanceOf(DomainRuleViolationException.class)
                         .hasMessageContaining("canal");
                 verify(perfilOnboardingAtletaRepository, org.mockito.Mockito.never()).save(any());
@@ -601,7 +603,7 @@ class OnboardingServiceTest {
                         .thenReturn(Optional.empty());
                 when(perfilOnboardingAtletaRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-                assertThat(service.salvarRascunho(atletaId, tenantId, input, true).getCanalIntegracao())
+                assertThat(service.salvarRascunho(atletaId, tenantId, input).getCanalIntegracao())
                         .isEqualTo(canal);
             }
         }
@@ -609,11 +611,11 @@ class OnboardingServiceTest {
         @Test
         @DisplayName("lanca IllegalArgumentException quando algum argumento e nulo")
         void lancaExcecaoParaArgumentosNulos() {
-            assertThatThrownBy(() -> service.salvarRascunho(null, tenantId, draftInput(), true))
+            assertThatThrownBy(() -> service.salvarRascunho(null, tenantId, draftInput()))
                     .isInstanceOf(IllegalArgumentException.class);
-            assertThatThrownBy(() -> service.salvarRascunho(atletaId, null, draftInput(), true))
+            assertThatThrownBy(() -> service.salvarRascunho(atletaId, null, draftInput()))
                     .isInstanceOf(IllegalArgumentException.class);
-            assertThatThrownBy(() -> service.salvarRascunho(atletaId, tenantId, null, true))
+            assertThatThrownBy(() -> service.salvarRascunho(atletaId, tenantId, null))
                     .isInstanceOf(IllegalArgumentException.class);
         }
     }
@@ -665,7 +667,7 @@ class OnboardingServiceTest {
             stubFluxoDeConclusao(perfil);
 
             OnboardingConclusionResult resultado = service.concluirOnboarding(
-                    atletaId, tenantId, true, LocalDate.now().plusMonths(3),
+                    atletaId, tenantId, LocalDate.now().plusMonths(3),
                     TipoProva.CORRIDA_RUA, DistanciaProva.KM_21, null, "Meia SP");
 
             assertThat(resultado.perfil().getStatus()).isEqualTo("COMPLETO");
@@ -691,7 +693,7 @@ class OnboardingServiceTest {
             stubFluxoDeConclusaoSemProva(perfil);
 
             OnboardingConclusionResult resultado = service.concluirOnboarding(
-                    atletaId, tenantId, true, null, null, null, null, null);
+                    atletaId, tenantId, null, null, null, null, null);
 
             assertThat(resultado.perfil().getStatus()).isEqualTo("COMPLETO");
             assertThat(resultado.provaAlvo()).isNull();
@@ -711,7 +713,7 @@ class OnboardingServiceTest {
             when(perfilOnboardingAtletaRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
             assertThatThrownBy(() -> service.concluirOnboarding(
-                    atletaId, tenantId, true, LocalDate.now().plusMonths(3),
+                    atletaId, tenantId, LocalDate.now().plusMonths(3),
                     TipoProva.CORRIDA_RUA, null, null, null))
                     .isInstanceOf(br.com.menthoros.backend.exception.DomainRuleViolationException.class)
                     .hasMessageContaining("distancia");
@@ -728,7 +730,7 @@ class OnboardingServiceTest {
             when(perfilOnboardingAtletaRepository.findByAtletaIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(perfil));
 
             assertThatThrownBy(() -> service.concluirOnboarding(
-                    atletaId, tenantId, true, null, null, null, null, null))
+                    atletaId, tenantId, null, null, null, null, null))
                     .isInstanceOf(br.com.menthoros.backend.exception.DomainRuleViolationException.class)
                     .hasMessageContaining("dispositivoMarca");
             verify(atletaRepository, org.mockito.Mockito.never()).save(any());
@@ -747,7 +749,7 @@ class OnboardingServiceTest {
             perfil.setVolumeSemanalMax(null);
             stubFluxoDeConclusaoSemProva(perfil);
 
-            service.concluirOnboarding(atletaId, tenantId, true, null, null, null, null, null);
+            service.concluirOnboarding(atletaId, tenantId, null, null, null, null, null);
 
             assertThat(atleta.getObjetivo()).isEqualTo("do treinador");
             assertThat(atleta.getVolumeSemanalMax()).isEqualTo(60);
@@ -766,7 +768,7 @@ class OnboardingServiceTest {
                     .thenReturn(Optional.of(perfil));
 
             assertThatThrownBy(() -> service.concluirOnboarding(
-                    atletaId, tenantId, true, null, null, null, null, null))
+                    atletaId, tenantId, null, null, null, null, null))
                     .isInstanceOf(br.com.menthoros.backend.exception.DomainRuleViolationException.class)
                     .hasMessageContaining("lesao");
             verify(atletaRepository, org.mockito.Mockito.never()).save(any());
@@ -779,7 +781,7 @@ class OnboardingServiceTest {
             when(perfilOnboardingAtletaRepository.findByAtletaIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> service.concluirOnboarding(
-                    atletaId, tenantId, true, LocalDate.now().plusMonths(3),
+                    atletaId, tenantId, LocalDate.now().plusMonths(3),
                     TipoProva.CORRIDA_RUA, DistanciaProva.KM_21, null, "Meia SP"))
                     .isInstanceOf(DomainNotFoundException.class);
         }
@@ -791,7 +793,7 @@ class OnboardingServiceTest {
             when(atletaProgressService.resolverAtletaIdAtual()).thenReturn(outroAtletaId);
 
             assertThatThrownBy(() -> service.concluirOnboarding(
-                    atletaId, tenantId, false, LocalDate.now().plusMonths(3),
+                    atletaId, tenantId, LocalDate.now().plusMonths(3),
                     TipoProva.CORRIDA_RUA, DistanciaProva.KM_21, null, "Meia SP"))
                     .isInstanceOf(br.com.menthoros.backend.exception.AccessDeniedException.class);
             verify(atletaRepository, org.mockito.Mockito.never()).save(any());
@@ -814,7 +816,7 @@ class OnboardingServiceTest {
             PerfilOnboardingAtleta perfil = rascunhoPreenchido(Instant.now().minusSeconds(3600));
             stubFluxoDeConclusaoSemProva(perfil);
 
-            service.concluirOnboarding(atletaId, tenantId, true, null, null, null, null, null);
+            service.concluirOnboarding(atletaId, tenantId, null, null, null, null, null);
 
             org.mockito.InOrder ordem = org.mockito.Mockito.inOrder(atletaRepository, entityManager);
             ordem.verify(atletaRepository).lockRow(atletaId, tenantId);
@@ -835,7 +837,7 @@ class OnboardingServiceTest {
             stubFluxoDeConclusaoSemProva(perfil);
             when(atletaProgressService.resolverAtletaIdAtual()).thenReturn(atletaId);
 
-            service.concluirOnboarding(atletaId, tenantId, false, null, null, null, null, null);
+            service.concluirOnboarding(atletaId, tenantId, null, null, null, null, null);
 
             assertThat(atleta.getTemLesao()).isTrue();
             assertThat(atleta.getDescricaoLesao()).isEqualTo("dor no joelho");
@@ -854,7 +856,7 @@ class OnboardingServiceTest {
             perfil.setDescricaoLesao("lombalgia do rascunho antigo");
             stubFluxoDeConclusaoSemProva(perfil);
 
-            service.concluirOnboarding(atletaId, tenantId, true, null, null, null, null, null);
+            service.concluirOnboarding(atletaId, tenantId, null, null, null, null, null);
 
             assertThat(atleta.getTemLesao()).isFalse();
             assertThat(atleta.getDescricaoLesao()).isNull();
@@ -870,10 +872,31 @@ class OnboardingServiceTest {
             perfil.setDescricaoLesao("canelite");
             stubFluxoDeConclusaoSemProva(perfil);
 
-            service.concluirOnboarding(atletaId, tenantId, true, null, null, null, null, null);
+            service.concluirOnboarding(atletaId, tenantId, null, null, null, null, null);
 
             assertThat(atleta.getTemLesao()).isTrue();
             assertThat(atleta.getDescricaoLesao()).isEqualTo("canelite");
+        }
+
+        @Test
+        @DisplayName("CA10: detalhe de lesão que o atleta não preencheu não apaga o histórico gravado")
+        void detalheNaoPreenchidoPreservaHistorico() {
+            atleta.setTemLesao(false);
+            atleta.setDescricaoLesao("canelite antiga");
+            atleta.setDataUltimaLesao(LocalDate.of(2025, 3, 1));
+            atleta.setHistoricoLesoes("2025-03-01 — liberada");
+            PerfilOnboardingAtleta perfil = rascunhoPreenchido(Instant.now().minusSeconds(3600));
+            perfil.setTemLesao(false);
+            perfil.setDescricaoLesao(" ");
+            perfil.setDataUltimaLesao(null);
+            perfil.setHistoricoLesoes(null);
+            stubFluxoDeConclusaoSemProva(perfil);
+
+            service.concluirOnboarding(atletaId, tenantId, null, null, null, null, null);
+
+            assertThat(atleta.getDescricaoLesao()).isEqualTo("canelite antiga");
+            assertThat(atleta.getDataUltimaLesao()).isEqualTo(LocalDate.of(2025, 3, 1));
+            assertThat(atleta.getHistoricoLesoes()).isEqualTo("2025-03-01 — liberada");
         }
 
         /** Stubs do fluxo sem prova alvo — strict stubbing acusaria os stubs de Prova como mortos. */

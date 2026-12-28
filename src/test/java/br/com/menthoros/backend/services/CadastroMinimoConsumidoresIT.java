@@ -2,6 +2,9 @@ package br.com.menthoros.backend.services;
 
 import br.com.menthoros.backend.AbstractIntegrationTest;
 import br.com.menthoros.backend.dto.input.LiberacaoTreinoInputDto;
+import br.com.menthoros.backend.dto.input.AtletaInputDto;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import br.com.menthoros.backend.security.AuthenticatedAtletaResolver;
 import br.com.menthoros.backend.entity.Assessoria;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.entity.PerfilOnboardingAtleta;
@@ -36,6 +39,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -46,6 +50,7 @@ import java.util.concurrent.TimeoutException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.when;
 
 /**
  * add-athlete-minimum-registration: quem lê o atleta aguenta o cadastro só com nome e e-mail (CA13), e a
@@ -68,6 +73,7 @@ class CadastroMinimoConsumidoresIT extends AbstractIntegrationTest {
     @Autowired private PlanoTreinoPromptBuilder promptBuilder;
     @Autowired private PlatformTransactionManager txManager;
     @Autowired private ObjectMapper objectMapper;
+    @MockitoBean private AuthenticatedAtletaResolver atletaResolver;
 
     private Assessoria assessoria;
     private UUID tenantId;
@@ -146,21 +152,8 @@ class CadastroMinimoConsumidoresIT extends AbstractIntegrationTest {
     @Test
     @DisplayName("a conclusão do onboarding espera a liberação e não apaga a lesão que o treinador informou")
     void liberacaoContraConclusao() throws Exception {
-        Atleta atleta = minimo();
-        atleta.setObjetivo("Correr 5km");
-        atleta.setDiasDisponiveis(List.of(DiaSemana.SEGUNDA, DiaSemana.SABADO));
-        atleta.setDiaPreferidoLongo(DiaSemana.SABADO);
-        atleta.setDataNascimento(LocalDate.of(1990, 1, 1));
-        atleta.setSexo(Sexo.FEMININO);
-        atleta.setPesoKg(new BigDecimal("60"));
-        atleta.setAlturaCm(new BigDecimal("165"));
-        atletaRepository.save(atleta);
-        PerfilOnboardingAtleta rascunho = new PerfilOnboardingAtleta();
-        rascunho.setAtleta(atleta);
-        rascunho.setTenantId(tenantId);
-        rascunho.setDispositivoMarca(DispositivoMarca.GARMIN);
-        rascunho.setTemLesao(false);
-        perfilRepository.save(rascunho);
+        Atleta atleta = comSeteCampos();
+        rascunho(atleta);
 
         CountDownLatch liberou = new CountDownLatch(1);
         CountDownLatch commit = new CountDownLatch(1);
@@ -173,7 +166,7 @@ class CadastroMinimoConsumidoresIT extends AbstractIntegrationTest {
         assertThat(liberou.await(10, TimeUnit.SECONDS)).isTrue();
 
         CompletableFuture<Void> conclusao = noTenant(() -> onboardingService.concluirOnboarding(
-                atleta.getId(), tenantId, true, null, null, null, null, null));
+                atleta.getId(), tenantId, null, null, null, null, null));
         assertThatThrownBy(() -> conclusao.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
         commit.countDown();
         liberacao.get(10, TimeUnit.SECONDS);
@@ -183,6 +176,69 @@ class CadastroMinimoConsumidoresIT extends AbstractIntegrationTest {
         assertThat(salvo.getTemLesao()).isTrue();
         assertThat(salvo.getDescricaoLesao()).isEqualTo("joelho");
         assertThat(salvo.getRegistrationCompletedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("sete campos preenchidos: a conclusão do onboarding pelo atleta encerra a pendência (CA7)")
+    void conclusaoEncerra() {
+        Atleta atleta = comSeteCampos();
+        rascunho(atleta);
+
+        onboardingService.concluirOnboarding(atleta.getId(), tenantId, null, null, null, null, null);
+
+        assertThat(recarregar(atleta).getRegistrationCompletedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("onboarding antes dos campos: a edição que completa encerra, e apagar o dia longo não reabre (CA7, CA8)")
+    void edicaoEncerraENaoReabre() throws Exception {
+        Atleta atleta = minimo();
+        rascunho(atleta);
+        onboardingService.concluirOnboarding(atleta.getId(), tenantId, null, null, null, null, null);
+        assertThat(recarregar(atleta).getRegistrationCompletedAt()).isNull();
+
+        editar(atleta, """
+                "objetivo":"Correr 5km","diasDisponiveis":["SEGUNDA","SABADO"],"diaPreferidoLongo":"SABADO",
+                "dataNascimento":"1990-01-01","sexo":"FEMININO","pesoKg":60,"alturaCm":165""");
+        Instant encerradoEm = recarregar(atleta).getRegistrationCompletedAt();
+        assertThat(encerradoEm).isNotNull();
+
+        editar(atleta, "\"diasDisponiveis\":[\"SEGUNDA\"]");
+
+        Atleta salvo = recarregar(atleta);
+        assertThat(salvo.getDiaPreferidoLongo()).isNull();
+        assertThat(salvo.getRegistrationCompletedAt()).isEqualTo(encerradoEm);
+    }
+
+    private void editar(Atleta atleta, String campos) throws Exception {
+        String json = "{\"nome\":\"Atleta Mínimo\",\"email\":\"" + atleta.getEmail() + "\"," + campos + "}";
+        atletaService.updateAtleta(atleta.getId(), objectMapper.readValue(json, AtletaInputDto.class));
+    }
+
+    private Atleta recarregar(Atleta atleta) {
+        return atletaRepository.findByIdAndTenantId(atleta.getId(), tenantId).orElseThrow();
+    }
+
+    private void rascunho(Atleta atleta) {
+        PerfilOnboardingAtleta rascunho = new PerfilOnboardingAtleta();
+        rascunho.setAtleta(atleta);
+        rascunho.setTenantId(tenantId);
+        rascunho.setDispositivoMarca(DispositivoMarca.GARMIN);
+        rascunho.setTemLesao(false);
+        perfilRepository.save(rascunho);
+        when(atletaResolver.resolverAtletaIdAtual()).thenReturn(atleta.getId());
+    }
+
+    private Atleta comSeteCampos() {
+        Atleta atleta = minimo();
+        atleta.setObjetivo("Correr 5km");
+        atleta.setDiasDisponiveis(List.of(DiaSemana.SEGUNDA, DiaSemana.SABADO));
+        atleta.setDiaPreferidoLongo(DiaSemana.SABADO);
+        atleta.setDataNascimento(LocalDate.of(1990, 1, 1));
+        atleta.setSexo(Sexo.FEMININO);
+        atleta.setPesoKg(new BigDecimal("60"));
+        atleta.setAlturaCm(new BigDecimal("165"));
+        return atletaRepository.save(atleta);
     }
 
     private Atleta minimo() {
