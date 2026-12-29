@@ -9,7 +9,10 @@ import br.com.menthoros.backend.dto.output.TreinoRealizadoOutputDto;
 import br.com.menthoros.backend.entity.*;
 import br.com.menthoros.backend.enums.DiaSemana;
 import br.com.menthoros.backend.enums.FonteDados;
+import br.com.menthoros.backend.enums.PlanLinkState;
 import br.com.menthoros.backend.enums.PlanoStatus;
+import br.com.menthoros.backend.enums.ReconciliationStatus;
+import br.com.menthoros.backend.enums.StatusSincronizacao;
 import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
 import br.com.menthoros.backend.exception.DomainNotFoundException;
 import br.com.menthoros.backend.exception.DomainRuleViolationException;
@@ -627,6 +630,8 @@ public class TreinoServiceImpl implements TreinoService {
     }
 
     private static final String CRIADO_POR_ATLETA = "ATLETA";
+    /** Autor da conciliação automática; o resto é triagem humana (mesma convenção de AdherenceCalculator). */
+    private static final String ATOR_SISTEMA = "SYSTEM";
 
     /**
      * Registra treino executado manualmente pelo próprio atleta.
@@ -740,6 +745,9 @@ public class TreinoServiceImpl implements TreinoService {
      * <p><b>Side Effects:</b> NONE.
      * <p><b>Tenant-aware:</b> YES — filtra por tenantId na query.
      *
+     * <p>Só esta leitura preenche {@code planLink} (fix-athlete-activity-link-visibility, D6/D7), com
+     * no máximo duas consultas de planejados por requisição, qualquer que seja o tamanho da lista.
+     *
      * @param atletaId ID do atleta
      * @param dias     janela de consulta (limitado a 30 internamente)
      * @return lista de treinos realizados no período, ordenada por data DESC
@@ -749,12 +757,48 @@ public class TreinoServiceImpl implements TreinoService {
     public List<TreinoRealizadoOutputDto> listarTreinosRecentes(UUID atletaId, int dias) {
         int diasEfetivos = Math.min(dias, TreinoService.MAX_JANELA_DIAS);
         LocalDate hoje = LocalDate.now();
+        LocalDate inicio = hoje.minusDays(diasEfetivos);
         UUID tenantId = TenantContext.getRequiredTenantId();
-        return treinoRealizadoRepository
-                .findByAtletaIdAndTenantIdAndDataTreinoBetween(atletaId, tenantId, hoje.minusDays(diasEfetivos), hoje)
-                .stream()
-                .map(treinoMapper::toOutputDto)
+        List<TreinoRealizado> realizados = treinoRealizadoRepository
+                .findByAtletaIdAndTenantIdAndDataTreinoBetween(atletaId, tenantId, inicio, hoje);
+        if (realizados.isEmpty()) {
+            return List.of();
+        }
+        Set<UUID> vinculados = realizados.stream()
+                .map(TreinoRealizado::getTreinoPlanejado)
+                .filter(Objects::nonNull)
+                .map(TreinoPlanejado::getId)
+                .collect(Collectors.toSet());
+        Set<UUID> vinculadosVisiveis = vinculados.isEmpty() ? Set.of()
+                : new HashSet<>(treinoPlanejadoRepository.findIdsVisiveisAoAtleta(atletaId, tenantId, vinculados));
+        Set<LocalDate> diasComPlanejadoLivre = new HashSet<>(
+                treinoPlanejadoRepository.findDiasComPlanejadoLivreVisivel(atletaId, tenantId, inicio, hoje));
+        return realizados.stream()
+                .map(r -> treinoMapper.toOutputDto(r)
+                        .withPlanLink(planLinkDe(r, vinculadosVisiveis, diasComPlanejadoLivre)))
                 .toList();
+    }
+
+    /** Regra de {@code design.md} D7, na ordem dos passos. */
+    private static TreinoRealizadoOutputDto.PlanLink planLinkDe(TreinoRealizado realizado,
+                                                                 Set<UUID> vinculadosVisiveis,
+                                                                 Set<LocalDate> diasComPlanejadoLivre) {
+        if (realizado.getStatusSincronizacao() == StatusSincronizacao.CANCELADO) {
+            return null;
+        }
+        TreinoPlanejado planejado = realizado.getTreinoPlanejado();
+        if (planejado != null) {
+            return vinculadosVisiveis.contains(planejado.getId())
+                    ? new TreinoRealizadoOutputDto.PlanLink(
+                            PlanLinkState.LINKED, planejado.getDataTreino(), planejado.getTipoTreino())
+                    : null;
+        }
+        boolean triadaPeloTreinador = realizado.getReconciliationStatus() == ReconciliationStatus.NAO_PLANEJADO
+                && !ATOR_SISTEMA.equals(realizado.getReconciledBy());
+        if (triadaPeloTreinador || !diasComPlanejadoLivre.contains(realizado.getDataTreino())) {
+            return null;
+        }
+        return new TreinoRealizadoOutputDto.PlanLink(PlanLinkState.UNLINKED, null, null);
     }
 
     private DiaSemana toDiaSemana(LocalDate data) {

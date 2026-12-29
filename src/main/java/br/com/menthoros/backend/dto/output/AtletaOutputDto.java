@@ -24,8 +24,8 @@ public record AtletaOutputDto(
         @Schema(description = "Nome completo do atleta", example = "João Silva")
         String nome,
 
-        @Schema(description = "Idade do atleta em anos", example = "30")
-        int idade,
+        @Schema(description = "Idade do atleta em anos; ausente sem data de nascimento", example = "30")
+        Integer idade,
 
         @Schema(description = "Peso do atleta em quilogramas", example = "75.5")
         BigDecimal pesoKg,

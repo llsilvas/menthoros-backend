@@ -1,6 +1,8 @@
 package br.com.menthoros.backend.controller;
 
 import br.com.menthoros.backend.dto.input.ExecucaoParcialInputDto;
+import br.com.menthoros.backend.dto.input.PartialProposalConfirmInputDto;
+import br.com.menthoros.backend.dto.input.PartialProposalInputDto;
 import br.com.menthoros.backend.dto.input.FeedbackTreinoInputDto;
 import br.com.menthoros.backend.dto.input.PularTreinoInputDto;
 import br.com.menthoros.backend.dto.input.TreinoManualInputDto;
@@ -190,6 +192,60 @@ public class AtletaTreinoController {
             @Valid @RequestBody(required = false) ExecucaoParcialInputDto input) {
         UUID atletaId = atletaProgressService.resolverAtletaIdAtual();
         return ResponseEntity.ok(treinoHojeService.declararParcialHoje(atletaId, input));
+    }
+
+    @PostMapping("/me/treinos/hoje/partial-proposal/confirm")
+    @PreAuthorize("hasAnyRole('ATLETA','ADMIN')")
+    @Operation(summary = "Confirmar a proposta de execução parcial", description = "Grava PARCIAL e a fração da proposta no planejado de hoje, sem criar treino realizado.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Treino de hoje atualizado",
+                    content = @Content(schema = @Schema(implementation = TreinoHojeDto.class))),
+            @ApiResponse(responseCode = "400", description = "Campo obrigatório ausente"),
+            @ApiResponse(responseCode = "401", description = "Token ausente ou inválido"),
+            @ApiResponse(responseCode = "403", description = "Acesso negado — apenas atletas podem usar este endpoint"),
+            @ApiResponse(responseCode = "404", description = "Atleta do usuário autenticado não encontrado"),
+            @ApiResponse(responseCode = "409", description = "O treino de hoje ou a proposta mudou"),
+            @ApiResponse(responseCode = "422", description = "Sem treino hoje ou estado que não aceita a ação")
+    })
+    public ResponseEntity<TreinoHojeDto> confirmPartialProposal(@Valid @RequestBody PartialProposalConfirmInputDto input) {
+        UUID atletaId = atletaProgressService.resolverAtletaIdAtual();
+        return ResponseEntity.ok(treinoHojeService.confirmPartialProposal(atletaId, input));
+    }
+
+    @PostMapping("/me/treinos/hoje/partial-proposal/dismiss")
+    @PreAuthorize("hasAnyRole('ATLETA','ADMIN')")
+    @Operation(summary = "Recusar a proposta de execução parcial", description = "A proposta do planejado não volta; status e atividade não mudam.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Treino de hoje atualizado",
+                    content = @Content(schema = @Schema(implementation = TreinoHojeDto.class))),
+            @ApiResponse(responseCode = "400", description = "Campo obrigatório ausente"),
+            @ApiResponse(responseCode = "401", description = "Token ausente ou inválido"),
+            @ApiResponse(responseCode = "403", description = "Acesso negado — apenas atletas podem usar este endpoint"),
+            @ApiResponse(responseCode = "404", description = "Atleta do usuário autenticado não encontrado"),
+            @ApiResponse(responseCode = "409", description = "O treino de hoje ou a proposta mudou"),
+            @ApiResponse(responseCode = "422", description = "Sem treino hoje ou estado que não aceita a ação")
+    })
+    public ResponseEntity<TreinoHojeDto> dismissPartialProposal(@Valid @RequestBody PartialProposalInputDto input) {
+        UUID atletaId = atletaProgressService.resolverAtletaIdAtual();
+        return ResponseEntity.ok(treinoHojeService.dismissPartialProposal(atletaId, input.plannedWorkoutId()));
+    }
+
+    @PostMapping("/me/treinos/hoje/partial-proposal/shown")
+    @PreAuthorize("hasAnyRole('ATLETA','ADMIN')")
+    @Operation(summary = "Registrar a primeira exibição da proposta", description = "Só a primeira exibição é gravada.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Treino de hoje atualizado",
+                    content = @Content(schema = @Schema(implementation = TreinoHojeDto.class))),
+            @ApiResponse(responseCode = "400", description = "Campo obrigatório ausente"),
+            @ApiResponse(responseCode = "401", description = "Token ausente ou inválido"),
+            @ApiResponse(responseCode = "403", description = "Acesso negado — apenas atletas podem usar este endpoint"),
+            @ApiResponse(responseCode = "404", description = "Atleta do usuário autenticado não encontrado"),
+            @ApiResponse(responseCode = "409", description = "O treino de hoje ou a proposta mudou"),
+            @ApiResponse(responseCode = "422", description = "Sem treino hoje ou estado que não aceita a ação")
+    })
+    public ResponseEntity<TreinoHojeDto> markPartialProposalShown(@Valid @RequestBody PartialProposalInputDto input) {
+        UUID atletaId = atletaProgressService.resolverAtletaIdAtual();
+        return ResponseEntity.ok(treinoHojeService.markPartialProposalShown(atletaId, input.plannedWorkoutId()));
     }
 
     @PostMapping("/me/realizados/{id}/feedback")

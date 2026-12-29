@@ -104,6 +104,8 @@ public interface TreinoRealizadoRepository extends PagingAndSortingRepository<Tr
 
     List<TreinoRealizado> findByAtletaIdOrderByDataTreinoDesc(UUID atletaId);
 
+    List<TreinoRealizado> findByAtletaIdAndTenantIdOrderByDataTreinoDesc(UUID atletaId, UUID tenantId);
+
     /** Treino realizado mais recente do atleta (LIMIT 1 derivado por "Top"). */
     Optional<TreinoRealizado> findTopByAtletaIdOrderByDataTreinoDesc(UUID atletaId);
 
@@ -133,6 +135,16 @@ public interface TreinoRealizadoRepository extends PagingAndSortingRepository<Tr
             + "AND t.dataTreino = :data AND t.treinoPlanejado IS NULL "
             + "AND (t.statusSincronizacao IS NULL OR t.statusSincronizacao <> br.com.menthoros.backend.enums.StatusSincronizacao.CANCELADO)")
     List<TreinoRealizado> findAvulsosDoDia(
+            @Param("atletaId") UUID atletaId, @Param("tenantId") UUID tenantId, @Param("data") LocalDate data);
+
+    /**
+     * Todos os realizados do atleta na data que contam na carga, vinculados ou não: a proposta de parcial
+     * só existe quando há um (add-imported-activity-partial-proposal, D1). Tenant-aware: YES.
+     */
+    @Query("SELECT t FROM TreinoRealizado t WHERE t.atleta.id = :atletaId AND t.tenantId = :tenantId "
+            + "AND t.dataTreino = :data "
+            + "AND (t.statusSincronizacao IS NULL OR t.statusSincronizacao <> br.com.menthoros.backend.enums.StatusSincronizacao.CANCELADO)")
+    List<TreinoRealizado> findDoDiaNaoCancelados(
             @Param("atletaId") UUID atletaId, @Param("tenantId") UUID tenantId, @Param("data") LocalDate data);
 
     /**

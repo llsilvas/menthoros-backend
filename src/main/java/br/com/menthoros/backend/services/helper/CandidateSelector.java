@@ -59,6 +59,12 @@ public class CandidateSelector {
                 })
                 .toList();
 
+        // Dia com parcial confirmado pelo atleta: a atividade (e a cópia de outra fonte) já contou, e não
+        // pode se vincular a um vizinho (add-imported-activity-partial-proposal, D6).
+        if (doTenant.stream().anyMatch(c -> data.equals(c.getDataTreino()) && c.getPartialConfirmedAt() != null)) {
+            return List.of();
+        }
+
         return descartarOcupados(realizado, doTenant).stream()
                 .filter(c -> c.getStatusTreino() != TreinoExecucaoStatus.PARCIAL)
                 .toList();

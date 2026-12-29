@@ -82,6 +82,17 @@ public class TreinoPlanejado extends TreinoBase{
     @Column(name = "fracao_execucao", precision = 4, scale = 3)
     private BigDecimal fracaoExecucao;
 
+    // Proposta de parcial pela importação (add-imported-activity-partial-proposal, D4).
+    @Column(name = "partial_proposal_shown_at")
+    private Instant partialProposalShownAt;
+
+    @Column(name = "partial_proposal_dismissed_at")
+    private Instant partialProposalDismissedAt;
+
+    // Distingue o parcial confirmado do declarado e tira o dia da conciliação automática (D6).
+    @Column(name = "partial_confirmed_at")
+    private Instant partialConfirmedAt;
+
     // Marca da edição depois da aprovação (coach-editar-treino-aprovado, D3); nula = nunca editado.
     @Column(name = "edited_after_approval_at")
     private Instant editedAfterApprovalAt;

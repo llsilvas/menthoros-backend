@@ -13,6 +13,8 @@ import br.com.menthoros.backend.testsupport.AuthWebMvcTestConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -20,6 +22,8 @@ import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -30,10 +34,14 @@ import java.util.UUID;
 import static br.com.menthoros.backend.testsupport.JwtTestSupport.atletaJwt;
 import static br.com.menthoros.backend.testsupport.JwtTestSupport.stubUsuarioAtivo;
 import static br.com.menthoros.backend.testsupport.JwtTestSupport.tecnicoJwt;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -108,18 +116,50 @@ class AtletaPorIdContratoTest {
     }
 
     @Test
-    @DisplayName("PUT sem temLesao responde 400 e não chega ao service")
-    void putSemTemLesaoResponde400() throws Exception {
-        String semTemLesao = """
-                {"nome":"Ana Silva","pesoKg":60.0,"alturaCm":165.0,"objetivo":"Correr 10km",
-                 "nivelExperiencia":"INTERMEDIARIO","diasDisponiveis":["SEGUNDA"]}
-                """;
-
+    @DisplayName("PUT só com nome é aceito")
+    void putSoComNomeAceito() throws Exception {
         mockMvc.perform(put("/api/v1/atletas/{id}", atletaId).with(tecnicoJwt())
-                        .contentType(MediaType.APPLICATION_JSON).content(semTemLesao))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nome\":\"Ana Silva\"}"))
+                .andExpect(status().isOk());
+
+        verify(atletaService).updateAtleta(eq(atletaId), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"nome\":\"Ana\",\"objetivo\":\"  \"}", "{\"nome\":\"Ana\",\"diasDisponiveis\":[]}"})
+    @DisplayName("PUT com objetivo em branco ou sem nenhum dia responde 400")
+    void putComValorVazioResponde400(String corpo) throws Exception {
+        mockMvc.perform(put("/api/v1/atletas/{id}", atletaId).with(tecnicoJwt())
+                        .contentType(MediaType.APPLICATION_JSON).content(corpo))
                 .andExpect(status().isBadRequest());
 
         verifyNoInteractions(atletaService);
+    }
+
+    @Test
+    @DisplayName("POST exige só e-mail e temLesao além do nome")
+    void postContinuaExigindo() throws Exception {
+        mockMvc.perform(post("/api/v1/atletas").with(tecnicoJwt())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nome\":\"Ana Silva\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(result -> assertThat(((MethodArgumentNotValidException) result.getResolvedException())
+                        .getBindingResult().getFieldErrors()).extracting(FieldError::getField)
+                        .containsExactlyInAnyOrder("email", "temLesao"));
+
+        verifyNoInteractions(atletaService);
+    }
+
+    @Test
+    @DisplayName("POST release responde 204 e exige descrição quando há lesão")
+    void liberarParaTreino() throws Exception {
+        mockMvc.perform(post("/api/v1/atletas/{id}/release", atletaId).with(tecnicoJwt())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"temLesao\":false}"))
+                .andExpect(status().isNoContent());
+        for (String corpo : new String[]{"{}", "{\"temLesao\":true}", "{\"temLesao\":true,\"descricaoLesao\":\" \"}"}) {
+            mockMvc.perform(post("/api/v1/atletas/{id}/release", atletaId).with(tecnicoJwt())
+                            .contentType(MediaType.APPLICATION_JSON).content(corpo))
+                    .andExpect(status().isBadRequest());
+        }
     }
 
     private AtletaOutputDto atleta(LocalDate dataNascimento) {

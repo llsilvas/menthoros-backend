@@ -125,6 +125,26 @@ class BatchPlanProcessorTest {
         }
 
         @Test
+        @DisplayName("cadastro pendente leva o motivo ao treinador e não conta para o corte (CA5)")
+        void cadastroPendenteNaoConta() {
+            UUID p1 = atletaValido("P1");
+            UUID p2 = atletaValido("P2");
+            UUID p3 = atletaValido("P3");
+            UUID ok = atletaValido("OK");
+            String motivo = "Cadastro pendente: falta peso.";
+            when(planoService.gerarPlanoTreino(any(), any()))
+                    .thenThrow(new br.com.menthoros.backend.exception.CadastroPendenteException(motivo));
+            org.mockito.Mockito.doReturn(planoComId()).when(planoService).gerarPlanoTreino(eq(ok), any());
+
+            processor.processarLote(jobId, List.of(p1, p2, p3, ok), ModoGeracaoPlano.PROXIMA_SEMANA, tenantId);
+
+            assertThat(errosPersistidos())
+                    .extracting(br.com.menthoros.backend.dto.output.BatchJobStatusOutputDto.BatchErroItemDto::motivo)
+                    .containsExactly(motivo, motivo, motivo);
+            assertThat(geradosPersistidos()).hasSize(1);
+        }
+
+        @Test
         @DisplayName("sucesso no meio zera o contador — falhas esparsas não cortam o lote")
         void sucessoZeraContador() {
             UUID f1 = atletaValido("F1");

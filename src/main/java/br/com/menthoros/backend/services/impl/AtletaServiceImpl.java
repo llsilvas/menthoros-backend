@@ -3,6 +3,7 @@ package br.com.menthoros.backend.services.impl;
 import br.com.menthoros.backend.domain.billing.AthleteBilling;
 import br.com.menthoros.backend.domain.injury.InjuryClearanceRule;
 import br.com.menthoros.backend.dto.input.AtletaInputDto;
+import br.com.menthoros.backend.dto.input.LiberacaoTreinoInputDto;
 import br.com.menthoros.backend.dto.output.AtletaOutputDto;
 import br.com.menthoros.backend.entity.Assessoria;
 import br.com.menthoros.backend.entity.Atleta;
@@ -18,6 +19,7 @@ import br.com.menthoros.backend.repository.AssessoriaRepository;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.PlanoMetadadosRepository;
 import br.com.menthoros.backend.repository.specification.AtletaSpecification;
+import br.com.menthoros.backend.services.helper.CadastroAtletaService;
 import br.com.menthoros.backend.services.AthleteContractService;
 import br.com.menthoros.backend.services.InjuryClearanceService;
 import br.com.menthoros.backend.services.AtletaService;
@@ -46,6 +48,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class AtletaServiceImpl implements AtletaService {
 
+    private final CadastroAtletaService cadastroAtletaService;
     private final AtletaRepository atletaRepository;
     private final AssessoriaRepository assessoriaRepository;
     private final AtletaMapper atletaMapper;
@@ -106,11 +109,19 @@ public class AtletaServiceImpl implements AtletaService {
         Atleta entity = atletaMapper.toEntity(atletaInputDto);
         entity.setAtivo(AtletaStatus.ATIVO);
         entity.setAssessoria(assessoria);
+        entity.setRequiresOnboarding(true);
+        if (entity.getNivelExperiencia() == null) {
+            entity.setNivelExperiencia(NivelExperiencia.INICIANTE);
+        }
         return atletaRepository.save(entity);
     }
 
     /**
      * Atualiza um atleta existente do tenant da requisição atual.
+     *
+     * <p>Exceção à convenção de PUT como substituição: campo ausente preserva o valor atual, para que um
+     * formulário desatualizado não apague dado nem libere lesão. O dia longo que ficar fora dos dias
+     * enviados é limpo.</p>
      *
      * Idempotent: YES — Atualizar com os mesmos dados produz o mesmo resultado (com
      *   {@code temLesao = false} a descrição do payload é ignorada, então repetir a liberação não
@@ -134,13 +145,9 @@ public class AtletaServiceImpl implements AtletaService {
             @CacheEvict(value = "metadados-atleta", key = "#id + '_' + " + TENANT_KEY, condition = HAS_TENANT)
     })
     public AtletaOutputDto updateAtleta(UUID id, AtletaInputDto atletaInputDto) {
-        // null contaria como "sem lesão" e liberaria a lesão ativa sem ninguém pedir
-        if (atletaInputDto.temLesao() == null) {
-            throw new IllegalArgumentException("temLesao é obrigatório");
-        }
         UUID tenantId = TenantContext.getRequiredTenantId();
 
-        // o payload traz temLesao inteiro: toda edição lê com trava, senão sobrescreve um reporte commitado no meio (D7)
+        // toda edição lê com trava, senão o save sobrescreve um reporte commitado no meio (D7)
         Atleta atleta = atletaRepository.findByIdAndTenantIdForUpdate(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Atleta não encontrado: " + id));
 
@@ -151,12 +158,46 @@ public class AtletaServiceImpl implements AtletaService {
         }
 
         atletaMapper.updateEntity(atletaInputDto, atleta);
-        InjuryClearanceRule.apply(atleta, tinhaLesao, descricaoAnterior, LocalDate.now(clock));
+        if (atletaInputDto.diasDisponiveis() != null && atleta.getDiaPreferidoLongo() != null
+                && !atleta.getDiasDisponiveis().contains(atleta.getDiaPreferidoLongo())) {
+            atleta.setDiaPreferidoLongo(null);
+        }
+        // sem campos de lesão no payload a regra não roda: ela limparia a descrição de quem não tem lesão ativa
+        if (atletaInputDto.temLesao() != null || atletaInputDto.descricaoLesao() != null) {
+            InjuryClearanceRule.apply(atleta, tinhaLesao, descricaoAnterior, LocalDate.now(clock));
+        }
         if (tinhaLesao && !Boolean.TRUE.equals(atleta.getTemLesao())) {
             log.info("Lesão liberada: atletaId={}, data={}", atleta.getId(), atleta.getDataUltimaLesao());
         }
+        cadastroAtletaService.encerrarSePronto(atleta, false);
         Atleta saved = atletaRepository.save(atleta);
         return comCobranca(atletaMapper.toOutputDto(saved));
+    }
+
+    @Transactional
+    @Override
+    @Caching(evict = {
+            @CacheEvict(value = "atletas", key = "#id + '_' + " + TENANT_KEY, condition = HAS_TENANT),
+            @CacheEvict(value = "atletas-list", key = TENANT_KEY, condition = HAS_TENANT),
+            @CacheEvict(value = "metadados-atleta", key = "#id + '_' + " + TENANT_KEY, condition = HAS_TENANT)
+    })
+    public void liberarParaTreino(UUID id, LiberacaoTreinoInputDto input) {
+        UUID tenantId = TenantContext.getRequiredTenantId();
+        Atleta atleta = atletaRepository.findByIdAndTenantIdForUpdate(id, tenantId)
+                .filter(a -> a.getAtivo() != AtletaStatus.INATIVO)
+                .orElseThrow(() -> new ResourceNotFoundException("Atleta não encontrado: " + id));
+        CadastroAtletaService.exigirCamposParaLiberar(atleta);
+
+        if (input.temLesao()) {
+            if (Boolean.TRUE.equals(atleta.getTemLesao())) {
+                injuryClearanceService.cancelarPedidoDeLiberacao(atleta);
+                log.info("Descrição de lesão ativa substituída na liberação: atletaId={}", id);
+            }
+            atleta.setTemLesao(true);
+            atleta.setDescricaoLesao(input.descricaoLesao().strip());
+        }
+        cadastroAtletaService.encerrarSePronto(atleta, true);
+        atletaRepository.save(atleta);
     }
 
     /**

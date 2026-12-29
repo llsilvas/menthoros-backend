@@ -60,6 +60,7 @@ public class PlanGenerationContextLoader {
 
     private static final int JANELA_HISTORICO_DIAS = 42;
 
+    private final CadastroAtletaService cadastroAtletaService;
     private final AtletaRepository atletaRepository;
     private final PlanoMetadadosService planoMetadadosService;
     private final TreinoRealizadoRepository treinoRealizadoRepository;
@@ -236,6 +237,8 @@ public class PlanGenerationContextLoader {
                     "Não é possível gerar plano para atleta inativo. Status: " +
                     (atleta.getAtivo() != null ? atleta.getAtivo().getLabel() : "INDEFINIDO"));
         }
+        // antes das demais checagens: o pendente recebe o motivo completo, não só o primeiro campo
+        cadastroAtletaService.exigirCadastroCompleto(atleta);
         if (atleta.getDiasDisponiveis() == null || atleta.getDiasDisponiveis().isEmpty()) {
             throw new DomainRuleViolationException(
                     "Não é possível gerar plano sem dias disponíveis. " +

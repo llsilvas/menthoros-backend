@@ -71,6 +71,7 @@ class CoachDashboardServiceImplTest {
     private static final LocalDate INICIO_SEMANA = LocalDate.of(2026, 6, 15); // segunda
     private static final LocalDate FIM_SEMANA = LocalDate.of(2026, 6, 21);    // domingo
 
+    @Mock private br.com.menthoros.backend.repository.PerfilOnboardingAtletaRepository perfilOnboardingAtletaRepository;
     @Mock private AtletaRepository atletaRepository;
     @Mock private MetricasDiariasRepository metricasDiariasRepository;
     @Mock private PlanoMetadadosRepository planoMetadadosRepository;
@@ -89,7 +90,7 @@ class CoachDashboardServiceImplTest {
         tenantId = UUID.randomUUID();
         TenantContext.setTenantId(tenantId);
         Clock clock = Clock.fixed(Instant.parse("2026-06-17T12:00:00Z"), ZoneOffset.UTC);
-        service = new CoachDashboardServiceImpl(
+        service = new CoachDashboardServiceImpl(perfilOnboardingAtletaRepository,
                 atletaRepository, metricasDiariasRepository, planoMetadadosRepository,
                 treinoRealizadoRepository, treinoPlanejadoRepository, atletaProgressService,
                 coachAttentionQueueService, athleteContractService, sugestaoCoachRepository, clock);
@@ -112,6 +113,22 @@ class CoachDashboardServiceImplTest {
     @Nested
     @DisplayName("getRoster")
     class GetRoster {
+
+        @Test
+        @DisplayName("onboarding dos pendentes é lido numa consulta só, não uma por atleta")
+        void onboardingSemConsultaPorAtleta() {
+            Atleta um = atletaRoster("um", AtletaStatus.ATIVO, 5.0, HOJE);
+            Atleta dois = atletaRoster("dois", AtletaStatus.ATIVO, 5.0, HOJE);
+            um.setRequiresOnboarding(true);
+            dois.setRequiresOnboarding(true);
+            when(atletaRepository.findAtivosByTenantIdOrderByNome(tenantId)).thenReturn(List.of(um, dois));
+
+            service.getRoster();
+
+            verify(perfilOnboardingAtletaRepository, times(1))
+                    .findAtletaIdsComOnboardingConcluido(tenantId, List.of(um.getId(), dois.getId()));
+            org.mockito.Mockito.verifyNoMoreInteractions(perfilOnboardingAtletaRepository);
+        }
 
         @Test
         @DisplayName("deriva status por TSB, inatividade e AtletaStatus")

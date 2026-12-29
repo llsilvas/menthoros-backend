@@ -9,6 +9,9 @@ import br.com.menthoros.backend.entity.PlanoSemanal;
 import br.com.menthoros.backend.entity.TreinoPlanejado;
 import br.com.menthoros.backend.entity.TreinoRealizado;
 import br.com.menthoros.backend.enums.FonteDados;
+import br.com.menthoros.backend.enums.PlanLinkState;
+import br.com.menthoros.backend.enums.ReconciliationStatus;
+import br.com.menthoros.backend.enums.TipoTreino;
 import br.com.menthoros.backend.enums.StatusSincronizacao;
 import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
 import br.com.menthoros.backend.events.TreinoRegistradoEvent;
@@ -42,8 +45,10 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -110,6 +115,151 @@ class TreinoServiceImplTest {
     @AfterEach
     void tearDownTenant() {
         TenantContext.clear();
+    }
+
+    @Nested
+    @DisplayName("listarTreinosRecentes")
+    class ListarTreinosRecentes {
+
+        private final UUID atletaId = UUID.randomUUID();
+        private final LocalDate hoje = LocalDate.now();
+
+        @Test
+        @DisplayName("A1/A5: vinculada a planejado visível traz LINKED com data e tipo, mesmo fora da janela")
+        void vinculadaVisivelTrazDataETipo() {
+            TreinoPlanejado planejado = planejado(hoje.minusDays(12), TipoTreino.INTERVALADO);
+            TreinoRealizado realizado = realizado(hoje.minusDays(1));
+            realizado.setTreinoPlanejado(planejado);
+            listaCom(realizado);
+            when(treinoPlanejadoRepository.findIdsVisiveisAoAtleta(eq(atletaId), eq(tenantId), eq(Set.of(planejado.getId()))))
+                    .thenReturn(List.of(planejado.getId()));
+            diasLivres();
+
+            TreinoRealizadoOutputDto.PlanLink link = treinoService.listarTreinosRecentes(atletaId, 7).get(0).planLink();
+
+            assertThat(link).isEqualTo(new TreinoRealizadoOutputDto.PlanLink(
+                    PlanLinkState.LINKED, hoje.minusDays(12), TipoTreino.INTERVALADO));
+        }
+
+        @Test
+        @DisplayName("N1/N5/N6: planejado vinculado fora da visibilidade do atleta não expõe nada")
+        void vinculadaNaoVisivelNaoExpoe() {
+            TreinoPlanejado planejado = planejado(hoje, TipoTreino.CONTINUO);
+            TreinoRealizado realizado = realizado(hoje);
+            realizado.setTreinoPlanejado(planejado);
+            listaCom(realizado);
+            when(treinoPlanejadoRepository.findIdsVisiveisAoAtleta(eq(atletaId), eq(tenantId), any()))
+                    .thenReturn(List.of());
+            diasLivres(hoje);
+
+            assertThat(treinoService.listarTreinosRecentes(atletaId, 7).get(0).planLink()).isNull();
+        }
+
+        @Test
+        @DisplayName("A2: sem vínculo em dia com planejado livre e devido traz UNLINKED sem data nem tipo")
+        void semVinculoEmDiaComPlanoTrazUnlinked() {
+            listaCom(realizado(hoje.minusDays(2)));
+            diasLivres(hoje.minusDays(2));
+
+            assertThat(treinoService.listarTreinosRecentes(atletaId, 7).get(0).planLink())
+                    .isEqualTo(new TreinoRealizadoOutputDto.PlanLink(PlanLinkState.UNLINKED, null, null));
+            verify(treinoPlanejadoRepository, never()).findIdsVisiveisAoAtleta(any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("A6/N7/N9: sem vínculo em dia sem planejado livre e devido não traz estado")
+        void semVinculoEmDiaSemPlanoNaoTrazEstado() {
+            listaCom(realizado(hoje.minusDays(2)));
+            diasLivres(hoje.minusDays(3));
+
+            assertThat(treinoService.listarTreinosRecentes(atletaId, 7).get(0).planLink()).isNull();
+        }
+
+        @Test
+        @DisplayName("N8: triada pelo treinador como não planejada não traz estado; a do sistema segue A2")
+        void triagemDoTreinadorNaoTrazEstado() {
+            TreinoRealizado doTreinador = realizado(hoje);
+            doTreinador.setReconciliationStatus(ReconciliationStatus.NAO_PLANEJADO);
+            doTreinador.setReconciledBy(UUID.randomUUID().toString());
+            TreinoRealizado doSistema = realizado(hoje);
+            doSistema.setReconciliationStatus(ReconciliationStatus.NAO_PLANEJADO);
+            doSistema.setReconciledBy("SYSTEM");
+            listaCom(doTreinador, doSistema);
+            diasLivres(hoje);
+
+            List<TreinoRealizadoOutputDto> lista = treinoService.listarTreinosRecentes(atletaId, 7);
+
+            assertThat(lista.get(0).planLink()).isNull();
+            assertThat(lista.get(1).planLink().state()).isEqualTo(PlanLinkState.UNLINKED);
+        }
+
+        @Test
+        @DisplayName("N10: atividade cancelada na origem não traz estado, vinculada ou não")
+        void canceladaNaoTrazEstado() {
+            TreinoPlanejado planejado = planejado(hoje, TipoTreino.CONTINUO);
+            TreinoRealizado vinculada = realizado(hoje);
+            vinculada.setTreinoPlanejado(planejado);
+            vinculada.setStatusSincronizacao(StatusSincronizacao.CANCELADO);
+            TreinoRealizado avulsa = realizado(hoje);
+            avulsa.setStatusSincronizacao(StatusSincronizacao.CANCELADO);
+            listaCom(vinculada, avulsa);
+            when(treinoPlanejadoRepository.findIdsVisiveisAoAtleta(eq(atletaId), eq(tenantId), any()))
+                    .thenReturn(List.of(planejado.getId()));
+            diasLivres(hoje);
+
+            List<TreinoRealizadoOutputDto> lista = treinoService.listarTreinosRecentes(atletaId, 7);
+
+            assertThat(lista).hasSize(2).allSatisfy(dto -> assertThat(dto.planLink()).isNull());
+        }
+
+        @Test
+        @DisplayName("N11: duas atividades sem vínculo com um planejado livre no dia trazem as duas UNLINKED")
+        void duasSemVinculoNoMesmoDia() {
+            listaCom(realizado(hoje), realizado(hoje));
+            diasLivres(hoje);
+
+            assertThat(treinoService.listarTreinosRecentes(atletaId, 7))
+                    .extracting(dto -> dto.planLink().state())
+                    .containsExactly(PlanLinkState.UNLINKED, PlanLinkState.UNLINKED);
+        }
+
+        @Test
+        @DisplayName("N3: lista vazia não consulta planejados")
+        void listaVaziaNaoConsultaPlanejados() {
+            when(treinoRealizadoRepository.findByAtletaIdAndTenantIdAndDataTreinoBetween(
+                    eq(atletaId), eq(tenantId), any(), any())).thenReturn(List.of());
+
+            assertThat(treinoService.listarTreinosRecentes(atletaId, 7)).isEmpty();
+            verifyNoInteractions(treinoPlanejadoRepository);
+        }
+
+        private void listaCom(TreinoRealizado... realizados) {
+            when(treinoRealizadoRepository.findByAtletaIdAndTenantIdAndDataTreinoBetween(
+                    atletaId, tenantId, hoje.minusDays(7), hoje)).thenReturn(List.of(realizados));
+            for (TreinoRealizado r : realizados) {
+                when(treinoMapper.toOutputDto(r)).thenReturn(outputStub(r.getId()));
+            }
+        }
+
+        private void diasLivres(LocalDate... dias) {
+            when(treinoPlanejadoRepository.findDiasComPlanejadoLivreVisivel(atletaId, tenantId, hoje.minusDays(7), hoje))
+                    .thenReturn(List.of(dias));
+        }
+
+        private TreinoRealizado realizado(LocalDate data) {
+            TreinoRealizado r = new TreinoRealizado();
+            r.setId(UUID.randomUUID());
+            r.setDataTreino(data);
+            return r;
+        }
+
+        private TreinoPlanejado planejado(LocalDate data, TipoTreino tipo) {
+            TreinoPlanejado tp = new TreinoPlanejado();
+            tp.setId(UUID.randomUUID());
+            tp.setDataTreino(data);
+            tp.setTipoTreino(tipo);
+            return tp;
+        }
     }
 
     @Nested

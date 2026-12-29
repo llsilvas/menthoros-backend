@@ -27,6 +27,7 @@ import br.com.menthoros.backend.services.onboarding.OnboardingDraftInput;
 import br.com.menthoros.backend.services.onboarding.OnboardingService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -101,7 +102,7 @@ class OnboardingControllerTest {
             OnboardingDraftInput draftInput = draftInput();
             PerfilOnboardingAtleta perfil = new PerfilOnboardingAtleta();
             when(onboardingMapper.toDraftInput(any(), eq(false))).thenReturn(draftInput);
-            when(onboardingService.salvarRascunho(eq(atletaId), eq(tenantId), any(), eq(false))).thenReturn(perfil);
+            when(onboardingService.salvarRascunho(eq(atletaId), eq(tenantId), any())).thenReturn(perfil);
             when(onboardingMapper.toOutputDto(perfil)).thenReturn(stubOutputDto());
 
             mockMvc.perform(post("/api/v1/atletas/{atletaId}/onboarding", atletaId)
@@ -110,7 +111,7 @@ class OnboardingControllerTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.status").value("RASCUNHO"));
 
-            verify(onboardingService).salvarRascunho(eq(atletaId), eq(tenantId), any(), eq(false));
+            verify(onboardingService).salvarRascunho(eq(atletaId), eq(tenantId), any());
         }
 
         @Test
@@ -118,7 +119,7 @@ class OnboardingControllerTest {
         void retorna200QuandoSemMarca() throws Exception {
             PerfilOnboardingAtleta perfil = new PerfilOnboardingAtleta();
             when(onboardingMapper.toDraftInput(any(), eq(false))).thenReturn(draftInput());
-            when(onboardingService.salvarRascunho(eq(atletaId), eq(tenantId), any(), eq(false))).thenReturn(perfil);
+            when(onboardingService.salvarRascunho(eq(atletaId), eq(tenantId), any())).thenReturn(perfil);
             when(onboardingMapper.toOutputDto(perfil)).thenReturn(stubOutputDto());
 
             mockMvc.perform(post("/api/v1/atletas/{atletaId}/onboarding", atletaId)
@@ -128,11 +129,11 @@ class OnboardingControllerTest {
         }
 
         @Test
-        @DisplayName("passa chamadorEhCoach=true quando o usuário tem role TECNICO")
-        void passaFlagCoachQuandoRoleTecnico() throws Exception {
+        @DisplayName("quem também é treinador salva como atleta, com a checagem de posse (CA11)")
+        void treinadorSalvaComoAtleta() throws Exception {
             setTecnicoAuth();
-            when(onboardingMapper.toDraftInput(any(), eq(true))).thenReturn(draftInput());
-            when(onboardingService.salvarRascunho(eq(atletaId), eq(tenantId), any(), eq(true)))
+            when(onboardingMapper.toDraftInput(any(), eq(false))).thenReturn(draftInput());
+            when(onboardingService.salvarRascunho(eq(atletaId), eq(tenantId), any()))
                     .thenReturn(new PerfilOnboardingAtleta());
             when(onboardingMapper.toOutputDto(any())).thenReturn(stubOutputDto());
 
@@ -141,14 +142,23 @@ class OnboardingControllerTest {
                             .content(bodyValido()))
                     .andExpect(status().isOk());
 
-            verify(onboardingService).salvarRascunho(eq(atletaId), eq(tenantId), any(), eq(true));
+            verify(onboardingService).salvarRascunho(eq(atletaId), eq(tenantId), any());
+        }
+
+        @Test
+        @DisplayName("POST de rascunho e conclusão aceitam só a role ATLETA")
+        void escritaSoDoAtleta() {
+            assertThat(java.util.Arrays.stream(br.com.menthoros.backend.controller.OnboardingController.class.getMethods())
+                    .filter(m -> m.getName().equals("salvarRascunho") || m.getName().equals("concluirOnboarding"))
+                    .map(m -> m.getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class).value()))
+                    .containsExactly("hasRole('ATLETA')", "hasRole('ATLETA')");
         }
 
         @Test
         @DisplayName("403 quando atleta tenta editar onboarding de outro (AccessDeniedException do service)")
         void retorna403QuandoAccessDenied() throws Exception {
             when(onboardingMapper.toDraftInput(any(), anyBoolean())).thenReturn(draftInput());
-            when(onboardingService.salvarRascunho(any(), any(), any(), anyBoolean()))
+            when(onboardingService.salvarRascunho(any(), any(), any()))
                     .thenThrow(new AccessDeniedException("Atleta so pode acessar o proprio onboarding"));
 
             mockMvc.perform(post("/api/v1/atletas/{atletaId}/onboarding", atletaId)
@@ -193,7 +203,7 @@ class OnboardingControllerTest {
         void retorna200QuandoDadosValidos() throws Exception {
             OnboardingConclusionResult resultado = conclusionResult();
             when(onboardingService.concluirOnboarding(
-                    eq(atletaId), eq(tenantId), eq(false), any(), any(), any(), any(), any()))
+                    eq(atletaId), eq(tenantId), any(), any(), any(), any(), any()))
                     .thenReturn(resultado);
             when(onboardingMapper.toConclusaoOutputDto(resultado)).thenReturn(conclusaoOutputDto());
 
@@ -214,7 +224,7 @@ class OnboardingControllerTest {
         void retorna200SemProva() throws Exception {
             OnboardingConclusionResult resultado = conclusionResult();
             when(onboardingService.concluirOnboarding(
-                    eq(atletaId), eq(tenantId), eq(false), isNull(), isNull(), isNull(), isNull(), isNull()))
+                    eq(atletaId), eq(tenantId), isNull(), isNull(), isNull(), isNull(), isNull()))
                     .thenReturn(resultado);
             when(onboardingMapper.toConclusaoOutputDto(resultado)).thenReturn(conclusaoOutputDto());
 
@@ -229,7 +239,7 @@ class OnboardingControllerTest {
         @DisplayName("409 quando Atleta foi editado depois do início do rascunho (DomainConflictException)")
         void retorna409QuandoConflito() throws Exception {
             when(onboardingService.concluirOnboarding(
-                    eq(atletaId), eq(tenantId), eq(false), any(), any(), any(), any(), any()))
+                    eq(atletaId), eq(tenantId), any(), any(), any(), any(), any()))
                     .thenThrow(new br.com.menthoros.backend.exception.DomainConflictException("conflito"));
 
             mockMvc.perform(post("/api/v1/atletas/{atletaId}/onboarding/concluir", atletaId)

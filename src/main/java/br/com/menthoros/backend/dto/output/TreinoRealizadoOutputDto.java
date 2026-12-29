@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import br.com.menthoros.backend.entity.TempoEmZonas;
 import br.com.menthoros.backend.enums.DiaSemana;
 import br.com.menthoros.backend.enums.FonteDados;
+import br.com.menthoros.backend.enums.PlanLinkState;
 import br.com.menthoros.backend.enums.Sensacao;
 import br.com.menthoros.backend.enums.TipoTreino;
 import br.com.menthoros.backend.enums.TreinoExecucaoStatus;
@@ -179,8 +180,84 @@ public record TreinoRealizadoOutputDto(
 
         @Schema(description = "Tempo em cada zona de FC, com os limites vigentes no import; ausente quando "
                         + "não há amostras de FC ou o atleta não tem zonas confiáveis")
-        TempoEmZonas tempoEmZonas
+        TempoEmZonas tempoEmZonas,
+
+        @Schema(description = "Vínculo da atividade com o treino planejado, só na lista do atleta "
+                        + "(GET /api/v1/atletas/me/treinos); ausente quando não há o que mostrar e em todas as outras respostas")
+        PlanLink planLink
 ) {
+
+    /**
+     * Vínculo da atividade com o planejado, na leitura do atleta (fix-athlete-activity-link-visibility, D6).
+     * {@code UNLINKED} não traz data nem tipo; o estado interno de conciliação nunca entra aqui (A7).
+     */
+    @Schema(description = "Vínculo da atividade com o treino planejado")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record PlanLink(
+            @Schema(description = "LINKED: vinculada a um planejado visível; UNLINKED: não vinculada em dia com treino planejado", example = "LINKED")
+            PlanLinkState state,
+            @Schema(description = "Data do treino planejado (só em LINKED)", example = "2026-12-22")
+            LocalDate plannedDate,
+            @Schema(description = "Tipo do treino planejado (só em LINKED)", example = "CONTINUO")
+            TipoTreino plannedType
+    ) {}
+
+    /** Antes de {@code planLink} (fix-athlete-activity-link-visibility, D6) — o mapper e os testes posicionais seguem sem o campo. */
+    public TreinoRealizadoOutputDto(UUID id,
+                                    LocalDate dataTreino,
+                                    DiaSemana diaSemana,
+                                    TipoTreino tipoTreino,
+                                    String descricao,
+                                    String zonaAlvo,
+                                    String duracaoMin,
+                                    Double distanciaKm,
+                                    String ritmoAlvo,
+                                    String paceMedia,
+                                    Integer elevacaoGanhoMetros,
+                                    Integer elevacaoPerdaMetros,
+                                    String observacao,
+                                    Integer fcMedia,
+                                    Integer fcMax,
+                                    Integer cadenciaMedia,
+                                    Integer potenciaMedia,
+                                    Double velocidadeMedia,
+                                    Integer percepcaoEsforco,
+                                    Integer tssCalculado,
+                                    String metodoCalculoTss,
+                                    Double intensidadeReal,
+                                    RunningDynamicsOutputDto runningDynamics,
+                                    Double decouplingPercentual,
+                                    DecouplingResultadoDto decoupling,
+                                    LapEfficiencySeriesDto serieEficiencia,
+                                    String feedbackAtleta,
+                                    Integer qualidadeSonoNoiteAnterior,
+                                    Integer nivelEstresse,
+                                    Integer nivelDor,
+                                    Integer nivelFadiga,
+                                    Integer nivelRecuperacao,
+                                    FonteDados fonteDados,
+                                    String deviceName,
+                                    boolean temTrajeto,
+                                    boolean esteira,
+                                    TreinoExecucaoStatus status,
+                                    String externalId,
+                                    List<EtapaRealizadaOutputDto> etapasRealizadas,
+                                    SugestaoReclassificacaoDto sugestaoReclassificacao,
+                                    List<Sensacao> sensacoes,
+                                    LocalDateTime feedbackRegistradoEm,
+                                    Double velocidadeMaxKmh,
+                                    Double temperaturaMinC,
+                                    Double temperaturaMaxC,
+                                    Integer elapsedTimeSeg,
+                                    TempoEmZonas tempoEmZonas) {
+        this(id, dataTreino, diaSemana, tipoTreino, descricao, zonaAlvo, duracaoMin, distanciaKm, ritmoAlvo, paceMedia, elevacaoGanhoMetros, elevacaoPerdaMetros, observacao, fcMedia, fcMax, cadenciaMedia, potenciaMedia, velocidadeMedia, percepcaoEsforco, tssCalculado, metodoCalculoTss, intensidadeReal, runningDynamics, decouplingPercentual, decoupling, serieEficiencia, feedbackAtleta, qualidadeSonoNoiteAnterior, nivelEstresse, nivelDor, nivelFadiga, nivelRecuperacao, fonteDados, deviceName, temTrajeto, esteira, status, externalId, etapasRealizadas, sugestaoReclassificacao, sensacoes, feedbackRegistradoEm, velocidadeMaxKmh, temperaturaMinC, temperaturaMaxC, elapsedTimeSeg, tempoEmZonas, null);
+    }
+
+    /** Cópia com o vínculo; só a lista do atleta preenche (D6). */
+    public TreinoRealizadoOutputDto withPlanLink(PlanLink planLink) {
+        return new TreinoRealizadoOutputDto(id, dataTreino, diaSemana, tipoTreino, descricao, zonaAlvo, duracaoMin, distanciaKm, ritmoAlvo, paceMedia, elevacaoGanhoMetros, elevacaoPerdaMetros, observacao, fcMedia, fcMax, cadenciaMedia, potenciaMedia, velocidadeMedia, percepcaoEsforco, tssCalculado, metodoCalculoTss, intensidadeReal, runningDynamics, decouplingPercentual, decoupling, serieEficiencia, feedbackAtleta, qualidadeSonoNoiteAnterior, nivelEstresse, nivelDor, nivelFadiga, nivelRecuperacao, fonteDados, deviceName, temTrajeto, esteira, status, externalId, etapasRealizadas, sugestaoReclassificacao, sensacoes, feedbackRegistradoEm, velocidadeMaxKmh, temperaturaMinC, temperaturaMaxC, elapsedTimeSeg, tempoEmZonas, planLink);
+    }
+
 
     /** Antes de {@code esteira} (add-activity-treadmill-flag, D5) — mantém os testes que constroem o record posicionalmente. */
     public TreinoRealizadoOutputDto(UUID id,

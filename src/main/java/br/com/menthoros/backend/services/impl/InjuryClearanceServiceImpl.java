@@ -176,6 +176,12 @@ public class InjuryClearanceServiceImpl implements InjuryClearanceService {
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void cancelarPedidoDeLiberacao(Atleta atleta) {
+        pedidoPendente(atleta).ifPresent(p -> resolver(p, ClearanceRequestStatus.CANCELLED));
+    }
+
+    @Override
     public void anonimizarTextos(UUID atletaId) {
         UUID tenantId = TenantContext.getRequiredTenantId();
         int eventos = eventRepository.anonimizarTextos(tenantId, atletaId);

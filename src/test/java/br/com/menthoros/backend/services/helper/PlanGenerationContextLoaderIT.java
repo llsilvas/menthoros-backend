@@ -51,6 +51,7 @@ class PlanGenerationContextLoaderIT extends AbstractIntegrationTest {
     @Autowired private AssessoriaRepository assessoriaRepository;
     @Autowired private AtletaRepository atletaRepository;
     @Autowired private ProvaRepository provaRepository;
+    @Autowired private br.com.menthoros.backend.repository.PerfilOnboardingAtletaRepository perfilOnboardingAtletaRepository;
 
     private Assessoria assessoria;
     private Atleta atleta;
@@ -117,6 +118,22 @@ class PlanGenerationContextLoaderIT extends AbstractIntegrationTest {
         assertThat(ctx.metaDados().getId()).as("metadados criados na fase 1 e commitados").isNotNull();
         assertThat(ctx.semanaInicio()).isAfter(LocalDate.now());
         assertThat(ctx.generationRequestId()).as("requisição de geração nasce no loader (ledger D4)").isNotNull();
+    }
+
+    @Test
+    @DisplayName("cadastro pendente é recusado antes do modelo, com a lista do que falta (CA4)")
+    void cadastroPendenteEhRecusado() {
+        atleta.setRequiresOnboarding(true);
+        atletaRepository.save(atleta);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> loader.load(atleta.getId(), ModoGeracaoPlano.PROXIMA_SEMANA))
+                .isInstanceOf(br.com.menthoros.backend.exception.CadastroPendenteException.class)
+                .hasMessageContaining("peso")
+                .hasMessageContaining("onboarding");
+
+        assertThat(perfilOnboardingAtletaRepository.findAtletaIdsComOnboardingConcluido(
+                assessoria.getId(), List.of(atleta.getId()))).isEmpty();
     }
 
     @Test

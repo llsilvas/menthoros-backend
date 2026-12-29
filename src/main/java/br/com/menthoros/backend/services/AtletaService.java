@@ -1,6 +1,7 @@
 package br.com.menthoros.backend.services;
 
 import br.com.menthoros.backend.dto.input.AtletaInputDto;
+import br.com.menthoros.backend.dto.input.LiberacaoTreinoInputDto;
 import br.com.menthoros.backend.dto.output.AtletaOutputDto;
 import br.com.menthoros.backend.entity.Atleta;
 import br.com.menthoros.backend.enums.NivelExperiencia;
@@ -28,6 +29,16 @@ public interface AtletaService {
     Optional<Atleta> findVinculadoAoUsuario(UUID usuarioId);
 
     AtletaOutputDto updateAtleta(UUID id, AtletaInputDto atletaInputDto);
+
+    /**
+     * Libera para treino um atleta com cadastro pendente. {@code temLesao = true} sempre grava a lesão,
+     * mesmo que o atleta já não esteja pendente; {@code false} nunca remove uma lesão ativa.
+     * Idempotent: SIM. Side Effects: {@code tb_atleta}, {@code tb_injury_event}. Tenant-aware: YES.
+     *
+     * @throws br.com.menthoros.backend.exception.DomainRuleViolationException pendente com campo faltando
+     * @throws br.com.menthoros.backend.exception.ResourceNotFoundException atleta inexistente ou inativo
+     */
+    void liberarParaTreino(UUID id, LiberacaoTreinoInputDto input);
 
     void deleteAtleta(UUID id);
 
