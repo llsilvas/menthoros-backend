@@ -137,16 +137,29 @@ class AtletaPorIdContratoTest {
     }
 
     @Test
-    @DisplayName("POST continua exigindo objetivo, nível, dias e temLesao")
+    @DisplayName("POST exige só e-mail e temLesao além do nome")
     void postContinuaExigindo() throws Exception {
         mockMvc.perform(post("/api/v1/atletas").with(tecnicoJwt())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"nome\":\"Ana Silva\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(result -> assertThat(((MethodArgumentNotValidException) result.getResolvedException())
                         .getBindingResult().getFieldErrors()).extracting(FieldError::getField)
-                        .containsExactlyInAnyOrder("objetivo", "nivelExperiencia", "diasDisponiveis", "temLesao"));
+                        .containsExactlyInAnyOrder("email", "temLesao"));
 
         verifyNoInteractions(atletaService);
+    }
+
+    @Test
+    @DisplayName("POST release responde 204 e exige descrição quando há lesão")
+    void liberarParaTreino() throws Exception {
+        mockMvc.perform(post("/api/v1/atletas/{id}/release", atletaId).with(tecnicoJwt())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"temLesao\":false}"))
+                .andExpect(status().isNoContent());
+        for (String corpo : new String[]{"{}", "{\"temLesao\":true}", "{\"temLesao\":true,\"descricaoLesao\":\" \"}"}) {
+            mockMvc.perform(post("/api/v1/atletas/{id}/release", atletaId).with(tecnicoJwt())
+                            .contentType(MediaType.APPLICATION_JSON).content(corpo))
+                    .andExpect(status().isBadRequest());
+        }
     }
 
     private AtletaOutputDto atleta(LocalDate dataNascimento) {

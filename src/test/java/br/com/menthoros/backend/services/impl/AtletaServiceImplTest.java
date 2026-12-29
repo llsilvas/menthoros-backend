@@ -79,6 +79,9 @@ class AtletaServiceImplTest {
     @org.mockito.Spy
     private java.time.Clock clock = java.time.Clock.systemUTC();
 
+    @Mock
+    private br.com.menthoros.backend.services.helper.CadastroAtletaService cadastroAtletaService;
+
     @InjectMocks
     private AtletaServiceImpl atletaService;
 
@@ -178,6 +181,92 @@ class AtletaServiceImplTest {
     }
 
     @Test
+    @DisplayName("liberação com lesão grava a lesão mesmo com o atleta já liberado (CA15)")
+    void liberacaoComLesaoSempreGrava() {
+        Atleta liberado = new Atleta();
+        liberado.setRequiresOnboarding(true);
+        liberado.setRegistrationCompletedAt(java.time.Instant.now());
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(liberado));
+
+        atletaService.liberarParaTreino(atletaId,
+                new br.com.menthoros.backend.dto.input.LiberacaoTreinoInputDto(true, " joelho "));
+
+        assertThat(liberado.getTemLesao()).isTrue();
+        assertThat(liberado.getDescricaoLesao()).isEqualTo("joelho");
+    }
+
+    @Test
+    @DisplayName("lesão informada sobre lesão ativa encerra o pedido de liberação pendente")
+    void liberacaoSubstituiLesaoAtiva() {
+        Atleta atleta = new Atleta();
+        atleta.setTemLesao(true);
+        atleta.setDescricaoLesao("antiga");
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+
+        atletaService.liberarParaTreino(atletaId,
+                new br.com.menthoros.backend.dto.input.LiberacaoTreinoInputDto(true, "nova"));
+
+        verify(injuryClearanceService).cancelarPedidoDeLiberacao(atleta);
+        assertThat(atleta.getDescricaoLesao()).isEqualTo("nova");
+    }
+
+    @Test
+    @DisplayName("liberação sem lesão não remove lesão ativa (CA9)")
+    void liberacaoSemLesaoPreservaLesaoAtiva() {
+        Atleta atleta = new Atleta();
+        atleta.setTemLesao(true);
+        atleta.setDescricaoLesao("tendinite");
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+
+        atletaService.liberarParaTreino(atletaId,
+                new br.com.menthoros.backend.dto.input.LiberacaoTreinoInputDto(false, null));
+
+        assertThat(atleta.getDescricaoLesao()).isEqualTo("tendinite");
+        verify(cadastroAtletaService).encerrarSePronto(atleta, true);
+    }
+
+    @Test
+    @DisplayName("liberação de pendente com campo faltando é recusada sem gravar a lesão (CA6)")
+    void liberacaoComCampoFaltando() {
+        Atleta atleta = new Atleta();
+        atleta.setRequiresOnboarding(true);
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+
+        assertThatThrownBy(() -> atletaService.liberarParaTreino(atletaId,
+                new br.com.menthoros.backend.dto.input.LiberacaoTreinoInputDto(true, "joelho")))
+                .isInstanceOf(br.com.menthoros.backend.exception.DomainRuleViolationException.class)
+                .hasMessageContaining("peso");
+
+        assertThat(atleta.getDescricaoLesao()).isNull();
+        verify(atletaRepository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    @DisplayName("liberação de atleta inativo responde não encontrado")
+    void liberacaoDeInativo() {
+        Atleta atleta = new Atleta();
+        atleta.setAtivo(br.com.menthoros.backend.enums.AtletaStatus.INATIVO);
+        when(atletaRepository.findByIdAndTenantIdForUpdate(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+
+        assertThatThrownBy(() -> atletaService.liberarParaTreino(atletaId,
+                new br.com.menthoros.backend.dto.input.LiberacaoTreinoInputDto(false, null)))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("createAtleta sem nível grava INICIANTE e marca o cadastro como pendente")
+    void testCreateAtletaMinimo() {
+        when(assessoriaRepository.findById(tenantId)).thenReturn(Optional.of(assessoria));
+        when(atletaMapper.toEntity(atletaInputDto)).thenReturn(new Atleta());
+        when(atletaRepository.save(any(Atleta.class))).thenAnswer(i -> i.getArgument(0));
+
+        Atleta result = atletaService.createAtleta(atletaInputDto);
+
+        assertThat(result.getNivelExperiencia()).isEqualTo(br.com.menthoros.backend.enums.NivelExperiencia.INICIANTE);
+        assertThat(result.isRequiresOnboarding()).isTrue();
+    }
+
+    @Test
     @DisplayName("createAtleta deve lançar exceção quando assessoria não existe")
     void testCreateAtletaAssessoriaNotFound() {
         when(assessoriaRepository.findById(tenantId)).thenReturn(Optional.empty());
@@ -237,7 +326,7 @@ class AtletaServiceImplTest {
             atletaEntity.setDiasDisponiveis(new ArrayList<>(atletaEntity.getDiasDisponiveis()));
             mapperReal = spy(new AtletaMapperImpl(mock(ProvaMapper.class)));
             Clock fixo = Clock.fixed(HOJE.atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC);
-            service = new AtletaServiceImpl(atletaRepository, assessoriaRepository, mapperReal,
+            service = new AtletaServiceImpl(org.mockito.Mockito.mock(br.com.menthoros.backend.services.helper.CadastroAtletaService.class), atletaRepository, assessoriaRepository, mapperReal,
                     planoMetadadosRepository, tsbService, null /* athleteInviteService */, llmCallLedger,
                     athleteContractService, fixo, injuryClearanceService);
         }

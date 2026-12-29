@@ -57,7 +57,7 @@ class AtletaServiceTenantTest {
 
     @BeforeEach
     void setUp() {
-        atletaService = new AtletaServiceImpl(
+        atletaService = new AtletaServiceImpl(org.mockito.Mockito.mock(br.com.menthoros.backend.services.helper.CadastroAtletaService.class), 
                 atletaRepository,
                 assessoriaRepository,
                 atletaMapper,

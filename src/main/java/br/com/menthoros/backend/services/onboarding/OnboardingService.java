@@ -73,10 +73,8 @@ public interface OnboardingService {
      * {@code Atleta}; todo o formulario, enquanto em {@code RASCUNHO}, vive apenas em
      * {@code PerfilOnboardingAtleta} (CA8 — retomar onboarding interrompido).
      *
-     * <p>{@code chamadorEhCoach} (task 6.0.1/6.0.5): quando {@code false}, valida que
-     * {@code atletaId} pertence ao proprio chamador (via {@code AtletaProgressService}) — atleta
-     * so pode editar o proprio rascunho. TECNICO/ADMIN (coach-como-proxy, Decisao 3) tem acesso
-     * irrestrito dentro do tenant, ja garantido por {@code @RequireTenant} no controller.
+     * <p>Exclusivo do atleta: valida que {@code atletaId} pertence ao proprio chamador (via
+     * {@code AtletaProgressService}).
      *
      * Idempotente: SIM — upsert por atleta+tenant, chamadas repetidas sobrescrevem o mesmo
      * rascunho.
@@ -85,13 +83,13 @@ public interface OnboardingService {
      * Tenant-aware: SIM — {@code tenantId} explicito.
      *
      * @throws br.com.menthoros.backend.exception.DomainNotFoundException se o atleta nao existir no tenant
-     * @throws br.com.menthoros.backend.exception.AccessDeniedException se o chamador (atleta) tentar editar o rascunho de outro atleta
+     * @throws br.com.menthoros.backend.exception.AccessDeniedException se o chamador tentar editar o rascunho de outro atleta
      */
-    PerfilOnboardingAtleta salvarRascunho(UUID atletaId, UUID tenantId, OnboardingDraftInput input, boolean chamadorEhCoach);
+    PerfilOnboardingAtleta salvarRascunho(UUID atletaId, UUID tenantId, OnboardingDraftInput input);
 
     /**
-     * Recupera o rascunho salvo (task 6.0.2, CA8 — retomar onboarding interrompido). Mesmo
-     * controle de acesso de {@link #salvarRascunho}.
+     * Recupera o rascunho salvo (task 6.0.2, CA8 — retomar onboarding interrompido). Com
+     * {@code chamadorEhCoach=false}, o atleta so le o proprio; TECNICO/ADMIN leem qualquer um do tenant.
      *
      * Idempotente: SIM — leitura pura.
      * Efeitos colaterais: NENHUM.
@@ -114,22 +112,10 @@ public interface OnboardingService {
      * conclui sem prova ({@code provaAlvo} nulo no resultado) — o atleta cadastra depois em Provas.
      * Com {@code dataProva} informado, {@code tipoProva} e {@code distancia} sao obrigatorios.
      *
-     * <p>Checagem de conflito: se {@code Atleta.updatedAt} for posterior ao {@code atualizadoEm} do
-     * rascunho, alguem editou o atleta diretamente (ex.: coach via CRUD generico) depois da ultima
-     * vez que o rascunho foi salvo — lanca {@code DomainConflictException} em vez de sobrescrever a
-     * edicao concorrente. Usar {@code atualizadoEm} (nao {@code criadoEm}) e o que faz o conflito
-     * "curar" quando o atleta revisita e salva o rascunho de novo apos a edicao direta (CA8 —
-     * onboarding em multiplas sessoes; correcao QA 2026-07-21, achado do clean-code-reviewer).
-     *
-     * <p><b>Debito conhecido (QA 2026-07-21, achado do security-reviewer):</b> a checagem acima e
-     * check-then-act sem lock — {@code Atleta} (via {@code AuditableEntity}) nao tem
-     * {@code @Version}, entao duas conclusoes concorrentes para o MESMO atleta, ou uma edicao
-     * direta simultanea a uma conclusao, podem intercalar e um lost-update passar sem o 409
-     * disparar. Janela estreita (dois requests quase simultaneos pro mesmo atleta) e aceita como
-     * risco residual nesta fase (baixa concorrencia real, pre-launch) — decisao registrada, nao
-     * corrigida agora. Se isso se tornar um problema real, resolver com lock pessimista
-     * (`@Lock(PESSIMISTIC_WRITE)`) escopado so a este fluxo, sem tocar `AuditableEntity` (que e
-     * compartilhada por todas as entidades do sistema).
+     * <p>Exclusivo do atleta. A resposta dele prevalece sobre o que esta gravado, e o que ele nao
+     * respondeu nao apaga nada; o nivel nunca vem do rascunho. A lesao so e copiada na primeira
+     * conclusao e nunca por cima de uma lesao ativa. A linha do atleta e travada durante a copia.
+     * Encerra o cadastro pendente quando os sete campos estao preenchidos.
      *
      * Idempotente: NAO — muda o status do perfil e os campos do atleta a cada chamada
      * (chamar de novo apos concluido re-executa a migracao, sobrescrevendo os campos com o
@@ -140,16 +126,16 @@ public interface OnboardingService {
      * Tenant-aware: SIM — {@code tenantId} explicito.
      *
      * @throws br.com.menthoros.backend.exception.DomainNotFoundException se o atleta ou o rascunho nao existirem no tenant
-     * @throws br.com.menthoros.backend.exception.DomainConflictException se {@code Atleta} foi editado depois do inicio do rascunho
-     * @throws br.com.menthoros.backend.exception.DomainRuleViolationException se {@code dataProva} vier sem {@code tipoProva} ou {@code distancia}
-     * @throws br.com.menthoros.backend.exception.AccessDeniedException se o chamador (atleta) tentar concluir o onboarding de outro atleta
+     * @throws br.com.menthoros.backend.exception.DomainRuleViolationException se faltar a marca do relogio,
+     * a resposta sobre lesao (cadastro pendente), ou {@code dataProva} vier sem {@code tipoProva} ou {@code distancia}
+     * @throws br.com.menthoros.backend.exception.AccessDeniedException se o chamador tentar concluir o onboarding de outro atleta
      */
-    OnboardingConclusionResult concluirOnboarding(UUID atletaId, UUID tenantId, boolean chamadorEhCoach,
+    OnboardingConclusionResult concluirOnboarding(UUID atletaId, UUID tenantId,
             LocalDate dataProva, TipoProva tipoProva, DistanciaProva distancia, BigDecimal distanciaKm, String nomeProva);
 
     /**
      * Status de calibracao para o {@code CalibrationBanner} do front (task 6.0.4). Mesmo
-     * controle de acesso de {@link #salvarRascunho}.
+     * controle de acesso de {@link #buscarRascunho}.
      *
      * Idempotente: SIM — leitura pura, nao avalia nem muda o estado de calibracao (isso e feito
      * por {@link #avaliarCalibracaoSeAplicavel}, chamado na geracao de plano).

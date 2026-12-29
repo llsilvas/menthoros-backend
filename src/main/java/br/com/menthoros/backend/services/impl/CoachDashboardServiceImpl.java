@@ -21,6 +21,8 @@ import br.com.menthoros.backend.services.AthleteContractService;
 import br.com.menthoros.backend.services.AtletaProgressService;
 import br.com.menthoros.backend.exception.DomainRuleViolationException;
 import br.com.menthoros.backend.multitenancy.TenantContext;
+import br.com.menthoros.backend.repository.PerfilOnboardingAtletaRepository;
+import br.com.menthoros.backend.services.helper.CadastroAtletaService;
 import br.com.menthoros.backend.repository.AtletaRepository;
 import br.com.menthoros.backend.repository.MetricasDiariasRepository;
 import br.com.menthoros.backend.repository.PlanoMetadadosRepository;
@@ -75,6 +77,7 @@ public class CoachDashboardServiceImpl implements CoachDashboardService {
         TSB
     }
 
+    private final PerfilOnboardingAtletaRepository perfilOnboardingAtletaRepository;
     private final AtletaRepository atletaRepository;
     private final MetricasDiariasRepository metricasDiariasRepository;
     private final PlanoMetadadosRepository planoMetadadosRepository;
@@ -103,9 +106,14 @@ public class CoachDashboardServiceImpl implements CoachDashboardService {
         // cobrança resolvida uma vez para o roster inteiro — sem N+1 (design D4)
         Map<UUID, AthleteBilling> cobranca = athleteContractService.resolveBilling(
                 atletas.stream().map(Atleta::getId).toList(), hoje);
+        List<UUID> pendentes = atletas.stream().filter(CadastroAtletaService::pendente).map(Atleta::getId).toList();
+        Set<UUID> comOnboarding = pendentes.isEmpty()
+                ? Set.of()
+                : perfilOnboardingAtletaRepository.findAtletaIdsComOnboardingConcluido(tenantId, pendentes);
         return atletas.stream()
                 .map(atleta -> montarResumo(atleta, hoje, inicioSemana, fimSemana, cobranca.get(atleta.getId()),
-                        atletasComSugestaoPendente.contains(atleta.getId())))
+                        atletasComSugestaoPendente.contains(atleta.getId()),
+                        comOnboarding.contains(atleta.getId())))
                 .toList();
     }
 
@@ -288,7 +296,8 @@ public class CoachDashboardServiceImpl implements CoachDashboardService {
     }
 
     private CoachAtletaResumoDto montarResumo(Atleta atleta, LocalDate hoje, LocalDate inicioSemana, LocalDate fimSemana,
-                                              AthleteBilling cobranca, boolean hasPendingSuggestion) {
+                                              AthleteBilling cobranca, boolean hasPendingSuggestion,
+                                              boolean onboardingConcluido) {
         UUID atletaId = atleta.getId();
         MetricasDiarias metrica = metricasDiariasRepository.findLatestByAtletaId(atletaId).orElse(null);
 
@@ -320,7 +329,9 @@ public class CoachDashboardServiceImpl implements CoachDashboardService {
                 FaixaTsb.classificarNome(tsb),
                 cobranca != null ? cobranca.status() : null,
                 cobranca != null ? cobranca.nextDueDate() : null,
-                hasPendingSuggestion);
+                hasPendingSuggestion,
+                CadastroAtletaService.faltantes(atleta, onboardingConcluido),
+                CadastroAtletaService.pendente(atleta));
     }
 
     private CoachCalendarioDto.TreinoAgendado montarTreinoAgendado(TreinoPlanejado tp, Set<UUID> atletasEmAtencao,

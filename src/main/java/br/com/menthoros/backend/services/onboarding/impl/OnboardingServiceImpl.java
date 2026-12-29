@@ -19,7 +19,6 @@ import br.com.menthoros.backend.enums.DistanciaProva;
 import br.com.menthoros.backend.enums.ProvaStatus;
 import br.com.menthoros.backend.enums.TipoProva;
 import br.com.menthoros.backend.exception.AccessDeniedException;
-import br.com.menthoros.backend.exception.DomainConflictException;
 import br.com.menthoros.backend.exception.DomainNotFoundException;
 import br.com.menthoros.backend.exception.DomainRuleViolationException;
 import br.com.menthoros.backend.repository.AthleteBaselineHistoryRepository;
@@ -29,6 +28,7 @@ import br.com.menthoros.backend.repository.PerfilOnboardingAtletaRepository;
 import br.com.menthoros.backend.repository.PlanoTreinoRepository;
 import br.com.menthoros.backend.repository.ProvaRepository;
 import br.com.menthoros.backend.repository.TreinoRealizadoRepository;
+import br.com.menthoros.backend.services.helper.CadastroAtletaService;
 import br.com.menthoros.backend.services.AtletaProgressService;
 import br.com.menthoros.backend.services.helper.ProvaEnricher;
 import br.com.menthoros.backend.services.onboarding.ActivityDedupService;
@@ -86,6 +86,7 @@ public class OnboardingServiceImpl implements OnboardingService {
     private static final String TENANT_KEY =
             "T(br.com.menthoros.backend.multitenancy.TenantContext).getTenantId()";
 
+    private final CadastroAtletaService cadastroAtletaService;
     private final AtletaRepository atletaRepository;
     private final TreinoRealizadoRepository treinoRealizadoRepository;
     private final PerfilOnboardingAtletaRepository perfilOnboardingAtletaRepository;
@@ -205,11 +206,11 @@ public class OnboardingServiceImpl implements OnboardingService {
     @Override
     @Transactional
     public PerfilOnboardingAtleta salvarRascunho(
-            UUID atletaId, UUID tenantId, OnboardingDraftInput input, boolean chamadorEhCoach) {
+            UUID atletaId, UUID tenantId, OnboardingDraftInput input) {
         if (atletaId == null || tenantId == null || input == null) {
             throw new IllegalArgumentException("atletaId, tenantId e input nao podem ser nulos");
         }
-        validarPosseOuCoach(atletaId, chamadorEhCoach);
+        validarPosse(atletaId);
         validarCanalPorMarca(input.canalIntegracao(), input.dispositivoMarca());
         atletaRepository.findByIdAndTenantId(atletaId, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Atleta nao encontrado: " + atletaId));
@@ -270,18 +271,18 @@ public class OnboardingServiceImpl implements OnboardingService {
             @CacheEvict(value = "atletas-list", key = TENANT_KEY, condition = HAS_TENANT),
             @CacheEvict(value = "metadados-atleta", key = "#atletaId + '_' + " + TENANT_KEY, condition = HAS_TENANT)
     })
-    public OnboardingConclusionResult concluirOnboarding(UUID atletaId, UUID tenantId, boolean chamadorEhCoach,
+    public OnboardingConclusionResult concluirOnboarding(UUID atletaId, UUID tenantId,
             LocalDate dataProva, TipoProva tipoProva, DistanciaProva distancia, BigDecimal distanciaKm, String nomeProva) {
         if (atletaId == null || tenantId == null) {
             throw new IllegalArgumentException("atletaId e tenantId nao podem ser nulos");
         }
-        validarPosseOuCoach(atletaId, chamadorEhCoach);
+        validarPosse(atletaId);
         Atleta atleta = atletaRepository.findByIdAndTenantId(atletaId, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Atleta nao encontrado: " + atletaId));
-        // Para o chamador atleta o validarPosseOuCoach já carregou o Atleta no contexto (o resolver junta a
+        // O validarPosseOuCoach já carregou o Atleta no contexto (o resolver junta a
         // transação), então uma consulta com FOR UPDATE devolveria a instância velha. Trava a linha e só então
         // faz o refresh: refresh(.., PESSIMISTIC_WRITE) leria os dados antes da trava (follow-on locking do
-        // Hibernate, HHH000444). Vale também para o coach, sem custo relevante. Ver ADR-0016.
+        // Hibernate, HHH000444). Ver ADR-0016.
         atletaRepository.lockRow(atletaId, tenantId);
         entityManager.refresh(atleta);
         PerfilOnboardingAtleta perfil = perfilOnboardingAtletaRepository
@@ -293,36 +294,56 @@ public class OnboardingServiceImpl implements OnboardingService {
             throw new DomainRuleViolationException("dispositivoMarca e obrigatorio para concluir o onboarding");
         }
 
-        if (atleta.getUpdatedAt() != null) {
-            Instant atletaAtualizadoEm = atleta.getUpdatedAt().atZone(ZoneId.systemDefault()).toInstant();
-            if (atletaAtualizadoEm.isAfter(perfil.getAtualizadoEm())) {
-                throw new DomainConflictException(
-                        "Atleta " + atletaId + " foi editado depois da ultima atualizacao do rascunho de onboarding — "
-                                + "revise o rascunho (ele reflete os dados atuais) e conclua novamente.");
-            }
+        if (CadastroAtletaService.pendente(atleta) && perfil.getTemLesao() == null) {
+            throw new DomainRuleViolationException("Informe se ha alguma lesao para concluir o onboarding");
         }
 
-        atleta.setObjetivo(perfil.getObjetivo());
-        atleta.setNivelExperiencia(perfil.getNivelExperiencia());
-        // copia para uma nova lista — reusar a mesma instancia (colecao gerenciada do Hibernate)
-        // entre Atleta.diasDisponiveis e PerfilOnboardingAtleta.diasDisponiveis causa
-        // "Found shared references to a collection" no flush (achado ao testar manualmente a
-        // conclusao do onboarding, task 9.1)
-        atleta.setDiasDisponiveis(perfil.getDiasDisponiveis() == null ? null : new ArrayList<>(perfil.getDiasDisponiveis()));
-        atleta.setVolumeSemanalMax(perfil.getVolumeSemanalMax());
         // A lesão do rascunho só entra na primeira conclusão e nunca por cima de uma lesão ativa: o atleta
         // pode ter reportado depois de preencher o rascunho, e o rascunho antigo viraria true → false (D8).
         boolean primeiraConclusao = !"COMPLETO".equals(perfil.getStatus());
-        if (primeiraConclusao && !Boolean.TRUE.equals(atleta.getTemLesao())) {
+        boolean copiaLesao = primeiraConclusao && perfil.getTemLesao() != null
+                && !Boolean.TRUE.equals(atleta.getTemLesao());
+        if (copiaLesao && perfil.getTemLesao() && !preenchido(perfil.getDescricaoLesao())) {
+            throw new DomainRuleViolationException("Descreva a lesao para concluir o onboarding");
+        }
+
+        // A resposta do atleta prevalece (DEC-20), mas o que ele não respondeu não apaga o que está gravado.
+        // O nível é só do treinador (DEC-8) e não vem do rascunho.
+        if (preenchido(perfil.getObjetivo())) {
+            atleta.setObjetivo(perfil.getObjetivo());
+        }
+        if (perfil.getDiasDisponiveis() != null && !perfil.getDiasDisponiveis().isEmpty()) {
+            // copia para uma nova lista — reusar a mesma instancia (colecao gerenciada do Hibernate)
+            // entre Atleta.diasDisponiveis e PerfilOnboardingAtleta.diasDisponiveis causa
+            // "Found shared references to a collection" no flush (achado ao testar manualmente a
+            // conclusao do onboarding, task 9.1)
+            atleta.setDiasDisponiveis(new ArrayList<>(perfil.getDiasDisponiveis()));
+            if (atleta.getDiaPreferidoLongo() != null
+                    && !atleta.getDiasDisponiveis().contains(atleta.getDiaPreferidoLongo())) {
+                atleta.setDiaPreferidoLongo(null);
+            }
+        }
+        if (perfil.getVolumeSemanalMax() != null) {
+            atleta.setVolumeSemanalMax(perfil.getVolumeSemanalMax());
+        }
+        if (copiaLesao) {
             atleta.setTemLesao(perfil.getTemLesao());
-            atleta.setDescricaoLesao(perfil.getDescricaoLesao());
-            atleta.setDataUltimaLesao(perfil.getDataUltimaLesao());
-            atleta.setHistoricoLesoes(perfil.getHistoricoLesoes());
+            // detalhe não preenchido não apaga o histórico (CA10)
+            if (preenchido(perfil.getDescricaoLesao())) {
+                atleta.setDescricaoLesao(perfil.getDescricaoLesao());
+            }
+            if (perfil.getDataUltimaLesao() != null) {
+                atleta.setDataUltimaLesao(perfil.getDataUltimaLesao());
+            }
+            if (preenchido(perfil.getHistoricoLesoes())) {
+                atleta.setHistoricoLesoes(acumular(atleta.getHistoricoLesoes(), perfil.getHistoricoLesoes()));
+            }
         }
         atletaRepository.save(atleta);
 
         perfil.setStatus("COMPLETO");
         PerfilOnboardingAtleta perfilConcluido = perfilOnboardingAtletaRepository.save(perfil);
+        cadastroAtletaService.encerrarSePronto(atleta, false);
 
         // Prova alvo opcional (improve-athlete-onboarding-usability): sem dataProva, conclui sem
         // prova — o atleta cadastra depois em Provas. Com dataProva, a prova tem de vir inteira.
@@ -365,6 +386,15 @@ public class OnboardingServiceImpl implements OnboardingService {
                 TrainingPhase.CALIBRATION, stage, semanaDesdeInicioCalibracao, estado.getConfidenceScore()));
     }
 
+    /** O histórico guarda as liberações do sistema: o texto do atleta entra depois, sem substituir. */
+    private static String acumular(String gravado, String informado) {
+        return !preenchido(gravado) || gravado.equals(informado) ? informado : gravado + "\n" + informado;
+    }
+
+    private static boolean preenchido(String texto) {
+        return texto != null && !texto.isBlank();
+    }
+
     /**
      * D9 de garmin-connection: o canal GARMIN so vale para relogio Garmin, e com o canal habilitado
      * o relogio Garmin so vale com canal GARMIN. Canal nulo passa — o rascunho e parcial (CA8).
@@ -387,15 +417,19 @@ public class OnboardingServiceImpl implements OnboardingService {
      * Bloqueia acesso de um atleta ao onboarding de outro atleta do mesmo tenant (IDOR) — mesmo
      * padrao de {@code CheckinProntidaoServiceImpl.validarPosseOuAdmin}. {@code @RequireTenant}
      * no controller so valida que {@code atletaId} pertence ao tenant, nao que pertence ao
-     * chamador. TECNICO/ADMIN (coach-como-proxy, design.md Decisao 3) tem acesso irrestrito.
+     * chamador.
      */
-    private void validarPosseOuCoach(UUID atletaId, boolean chamadorEhCoach) {
-        if (chamadorEhCoach) {
-            return;
-        }
+    private void validarPosse(UUID atletaId) {
         UUID atletaIdAtual = atletaProgressService.resolverAtletaIdAtual();
         if (!atletaIdAtual.equals(atletaId)) {
             throw new AccessDeniedException("Atleta so pode acessar o proprio onboarding");
+        }
+    }
+
+    /** Só para leituras: TECNICO/ADMIN leem qualquer atleta do tenant; as escritas usam validarPosse. */
+    private void validarPosseOuCoach(UUID atletaId, boolean chamadorEhCoach) {
+        if (!chamadorEhCoach) {
+            validarPosse(atletaId);
         }
     }
 
@@ -450,7 +484,7 @@ public class OnboardingServiceImpl implements OnboardingService {
     }
 
     private List<NormalizedActivity> normalizarEDeduplicarHistorico(UUID atletaId, UUID tenantId) {
-        List<TreinoRealizado> historicoBruto = treinoRealizadoRepository.findByAtletaIdOrderByDataTreinoDesc(atletaId);
+        List<TreinoRealizado> historicoBruto = treinoRealizadoRepository.findByAtletaIdAndTenantIdOrderByDataTreinoDesc(atletaId, tenantId);
         List<NormalizedActivity> normalizado = historicoBruto.stream()
                 .map(activityNormalizer::toCanonical)
                 .toList();

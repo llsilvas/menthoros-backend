@@ -11,7 +11,7 @@ import java.time.LocalDate;
 import java.util.Set;
 
 @Schema(description = "Dados de entrada para cadastro ou atualização de atleta. Na atualização, campo ausente preserva o "
-        + "valor atual; objetivo, nível, dias e temLesao são obrigatórios só no cadastro")
+        + "valor atual; e-mail e temLesao são obrigatórios só no cadastro")
 public record AtletaInputDto(
         @Schema(description = "Nome completo do atleta", example = "João Silva", requiredMode = Schema.RequiredMode.REQUIRED)
         @NotBlank(message = "Nome é obrigatório")
@@ -31,18 +31,15 @@ public record AtletaInputDto(
         @DecimalMax(value = "250.0", message = "Altura máxima é 250cm")
         BigDecimal alturaCm,
 
-        @Schema(description = "Objetivo do atleta com o treinamento", example = "Completar maratona em menos de 4 horas", requiredMode = Schema.RequiredMode.REQUIRED)
-        @NotBlank(message = "Objetivo é obrigatório", groups = OnCreate.class)
+        @Schema(description = "Objetivo do atleta com o treinamento", example = "Completar maratona em menos de 4 horas")
         @Pattern(regexp = "(?s).*\\S.*", message = "Objetivo é obrigatório")
         @Size(max = 500, message = "Objetivo deve ter no máximo 500 caracteres")
         String objetivo,
 
-        @Schema(description = "Nível de experiência do atleta em corrida", example = "INTERMEDIARIO", requiredMode = Schema.RequiredMode.REQUIRED)
-        @NotNull(message = "Nível de experiência é obrigatório", groups = OnCreate.class)
+        @Schema(description = "Nível de experiência do atleta em corrida", example = "INTERMEDIARIO")
         NivelExperiencia nivelExperiencia,
 
-        @Schema(description = "Dias da semana disponíveis para treino", example = "[\"SEGUNDA\", \"QUARTA\", \"SEXTA\"]", requiredMode = Schema.RequiredMode.REQUIRED)
-        @NotEmpty(message = "Pelo menos um dia disponível deve ser informado", groups = OnCreate.class)
+        @Schema(description = "Dias da semana disponíveis para treino", example = "[\"SEGUNDA\", \"QUARTA\", \"SEXTA\"]")
         @Size(min = 1, message = "Pelo menos um dia disponível deve ser informado")
         Set<DiaSemana> diasDisponiveis,
 
@@ -58,7 +55,8 @@ public record AtletaInputDto(
         @Size(max = 1000, message = "Descrição da lesão deve ter no máximo 1000 caracteres")
         String descricaoLesao,
 
-        @Schema(description = "E-mail do atleta; opcional para cadastrar, obrigatório para gerar convite de acesso", example = "joao@exemplo.com")
+        @Schema(description = "E-mail do atleta; obrigatório no cadastro", example = "joao@exemplo.com", requiredMode = Schema.RequiredMode.REQUIRED)
+        @NotBlank(message = "E-mail é obrigatório", groups = OnCreate.class)
         @Email(message = "Email inválido")
         @Size(max = 255, message = "Email deve conter no máximo 255 caracteres")
         String email,
