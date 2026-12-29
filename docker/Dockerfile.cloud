@@ -59,8 +59,8 @@ ENTRYPOINT ["dumb-init", "--"]
 # Flags JVM inline (sem ENV JAVA_OPTS) para evitar problemas de expansão no Alpine sh
 # -Dserver.port         → usa $PORT do Railway (obrigatório)
 # -Dspring.profiles.active → usa var do Railway ou padrão "cloud"
-# Sem -Xms: o G1 só devolve memória ao sistema abaixo do heap inicial, e o Railway cobra o que está em uso.
-# Sem teto de code cache: se enchesse, o JIT desligaria sem erro nem reinício.
+# Sem -Xms: ele vira o piso do heap, e o G1 não devolve memória abaixo disso (o Railway cobra o que está em uso).
+# Code cache no padrão da JVM (240 MB): um teto menor, se enchesse, pararia o JIT sem OOM nem reinício.
 CMD ["sh", "-c", \
   "java \
   -XX:+UseContainerSupport \
