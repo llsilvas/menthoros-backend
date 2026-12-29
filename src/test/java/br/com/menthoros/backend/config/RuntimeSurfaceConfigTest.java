@@ -3,10 +3,15 @@ package br.com.menthoros.backend.config;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.PropertiesPropertySource;
+import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.ClassPathResource;
 
+import java.util.Map;
 import java.util.Properties;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -15,15 +20,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RuntimeSurfaceConfigTest {
 
     @Test
-    @DisplayName("cloud: documentação desligada salvo API_DOCS_ENABLED e Tomcat com min-spare 2")
+    @DisplayName("cloud: Tomcat com min-spare 2 e actuator fora da documentação")
     void cloud() {
-        Properties cloud = carrega("application-cloud.yml");
-
-        assertThat(cloud)
-                .containsEntry("springdoc.api-docs.enabled", "${API_DOCS_ENABLED:false}")
-                .containsEntry("springdoc.swagger-ui.enabled", "${API_DOCS_ENABLED:false}")
+        assertThat(carrega("application-cloud.yml"))
                 .containsEntry("springdoc.show-actuator", false)
                 .containsEntry("server.tomcat.threads.min-spare", 2);
+    }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "ausente", value = {
+            "ausente, false", "'', false", "0, false", "no, false", "off, false", "TRUE, false",
+            "false, false", "true, true"})
+    @DisplayName("cloud: só API_DOCS_ENABLED=true reabre a documentação")
+    void cloudSoReabreComTrue(String variavel, String esperado) {
+        StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().addFirst(new PropertiesPropertySource("cloud", carrega("application-cloud.yml")));
+        env.getPropertySources().addFirst(new MapPropertySource("variavel",
+                variavel == null ? Map.of() : Map.of("API_DOCS_ENABLED", variavel)));
+
+        assertThat(env.getProperty("springdoc.api-docs.enabled")).isEqualTo(esperado);
+        assertThat(env.getProperty("springdoc.swagger-ui.enabled")).isEqualTo(esperado);
     }
 
     @ParameterizedTest

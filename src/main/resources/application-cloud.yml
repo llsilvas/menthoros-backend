@@ -86,13 +86,17 @@ spring:
       "[mail.smtp.writetimeout]": 10000
 
 # ========================================
-# DOCUMENTACAO DA API — fechada; API_DOCS_ENABLED=true reabre JSON e UI juntos
+# DOCUMENTACAO DA API — fechada; so API_DOCS_ENABLED=true reabre JSON e UI juntos
 # ========================================
+# O springdoc liga com qualquer valor diferente de "false", inclusive vazio: a tabela abaixo
+# converte todo valor que nao seja "true" em "false".
+api-docs-reabrir:
+  "true": "true"
 springdoc:
   api-docs:
-    enabled: ${API_DOCS_ENABLED:false}
+    enabled: ${api-docs-reabrir.${API_DOCS_ENABLED:false}:false}
   swagger-ui:
-    enabled: ${API_DOCS_ENABLED:false}
+    enabled: ${api-docs-reabrir.${API_DOCS_ENABLED:false}:false}
   show-actuator: false
 
 # ========================================
