@@ -99,7 +99,7 @@ public class OnboardingController {
             @ApiResponse(responseCode = "400", description = "Dados de entrada inválidos"),
             @ApiResponse(responseCode = "403", description = "Acesso negado — atleta tentando concluir onboarding de outro atleta"),
             @ApiResponse(responseCode = "404", description = "Atleta ou rascunho não encontrado"),
-            @ApiResponse(responseCode = "422", description = "Marca do relógio ou resposta sobre lesão faltando")
+            @ApiResponse(responseCode = "422", description = "Marca do relógio, resposta sobre lesão ou descrição da lesão faltando")
     })
     public ResponseEntity<OnboardingConclusaoOutputDto> concluirOnboarding(
             @Parameter(description = "ID do atleta") @PathVariable UUID atletaId,

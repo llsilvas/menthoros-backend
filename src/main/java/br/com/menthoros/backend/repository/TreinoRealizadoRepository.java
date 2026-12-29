@@ -104,6 +104,8 @@ public interface TreinoRealizadoRepository extends PagingAndSortingRepository<Tr
 
     List<TreinoRealizado> findByAtletaIdOrderByDataTreinoDesc(UUID atletaId);
 
+    List<TreinoRealizado> findByAtletaIdAndTenantIdOrderByDataTreinoDesc(UUID atletaId, UUID tenantId);
+
     /** Treino realizado mais recente do atleta (LIMIT 1 derivado por "Top"). */
     Optional<TreinoRealizado> findTopByAtletaIdOrderByDataTreinoDesc(UUID atletaId);
 

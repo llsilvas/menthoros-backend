@@ -114,7 +114,7 @@ class OnboardingServiceTest {
 
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
             when(perfilOnboardingAtletaRepository.findByAtletaIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
-            when(treinoRealizadoRepository.findByAtletaIdOrderByDataTreinoDesc(atletaId)).thenReturn(List.of(treino));
+            when(treinoRealizadoRepository.findByAtletaIdAndTenantIdOrderByDataTreinoDesc(atletaId, tenantId)).thenReturn(List.of(treino));
             when(activityNormalizer.toCanonical(treino)).thenReturn(normalizada);
             when(activityDedupService.deduplicar(List.of(normalizada), tenantId)).thenReturn(List.of(normalizada));
             when(baselineCalculator.calcular(atletaId, NivelExperiencia.INTERMEDIARIO, List.of(normalizada)))
@@ -205,7 +205,7 @@ class OnboardingServiceTest {
         void atletaLegadoSemPerfil() {
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
             when(perfilOnboardingAtletaRepository.findByAtletaIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
-            when(treinoRealizadoRepository.findByAtletaIdOrderByDataTreinoDesc(atletaId)).thenReturn(List.of());
+            when(treinoRealizadoRepository.findByAtletaIdAndTenantIdOrderByDataTreinoDesc(atletaId, tenantId)).thenReturn(List.of());
             when(activityDedupService.deduplicar(List.of(), tenantId)).thenReturn(List.of());
             when(baselineCalculator.calcular(any(), any(), any()))
                     .thenReturn(new BaselineResult(25, OrigemDado.ESTIMATED, 25, OrigemDado.ESTIMATED, 0, OrigemDado.ESTIMATED));
@@ -232,7 +232,7 @@ class OnboardingServiceTest {
         private void stubFluxoMinimo() {
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
             when(perfilOnboardingAtletaRepository.findByAtletaIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
-            when(treinoRealizadoRepository.findByAtletaIdOrderByDataTreinoDesc(atletaId)).thenReturn(List.of());
+            when(treinoRealizadoRepository.findByAtletaIdAndTenantIdOrderByDataTreinoDesc(atletaId, tenantId)).thenReturn(List.of());
             when(activityDedupService.deduplicar(List.of(), tenantId)).thenReturn(List.of());
             when(baselineCalculator.calcular(any(), any(), any()))
                     .thenReturn(new BaselineResult(50, OrigemDado.MEASURED, 45, OrigemDado.MEASURED, 5, OrigemDado.MEASURED));
@@ -246,7 +246,7 @@ class OnboardingServiceTest {
         void calibrationStagePresenteEmCalibracao() {
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
             when(perfilOnboardingAtletaRepository.findByAtletaIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
-            when(treinoRealizadoRepository.findByAtletaIdOrderByDataTreinoDesc(atletaId)).thenReturn(List.of());
+            when(treinoRealizadoRepository.findByAtletaIdAndTenantIdOrderByDataTreinoDesc(atletaId, tenantId)).thenReturn(List.of());
             when(activityDedupService.deduplicar(List.of(), tenantId)).thenReturn(List.of());
             when(baselineCalculator.calcular(any(), any(), any()))
                     .thenReturn(new BaselineResult(30, OrigemDado.ESTIMATED, 30, OrigemDado.ESTIMATED, 0, OrigemDado.ESTIMATED));
@@ -279,7 +279,7 @@ class OnboardingServiceTest {
         void naoReiniciaCalibracaoParaGraduadoQueRegrideDeTier() {
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
             when(perfilOnboardingAtletaRepository.findByAtletaIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
-            when(treinoRealizadoRepository.findByAtletaIdOrderByDataTreinoDesc(atletaId)).thenReturn(List.of());
+            when(treinoRealizadoRepository.findByAtletaIdAndTenantIdOrderByDataTreinoDesc(atletaId, tenantId)).thenReturn(List.of());
             when(activityDedupService.deduplicar(List.of(), tenantId)).thenReturn(List.of());
             when(baselineCalculator.calcular(any(), any(), any()))
                     .thenReturn(new BaselineResult(35, OrigemDado.MEASURED, 35, OrigemDado.MEASURED, 0, OrigemDado.MEASURED));
@@ -899,6 +899,53 @@ class OnboardingServiceTest {
             assertThat(atleta.getHistoricoLesoes()).isEqualTo("2025-03-01 — liberada");
         }
 
+        @Test
+        @DisplayName("histórico informado pelo atleta se soma ao gravado, sem apagar as liberações")
+        void historicoDoAtletaAcumula() {
+            atleta.setTemLesao(false);
+            atleta.setHistoricoLesoes("2025-03-01 — liberada");
+            PerfilOnboardingAtleta perfil = rascunhoPreenchido(Instant.now().minusSeconds(3600));
+            perfil.setTemLesao(false);
+            perfil.setHistoricoLesoes("torci o pé em 2023");
+            stubFluxoDeConclusaoSemProva(perfil);
+
+            service.concluirOnboarding(atletaId, tenantId, null, null, null, null, null);
+
+            assertThat(atleta.getHistoricoLesoes()).isEqualTo("2025-03-01 — liberada\ntorci o pé em 2023");
+        }
+
+        @Test
+        @DisplayName("objetivo em branco no rascunho não apaga o gravado")
+        void objetivoEmBrancoNaoApaga() {
+            atleta.setObjetivo("do treinador");
+            PerfilOnboardingAtleta perfil = rascunhoPreenchido(Instant.now().minusSeconds(3600));
+            perfil.setObjetivo("  ");
+            stubFluxoDeConclusaoSemProva(perfil);
+
+            service.concluirOnboarding(atletaId, tenantId, null, null, null, null, null);
+
+            assertThat(atleta.getObjetivo()).isEqualTo("do treinador");
+        }
+
+        @Test
+        @DisplayName("lesão informada sem descrição não conclui (CA10)")
+        void lesaoSemDescricaoNaoConclui() {
+            atleta.setTemLesao(false);
+            atleta.setDescricaoLesao("canelite antiga");
+            PerfilOnboardingAtleta perfil = rascunhoPreenchido(Instant.now());
+            perfil.setTemLesao(true);
+            perfil.setDescricaoLesao(" ");
+            when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
+            when(perfilOnboardingAtletaRepository.findByAtletaIdAndTenantId(atletaId, tenantId))
+                    .thenReturn(Optional.of(perfil));
+
+            assertThatThrownBy(() -> service.concluirOnboarding(
+                    atletaId, tenantId, null, null, null, null, null))
+                    .isInstanceOf(br.com.menthoros.backend.exception.DomainRuleViolationException.class)
+                    .hasMessageContaining("lesao");
+            verify(atletaRepository, org.mockito.Mockito.never()).save(any());
+        }
+
         /** Stubs do fluxo sem prova alvo — strict stubbing acusaria os stubs de Prova como mortos. */
         private void stubFluxoDeConclusaoSemProva(PerfilOnboardingAtleta perfil) {
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
@@ -906,7 +953,7 @@ class OnboardingServiceTest {
             when(atletaRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
             when(perfilOnboardingAtletaRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
             // montarContexto
-            when(treinoRealizadoRepository.findByAtletaIdOrderByDataTreinoDesc(atletaId)).thenReturn(List.of());
+            when(treinoRealizadoRepository.findByAtletaIdAndTenantIdOrderByDataTreinoDesc(atletaId, tenantId)).thenReturn(List.of());
             when(activityDedupService.deduplicar(List.of(), tenantId)).thenReturn(List.of());
             when(baselineCalculator.calcular(any(), any(), any()))
                     .thenReturn(new BaselineResult(50, OrigemDado.MEASURED, 45, OrigemDado.MEASURED, 5, OrigemDado.MEASURED));
@@ -1018,7 +1065,7 @@ class OnboardingServiceTest {
             when(athleteBaselineStateRepository.findByAtletaIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(estado));
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
             when(perfilOnboardingAtletaRepository.findByAtletaIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
-            when(treinoRealizadoRepository.findByAtletaIdOrderByDataTreinoDesc(atletaId)).thenReturn(List.of());
+            when(treinoRealizadoRepository.findByAtletaIdAndTenantIdOrderByDataTreinoDesc(atletaId, tenantId)).thenReturn(List.of());
             when(activityDedupService.deduplicar(List.of(), tenantId)).thenReturn(List.of());
             CalibrationEvaluation evaluation = new CalibrationEvaluation(
                     CalibrationStage.STABILIZATION,
@@ -1045,7 +1092,7 @@ class OnboardingServiceTest {
             when(athleteBaselineStateRepository.findByAtletaIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(estado));
             when(atletaRepository.findByIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.of(atleta));
             when(perfilOnboardingAtletaRepository.findByAtletaIdAndTenantId(atletaId, tenantId)).thenReturn(Optional.empty());
-            when(treinoRealizadoRepository.findByAtletaIdOrderByDataTreinoDesc(atletaId)).thenReturn(List.of());
+            when(treinoRealizadoRepository.findByAtletaIdAndTenantIdOrderByDataTreinoDesc(atletaId, tenantId)).thenReturn(List.of());
             when(activityDedupService.deduplicar(List.of(), tenantId)).thenReturn(List.of());
             CalibrationEvaluation evaluation = new CalibrationEvaluation(
                     CalibrationStage.STABILIZATION,

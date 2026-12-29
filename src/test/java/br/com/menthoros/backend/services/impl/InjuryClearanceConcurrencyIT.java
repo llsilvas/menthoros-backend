@@ -202,21 +202,7 @@ class InjuryClearanceConcurrencyIT extends AbstractIntegrationTest {
         novoComRascunho();
         when(atletaProgressService.resolverAtletaIdAtual()).thenReturn(atleta);
 
-        concluirDepoisDeUmReporte(true);
-
-        Atleta a = recarregar();
-        assertThat(a.getTemLesao()).isTrue();
-        assertThat(a.getDescricaoLesao()).isEqualTo("dor durante o onboarding");
-        assertThat(a.getObjetivo()).isEqualTo("Maratona sub 4");
-    }
-
-    @Test
-    @DisplayName("concluirOnboarding sem o Atleta no contexto: o reporte commitado no meio sobrevive")
-    void concluirSemAtletaNoContexto() throws Exception {
-        novoComRascunho();
-        when(atletaProgressService.resolverAtletaIdAtual()).thenReturn(atleta);
-
-        concluirDepoisDeUmReporte(false);
+        concluirDepoisDeUmReporte();
 
         Atleta a = recarregar();
         assertThat(a.getTemLesao()).isTrue();
@@ -351,15 +337,13 @@ class InjuryClearanceConcurrencyIT extends AbstractIntegrationTest {
     }
 
     /** Conclui o onboarding numa transação que já leu o atleta, depois de um reporte commitado por outra. */
-    private void concluirDepoisDeUmReporte(boolean preCarregaAtleta) throws Exception {
+    private void concluirDepoisDeUmReporte() throws Exception {
         CountDownLatch leu = new CountDownLatch(1);
         CountDownLatch reportou = new CountDownLatch(1);
         CompletableFuture<Void> conclusao = CompletableFuture.runAsync(() -> comTenant(() ->
                 tx().executeWithoutResult(s -> {
-                    if (preCarregaAtleta) {
-                        // o que o resolver do chamador atleta faz: o Atleta entra no contexto antes da trava
-                        assertThat(atletaRepository.findById(atleta).orElseThrow().getTemLesao()).isFalse();
-                    }
+                    // o que o resolver do chamador atleta faz: o Atleta entra no contexto antes da trava
+                    assertThat(atletaRepository.findById(atleta).orElseThrow().getTemLesao()).isFalse();
                     leu.countDown();
                     esperar(reportou);
                     onboardingService.concluirOnboarding(atleta, tenant, null, null, null, null, null);
@@ -367,10 +351,6 @@ class InjuryClearanceConcurrencyIT extends AbstractIntegrationTest {
         assertThat(leu.await(15, TimeUnit.SECONDS)).isTrue();
 
         comTenant(() -> service.report(atleta, "dor durante o onboarding"));
-        // o rascunho precisa ser mais novo que o atleta, senão a conclusão recusa por "atleta editado depois"
-        PerfilOnboardingAtleta p = perfilRepository.findByAtletaIdAndTenantId(atleta, tenant).orElseThrow();
-        p.setRestricoes("toque");
-        perfilRepository.save(p);
         reportou.countDown();
         conclusao.get(30, TimeUnit.SECONDS);
     }

@@ -210,7 +210,7 @@ public class OnboardingServiceImpl implements OnboardingService {
         if (atletaId == null || tenantId == null || input == null) {
             throw new IllegalArgumentException("atletaId, tenantId e input nao podem ser nulos");
         }
-        validarPosseOuCoach(atletaId, false);
+        validarPosse(atletaId);
         validarCanalPorMarca(input.canalIntegracao(), input.dispositivoMarca());
         atletaRepository.findByIdAndTenantId(atletaId, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Atleta nao encontrado: " + atletaId));
@@ -276,7 +276,7 @@ public class OnboardingServiceImpl implements OnboardingService {
         if (atletaId == null || tenantId == null) {
             throw new IllegalArgumentException("atletaId e tenantId nao podem ser nulos");
         }
-        validarPosseOuCoach(atletaId, false);
+        validarPosse(atletaId);
         Atleta atleta = atletaRepository.findByIdAndTenantId(atletaId, tenantId)
                 .orElseThrow(() -> new DomainNotFoundException("Atleta nao encontrado: " + atletaId));
         // O validarPosseOuCoach já carregou o Atleta no contexto (o resolver junta a
@@ -298,6 +298,15 @@ public class OnboardingServiceImpl implements OnboardingService {
             throw new DomainRuleViolationException("Informe se ha alguma lesao para concluir o onboarding");
         }
 
+        // A lesão do rascunho só entra na primeira conclusão e nunca por cima de uma lesão ativa: o atleta
+        // pode ter reportado depois de preencher o rascunho, e o rascunho antigo viraria true → false (D8).
+        boolean primeiraConclusao = !"COMPLETO".equals(perfil.getStatus());
+        boolean copiaLesao = primeiraConclusao && perfil.getTemLesao() != null
+                && !Boolean.TRUE.equals(atleta.getTemLesao());
+        if (copiaLesao && perfil.getTemLesao() && !preenchido(perfil.getDescricaoLesao())) {
+            throw new DomainRuleViolationException("Descreva a lesao para concluir o onboarding");
+        }
+
         // A resposta do atleta prevalece (DEC-20), mas o que ele não respondeu não apaga o que está gravado.
         // O nível é só do treinador (DEC-8) e não vem do rascunho.
         if (preenchido(perfil.getObjetivo())) {
@@ -317,10 +326,7 @@ public class OnboardingServiceImpl implements OnboardingService {
         if (perfil.getVolumeSemanalMax() != null) {
             atleta.setVolumeSemanalMax(perfil.getVolumeSemanalMax());
         }
-        // A lesão do rascunho só entra na primeira conclusão e nunca por cima de uma lesão ativa: o atleta
-        // pode ter reportado depois de preencher o rascunho, e o rascunho antigo viraria true → false (D8).
-        boolean primeiraConclusao = !"COMPLETO".equals(perfil.getStatus());
-        if (primeiraConclusao && perfil.getTemLesao() != null && !Boolean.TRUE.equals(atleta.getTemLesao())) {
+        if (copiaLesao) {
             atleta.setTemLesao(perfil.getTemLesao());
             // detalhe não preenchido não apaga o histórico (CA10)
             if (preenchido(perfil.getDescricaoLesao())) {
@@ -330,7 +336,7 @@ public class OnboardingServiceImpl implements OnboardingService {
                 atleta.setDataUltimaLesao(perfil.getDataUltimaLesao());
             }
             if (preenchido(perfil.getHistoricoLesoes())) {
-                atleta.setHistoricoLesoes(perfil.getHistoricoLesoes());
+                atleta.setHistoricoLesoes(acumular(atleta.getHistoricoLesoes(), perfil.getHistoricoLesoes()));
             }
         }
         atletaRepository.save(atleta);
@@ -380,6 +386,11 @@ public class OnboardingServiceImpl implements OnboardingService {
                 TrainingPhase.CALIBRATION, stage, semanaDesdeInicioCalibracao, estado.getConfidenceScore()));
     }
 
+    /** O histórico guarda as liberações do sistema: o texto do atleta entra depois, sem substituir. */
+    private static String acumular(String gravado, String informado) {
+        return !preenchido(gravado) || gravado.equals(informado) ? informado : gravado + "\n" + informado;
+    }
+
     private static boolean preenchido(String texto) {
         return texto != null && !texto.isBlank();
     }
@@ -406,15 +417,19 @@ public class OnboardingServiceImpl implements OnboardingService {
      * Bloqueia acesso de um atleta ao onboarding de outro atleta do mesmo tenant (IDOR) — mesmo
      * padrao de {@code CheckinProntidaoServiceImpl.validarPosseOuAdmin}. {@code @RequireTenant}
      * no controller so valida que {@code atletaId} pertence ao tenant, nao que pertence ao
-     * chamador. So as leituras aceitam TECNICO/ADMIN; as escritas sao exclusivas do atleta.
+     * chamador.
      */
-    private void validarPosseOuCoach(UUID atletaId, boolean chamadorEhCoach) {
-        if (chamadorEhCoach) {
-            return;
-        }
+    private void validarPosse(UUID atletaId) {
         UUID atletaIdAtual = atletaProgressService.resolverAtletaIdAtual();
         if (!atletaIdAtual.equals(atletaId)) {
             throw new AccessDeniedException("Atleta so pode acessar o proprio onboarding");
+        }
+    }
+
+    /** Só para leituras: TECNICO/ADMIN leem qualquer atleta do tenant; as escritas usam validarPosse. */
+    private void validarPosseOuCoach(UUID atletaId, boolean chamadorEhCoach) {
+        if (!chamadorEhCoach) {
+            validarPosse(atletaId);
         }
     }
 
@@ -469,7 +484,7 @@ public class OnboardingServiceImpl implements OnboardingService {
     }
 
     private List<NormalizedActivity> normalizarEDeduplicarHistorico(UUID atletaId, UUID tenantId) {
-        List<TreinoRealizado> historicoBruto = treinoRealizadoRepository.findByAtletaIdOrderByDataTreinoDesc(atletaId);
+        List<TreinoRealizado> historicoBruto = treinoRealizadoRepository.findByAtletaIdAndTenantIdOrderByDataTreinoDesc(atletaId, tenantId);
         List<NormalizedActivity> normalizado = historicoBruto.stream()
                 .map(activityNormalizer::toCanonical)
                 .toList();
