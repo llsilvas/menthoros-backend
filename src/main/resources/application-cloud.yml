@@ -3,6 +3,9 @@
 # ========================================
 server:
   port: 8080
+  tomcat:
+    threads:
+      min-spare: 2
 spring:
   config:
     activate:
@@ -81,6 +84,16 @@ spring:
       "[mail.smtp.connectiontimeout]": 10000
       "[mail.smtp.timeout]": 10000
       "[mail.smtp.writetimeout]": 10000
+
+# ========================================
+# DOCUMENTACAO DA API — fechada; API_DOCS_ENABLED=true reabre JSON e UI juntos
+# ========================================
+springdoc:
+  api-docs:
+    enabled: ${API_DOCS_ENABLED:false}
+  swagger-ui:
+    enabled: ${API_DOCS_ENABLED:false}
+  show-actuator: false
 
 # ========================================
 # LOGGING
