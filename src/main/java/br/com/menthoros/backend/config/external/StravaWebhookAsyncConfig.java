@@ -20,6 +20,7 @@ public class StravaWebhookAsyncConfig {
         executor.setThreadNamePrefix("STRAVA-WEBHOOK-");
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(30);
+        executor.setAllowCoreThreadTimeOut(true);
         executor.initialize();
         return executor;
     }

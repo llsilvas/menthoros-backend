@@ -23,6 +23,7 @@ public class WorkoutAnalysisAsyncConfig {
         executor.setThreadNamePrefix("WORKOUT-ANALYSIS-");
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(60);
+        executor.setAllowCoreThreadTimeOut(true);
         executor.initialize();
         return executor;
     }
