@@ -20,6 +20,7 @@ public class WaitlistNotificationAsyncConfig {
         executor.setThreadNamePrefix("WAITLIST-NOTIFY-");
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(30);
+        executor.setAllowCoreThreadTimeOut(true);
         executor.initialize();
         return executor;
     }
